@@ -1,5 +1,11 @@
 # Evaluation — Chronological Split, Metrics, Threshold, and the Top-N Deliverable
 
+2026-11-29: the pipeline also exports a local numeric P95 union evidence package
+for shadow investigative prioritization. See [strategy and contracts](ai_triage_strategy.md).
+This stage preserves continuous person-month evidence and never changes model
+training or the P95 control Excel. The operational dashboard requires validated
+agent selections and justifications, with no percentile fallback.
+
 > The split, threshold-calibration and deliverable contracts summarised here are
 > derived in full — with the leakage argument behind each — in
 > [`docs/leakage_free_pipeline.md`](leakage_free_pipeline.md).
@@ -68,7 +74,7 @@ metrics simply degrade to `NaN` and can be skipped.
 | `calibrate_threshold(scores, method="pot"\|"percentile", ...)` | `thresholds.py` | **Alert cut-off fitted on validation scores** (GPD/POT or percentile). |
 | `apply_threshold(scores, threshold)` | `thresholds.py` | 0/1 alert flags. |
 | `build_scored_frame(raw_df, keys, scores, schema)` | `scoring.py` | Attach `anomaly_score` + **raw** features to `(entity_id, period)`. |
-| `export_oot_top_anomalies(scored_df, schema, min_percentile=95.0, ...)` | `oot_report.py` | **Control workbook:** distinct individuals at/above P95 of the complete deduplicated OOT population, banded p95/p99. Report cards count cumulative P95/P97/P99 unions; the analyst dashboard separately applies the official P99 queue. |
+| `export_oot_top_anomalies(scored_df, schema, min_percentile=95.0, ...)` | `oot_report.py` | **Control workbook:** distinct individuals at/above P95 of complete deduplicated OOT, banded p95/p99. Report cards count P95/P97/P99 unions; the analyst queue requires validated agent filtering. |
 | `export_oot_top_decile(scored_df, schema, ...)` | `oot_report.py` | Percentage-based wrapper kept for backwards compatibility. |
 | `plot_embedding(X, scores_or_labels, method=...)` | `visualize.py` | 2D PCA/t-SNE/UMAP scatter coloured by score. |
 | `plot_roc_pr(y_true, scores)` | `visualize.py` | ROC + PR curves side by side. |

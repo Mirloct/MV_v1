@@ -1,0 +1,180 @@
+{
+  "metadata_date": "2026-11-29",
+  "policy_version": "triage-draft-2026-11-29",
+  "status": "draft",
+  "mode": "shadow",
+  "business_priorities": [
+    "patrimonial_imbalance",
+    "negative_list_interactions"
+  ],
+  "decision_cutoff": null,
+  "analysis_unit": "person_month_continuous_panel",
+  "conceptual_examples_not_column_mappings": [
+    "monthly credits (abonos)",
+    "ratio of excess over documented remuneration (exceso de haberes)",
+    "monthly count of distinct negative-listed persons who deposited to the person"
+  ],
+  "missing_values": {
+    "source_expectation": "normally no null values",
+    "handling": "ignore the missing value and/or flag it in uncertainties; never zero-fill",
+    "abstention_rule": "abstain for missing decisive evidence; missing nondecisive values or metadata only limit the supported conclusion",
+    "draft_policy_gate_still_applies": true
+  },
+  "review_capacity": null,
+  "capacity_unit": null,
+  "approved_by": null,
+  "approved_at": null,
+  "variable_dictionary": {
+    "expected_scope": "comprehensive",
+    "reference": "triage/dictionary.template.json",
+    "dictionary_version": "DRAFT_REPLACE_WITH_APPROVED_VERSION",
+    "entries_key": "fields",
+    "entry_contract_key": "entry_contract",
+    "verified_complete": false,
+    "required_per_field": [
+      "column",
+      "definition",
+      "dtype",
+      "unit",
+      "window",
+      "available_at",
+      "source",
+      "null_meaning",
+      "zero_meaning",
+      "derivation",
+      "priority_axis",
+      "limitations"
+    ],
+    "required_for_derived_fields": [
+      "derivation",
+      "window",
+      "available_at"
+    ],
+    "semantic_requirements_by_template_key": {
+      "column": "Exact field name; this is not an approved investigator concept mapping.",
+      "unit": "Specify currency and scale where applicable, not only a generic numeric unit.",
+      "window": "Per-field as_of date or explicit reference interval; the top-level dictionary as_of does not replace this.",
+      "available_at": "Per-field timestamp or approved availability rule, including timezone where relevant.",
+      "null_meaning": "Define nulls and all special missing-value codes explicitly.",
+      "zero_meaning": "Define measured zero separately from missing information.",
+      "derivation": "For derived fields specify formula, dependencies and derivation version; for source fields explicitly state not applicable.",
+      "limitations": "Document granularity, entity/time keys, revisions, reconciliation rules and coverage limits; these are not implied by a complete key set."
+    }
+  },
+  "concept_mappings": [],
+  "negative_lists": {
+    "representation": "monthly aggregate panel feature, not individual-record Boolean screening",
+    "required_aggregate_definition": [
+      "distinct_person_count_vs_transaction_count",
+      "month_or_window",
+      "deposit_direction_and_population"
+    ],
+    "record_when_provided": [
+      "source_authority",
+      "list_date_or_version",
+      "source_and_list_freshness"
+    ],
+    "aggregate_limitations_rule": "Record unavailable per-match identifiers or confidence as limitations; do not require them from an aggregate or force universal abstention. Abstain only when missing evidence is decisive for the proposed conclusion.",
+    "no_inference": "Do not reconstruct identities, certify individual matches or convert a positive count into a fraud verdict.",
+    "approved_sources": [],
+    "approved_aggregate_interpretation_rule": null
+  },
+  "patrimonial_imbalance": {
+    "approved_definition": null,
+    "approved_formula": null,
+    "ratio_definition_requirements": [
+      "formula",
+      "numerator",
+      "denominator",
+      "unit",
+      "month_or_window",
+      "zero_denominator_handling"
+    ],
+    "ratio_interpretation": "A value above zero is not automatically fraud or high priority; do not invent thresholds.",
+    "comparison_period": null,
+    "currency_and_stock_flow_reconciliation": null,
+    "materiality_rule": null
+  },
+  "symbolic_ranking_draft": {
+    "executable": false,
+    "weights": null,
+    "eligibility_gate": "Require approved concept mappings, comparable units, cutoff-valid evidence and sufficient decisive facts; otherwise abstain.",
+    "rules": [
+      "Evaluate continuous person-month patrimonial and negative-list interaction features as distinct business dimensions, preserving magnitudes and temporal context.",
+      "Joint supported evidence is a candidate for earlier human attention than otherwise comparable single-dimension evidence, subject to investigator approval.",
+      "Ignore or flag missing nondecisive values without zero-fill; clarify and abstain when decisive evidence is missing. Absence of evidence is not low priority.",
+      "Anomaly percentile and detector explanations provide context, never substitute for investigator facts or define business priority."
+    ],
+    "approved_high_medium_low_criteria": null,
+    "approved_tie_rule": null,
+    "approved_capacity_selection_rule": null,
+    "unresolved": [
+      "relative ordering between the two business dimensions",
+      "materiality and aggregate list-interaction interpretation criteria",
+      "capacity and priority thresholds",
+      "source coverage and temporal completeness"
+    ]
+  },
+  "current_output_rule": {
+    "priority": "needs_review",
+    "proposed_action": "request_information",
+    "required_reason_code": "policy_incomplete",
+    "missing_decisive_facts": "abstain_and_describe_missing_facts",
+    "fraud_verdict_allowed": false,
+    "automatic_case_dropping_allowed": false,
+    "automatic_workflow_changes_allowed": false,
+    "selected_for_review": false,
+    "justification": "nonempty explanation of draft abstention and missing approved criteria"
+  },
+  "external_validation": {
+    "required": true,
+    "schema": "decision.schema.json",
+    "expected_ids_source": "authorized batch cases; consolidated coverage against manifest ordered_case_ids",
+    "checks": [
+      "exactly every expected case_id once; no unexpected IDs",
+      "run_id and policy_version equal the authorized context",
+      "manifest hashes verified and case-relative JSON Pointers resolved by case_id",
+      "evidence references resolve to this case and support the stated reasons",
+      "as_of semantics and available_at comply with the decision cutoff",
+      "draft policy produces only needs_review with policy_incomplete and exact proposed_action request_information",
+      "case workflow remains independent of model class and proposed priority",
+      "every decision includes selected_for_review boolean and nonempty justification",
+      "draft requires selected_for_review false",
+      "approved shadow permits evaluation only; publication requires approved review mode",
+      "selected cases require nonempty factual evidence references and grounded justification",
+      "no P99 fallback; dashboard pending until complete validated review response"
+    ]
+  },
+  "publication_contract": {
+    "dashboard_population": "only validated agent-selected cases with their justifications",
+    "candidate_population": "full P95 union; exactly one decision for every exported case_id",
+    "fallback": "none; never publish a P99 or unfiltered P95 fallback",
+    "draft": {
+      "required_mode": "shadow",
+      "selected_for_review": false,
+      "operational_publication_allowed": false
+    },
+    "approved_shadow": {
+      "purpose": "evaluation only; selections are simulated",
+      "operational_publication_allowed": false
+    },
+    "approved_review": {
+      "required_status": "approved",
+      "required_mode": "review",
+      "operational_publication_allowed": "only after complete package/response validation and approved business criteria"
+    },
+    "selected_case_requirements": [
+      "selected_for_review is true",
+      "nonempty factual evidence_paths resolving to this case",
+      "nonempty justification grounded in those facts"
+    ],
+    "unselected_cases": "retain decisions and evidence in the audit package; do not render as operational cases or close their workflow",
+    "empty_selection": "explicit zero-selected dashboard after valid approved review response, not a technical fallback",
+    "pending_or_invalid_response": "dashboard pending/unavailable; never reuse a previous run as the current dashboard",
+    "pipeline_sequence": [
+      "main exports full P95 package and leaves dashboard pending",
+      "operator obtains and validates complete agent response",
+      "standalone builder publishes selected cases and justifications; command forthcoming"
+    ]
+  }
+}

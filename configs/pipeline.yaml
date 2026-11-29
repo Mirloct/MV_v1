@@ -1,5 +1,5 @@
 # configs/pipeline.yaml -- EL ÚNICO archivo que se edita para el diagnóstico.
-# Last modified: 2026-11-26 — Excel de control P95; dashboard P99.
+# Last modified: 2026-11-29 — Excel/P95 para agente; dashboard sólo selección validada.
 #
 # Precedencia: flag de línea de comandos > valor fijado en código > este archivo > default.
 # Clave desconocida o valor inválido detiene la corrida y lista las claves válidas.
@@ -41,8 +41,9 @@ dashboard:
   # data.identification_columns). Si el valor cambia entre meses, se muestra
   # el del último mes no vacío, por campo.
   identity_columns: [despuestocolaborador]
-  # Cola operativa oficial: casos con score >= P99 en cualquiera de los dos
-  # detectores, con pestañas Solo IF, Solo IF+VAE e Intersección.
+  # Referencia diagnóstica/compatibilidad de la vista técnica legacy.
+  # Ya NO controla la cola operativa: scripts/build_triaged_dashboard.py publica
+  # sólo selected_for_review=true del agente, con justificación y política aprobada.
   review_percentile: 99.0
 
 output:

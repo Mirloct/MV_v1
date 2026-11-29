@@ -29,8 +29,9 @@ Two hard rules for everything below:
 
 Data sources / inputs: the run's chart-data payload and model diagnostics.
 Created: 2026-08-22
-Last modified: 2026-11-26
+Last modified: 2026-11-29
 Changelog:
+- 2026-11-29: Statistical score tails no longer imply the agent-filtered workload.
 - 2026-11-26: Added stacked P95 detail and full-tail VAE score views with explicit counts.
 - 2026-11-25: Computed agreement from numeric quantiles and removed the
   unsupported independence claim for stacked detectors.
@@ -215,8 +216,8 @@ FIGURE_NOTES: dict[str, str] = {
         "fuera de tiempo (OOT), con el umbral de alerta calibrado dibujado "
         "encima. La forma esperada es una masa normal densa con una cola "
         "derecha delgada: el umbral debe ubicarse en esa cola, y la masa a "
-        "su derecha es exactamente el volumen de trabajo que genera la cola "
-        "de alertas."
+        "su derecha mide la selección de ese umbral estadístico; el volumen "
+        "de revisión operativa depende de la selección validada del agente."
     ),
     "score_distribution_supervised": (
         "Dónde ubica el detector a las filas normales conocidas frente a "

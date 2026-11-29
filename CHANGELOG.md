@@ -3311,3 +3311,22 @@ Dos scripts nuevos, mismo patrón de ~20 líneas que `suite_plus_sensitivity.py`
   out-of-detail and non-finite counts. Neither scores nor thresholds are changed.
 - Added extreme-score, count-conservation, card-union and P95 export tests plus
   a synthetic report/browser fixture; updated configuration and documentation.
+
+## 2026-11-29 — P95 investigative evidence and shadow-agent contracts
+
+- Export the numeric union P95 to local JSON/JSONL, JSON batches, schema and
+  hashed manifest per run; preserve retained panel history and unavailable explanations.
+- Separate required evidence export Phase9a from dashboard Phase9b diagnostics.
+- Add strict shadow-response validation: package integrity, authorized policy,
+  exact case coverage, real evidence pointers and fail-closed draft actions.
+- Confirm continuous person-month investigative signals: deposits, excess-income
+  ratios and counts of negative-list depositors. Exceptional nulls are omitted and
+  flagged per value, never converted to zero. No column semantics or weights invented.
+- Add researched before/after design, Copilot instructions, dictionary/policy
+  templates, versioned wiki/ADR/issue log, benchmarks and adversarial evidence.
+- Excel remains P95. User clarification supersedes the initial shadow-only route:
+  main publishes a pending data-free dashboard; the post-agent builder accepts only
+  selected_for_review cases and justifications from an approved review-mode policy.
+  No P99/unfiltered fallback; no retraining for publication. Package schema2 includes
+  original-population ranks, monthly scores and key schema for reproducible rendering.
+- No external AI deployment, case-store migration or demonstrated fraud-yield gain.

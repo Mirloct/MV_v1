@@ -1,9 +1,10 @@
-"""Focused contract tests for the analyst dashboard's P99 tabs/download.
+"""Technical legacy-renderer regression tests; operational gating is tested separately.
 
 Data sources / inputs: synthetic detector tables, percentiles, and entity history.
 Created: 2026-08-30
-Last modified: 2026-11-25
+Last modified: 2026-11-29
 Changelog:
+- 2026-11-29: Explicitly opt into nonoperational legacy fixtures; default is pending.
 - 2026-11-22: Rebased the official review-union assertions from P95 to P99.
 - 2026-11-25: Exercise raw-score quantiles and executable browser case-state regressions.
 """
@@ -67,6 +68,7 @@ class AnalystDashboardTests(unittest.TestCase):
                  "only-if": 1.0, "only-vae": 8.0, "both": 7.0, "control-only": 2.0},
                 {"only-vae": ["2026-09"], "both": ["2026-09"]},
                 n_total_oot=104,
+                technical_legacy=True,
                 out_path=str(out),
                 model_tables={"iforest": if_table, "vae": vae_table},
                 months_present_by_model={
@@ -173,6 +175,7 @@ class MultipleIdentityColumnsTests(unittest.TestCase):
                 {"only-if": 0.2}, {"only-if": 8.0},
                 {"only-if": ["2026-09"]},
                 n_total_oot=1,
+                technical_legacy=True,
                 out_path=str(out),
                 model_tables={"vae": vae_table},
                 months_present_by_model={"vae": {"only-if": ["2026-09"]}},
@@ -434,6 +437,7 @@ class OfficialScoreSelectionTests(unittest.TestCase):
                 if_pcts or {}, vae_pcts or {}, if_scores, vae_scores or {}, {},
                 n_total_oot=len(if_scores), out_path=str(out),
                 review_percentile=review_percentile,
+                technical_legacy=True,
             )
             return out.read_text(encoding="utf-8")
 

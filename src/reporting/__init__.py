@@ -17,10 +17,12 @@ live, on localhost only, while the run is still in progress.
 
 :func:`src.reporting.analyst_dashboard.build_analyst_dashboard` renders one
 self-contained "Cola de Revisión" HTML (not one per model -- both Isolation
-Forest and IF+VAE percentiles are joined in memory). The configured P99 union is split
-into only-IF, only-IF+VAE and intersection tabs; each profile can download
+Forest and IF+VAE percentiles are joined in memory). Operational publication uses
+validated agent selections from P95 candidates and includes justifications.
+The default without a selection is pending, with no percentile fallback.
+Selected cases split into only-IF, only-IF+VAE and intersection provenance tabs; each profile downloads
 the entity's complete raw history with every original column. No external
-data source or business categorization is layered on top. See `CONTEXT.md`
+network source is contacted by rendering. See `CONTEXT.md`
 "Downstream analyst dashboard".
 """
 

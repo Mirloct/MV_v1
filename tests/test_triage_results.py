@@ -195,6 +195,24 @@ def test_reject_altered_case_payload(package):
         verified_package(path)
 
 
+def test_declared_batch_cannot_lose_digest_coverage(package):
+    manifest = read_strict_json(package["manifest"])
+    batch = manifest["batches"][0]
+    del manifest["files"][batch]
+    Path(package["batches"][0]).write_text("corrupted", encoding="utf-8")
+    Path(package["manifest"]).write_text(json.dumps(manifest), encoding="utf-8")
+    with pytest.raises(ValueError, match="manifest omits"):
+        verified_package(package["cases_json"])
+
+
+def test_nonempty_package_cannot_claim_zero_batches(package):
+    manifest = read_strict_json(package["manifest"])
+    manifest.update(batches=[], batch_count=0)
+    Path(package["manifest"]).write_text(json.dumps(manifest), encoding="utf-8")
+    with pytest.raises(ValueError, match="batch coverage/count"):
+        verified_package(package["cases_json"])
+
+
 @pytest.mark.parametrize("mutation", ["run", "count", "ids", "omitted", "escape"])
 def test_reject_manifest_drift(package, mutation):
     manifest = read_strict_json(package["manifest"])

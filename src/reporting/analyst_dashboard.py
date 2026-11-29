@@ -115,7 +115,8 @@ def build_analyst_dashboard(
     """Render the single, unified analyst review-queue dashboard.
 
     Operational callers must supply agent_selection, including an empty pending
-    selection before results arrive. None retains nonoperational legacy behavior.
+    selection before results arrive. None yields pending; nonoperational legacy
+    rendering requires technical_legacy=True explicitly.
 
     Args:
         table: The table `export_oot_top_anomalies` returned for

@@ -145,6 +145,12 @@ de criterios. El builder comparte lock con main para destinos de artifacts y usa
 lock local en destinos aislados; test de contención rechazó al segundo escritor
 antes de mutar la salida. Main invalida la vista anterior al iniciar una corrida.
 
+Última revisión independiente del commit e8a8fbe: 153 tests/20 subtests pasaron,
+pero reprodujo una omisión de cobertura de hashes de lotes declarados. Se añadió
+gate de todos los lotes y conteos derivados de case_count/batch_size, con dos
+contraejemplos independientes. Las ejecuciones CI de ese commit se sustituyen por
+checks del commit corregido; no se usan como evidencia de la corrección nueva.
+
 Límites pendientes: no existe diccionario real adjunto, política sustantiva aprobada,
 capacidad K, integración desplegada en Copilot ni comparación con etiquetas maduras.
 La corrección estructural no valida procedencia externa, cronología semántica,

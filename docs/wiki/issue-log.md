@@ -15,6 +15,7 @@ Creado/actualizado: 2026-11-29. Dueño: lead; evidencia enlazada, sin datos pers
 | TRIAGE-009 | Fechas no vacías parecían válidas | No se parseaban approval/cutoff | ISO-8601 con zona horaria y contraejemplos de fecha inválida | Corregido |
 | TRIAGE-010 | Listas negativas se interpretaron como screening por nombre obligatorio | Señales reales son continuas persona-mes | Aclaración incorporada: conteos agregados, ratios y abonos; nulos por valor | Corregido en contexto y estrategia |
 | TRIAGE-011 | Mantener P99 contradecía selección exclusiva del agente | Diseño inicial en sombra superado por aclaración explícita | Dos etapas: main deja pendiente; builder publica sólo seleccionados con motivos; tests fuera de P99, cero casos y respuesta parcial | Corregido |
+| TRIAGE-012 | Un lote declarado podía perder su digest y el wrapper seguía publicando | Sólo se exigían hashes para tres archivos centrales | Exigir hashes de todos los lotes declarados y conteos coherentes con casos/batch_size; contraejemplos de lote corrupto sin digest y cero lotes | Corregido antes de merge |
 
 Para reproducir y ver resultados: `docs/ai_triage_validation.md`. Para continuar:
 `docs/ai_triage_task_ledger.md`. Las pruebas de contrato no resuelven los pendientes

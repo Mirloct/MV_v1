@@ -51,6 +51,17 @@ def _verify_file(root: Path, name: str, record: dict) -> None:
         raise ValueError(f"package integrity mismatch for {name!r}; restore the frozen package")
 
 
+def _required_files(manifest: dict) -> set:
+    size = manifest["batch_size"]
+    if type(size) is not int or not 1 <= size <= 25:
+        raise ValueError("manifest batch_size must be an integer in [1,25]")
+    batches = manifest["batches"]
+    expected_count = (manifest["case_count"] + size - 1) // size
+    if len(batches) != expected_count or len(set(batches)) != expected_count or manifest["batch_count"] != expected_count:
+        raise ValueError("manifest batch coverage/count mismatch; restore the original package")
+    return {"cases.json", "schema.json", "cases.jsonl", *batches}
+
+
 def verified_package(cases_path: str | Path) -> dict:
     """Verify local package contents before accepting an external response."""
     path = Path(cases_path).resolve()
@@ -58,7 +69,7 @@ def verified_package(cases_path: str | Path) -> dict:
         raise ValueError("use the consolidated cases.json beside its original manifest")
     root = path.parent
     manifest = read_strict_json(root / "manifest.json")
-    if not {"cases.json", "schema.json", "cases.jsonl"}.issubset(manifest["files"]):
+    if not _required_files(manifest).issubset(manifest["files"]):
         raise ValueError("manifest omits required package files; restore the original manifest")
     for name, record in manifest["files"].items():
         _verify_file(root, name, record)

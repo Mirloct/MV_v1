@@ -506,6 +506,11 @@ combinaciones son cuatro puntos de entrada, cada uno un nombre de conveniencia
 sobre banderas de `main.py` -- ninguno duplica lógica, los cuatro llaman al
 mismo `run_pipeline`:
 
+Las cuatro opciones exportan candidatos P95 y dejan el dashboard pendiente.
+Después de procesarlos con el agente, publica exclusivamente sus seleccionados:
+`python scripts/build_triaged_dashboard.py --cases PAQUETE/cases.json --response decisiones.json --policy politica_aprobada.json`.
+No se vuelve a entrenar en ese segundo paso; se requieren todas las decisiones y sus justificaciones.
+
 | Script | Banderas equivalentes | Tunea/ajusta | Corre la suite |
 |---|---|---|---|
 | `python main.py` | (ninguna, es el default) | Sí | Sí |

@@ -150,6 +150,10 @@ pero reprodujo una omisión de cobertura de hashes de lotes declarados. Se añad
 gate de todos los lotes y conteos derivados de case_count/batch_size, con dos
 contraejemplos independientes. Las ejecuciones CI de ese commit se sustituyen por
 checks del commit corregido; no se usan como evidencia de la corrección nueva.
+El worker confirmó corregido ese contraejemplo y cerró la revisión sin hallazgos
+restantes en su alcance. El traspaso de identidades configuradas al segundo paso
+se verificó adicionalmente: **65 tests pasaron**, incluidos defaults del manifiesto,
+override vacío y navegador real. Los campos no se pierden al cambiar de etapa.
 
 Límites pendientes: no existe diccionario real adjunto, política sustantiva aprobada,
 capacidad K, integración desplegada en Copilot ni comparación con etiquetas maduras.

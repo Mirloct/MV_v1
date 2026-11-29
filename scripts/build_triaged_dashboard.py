@@ -24,7 +24,8 @@ def main(argv=None):
     parser.add_argument("--response", required=True)
     parser.add_argument("--policy", required=True)
     parser.add_argument("--out")
-    parser.add_argument("--identity-columns", nargs="*", default=[])
+    parser.add_argument("--identity-columns", nargs="*", default=None,
+                        help="Override the configured fields saved in the package; empty list hides them")
     args = parser.parse_args(argv)
     try:
         result = build_triaged_dashboard(cases_path=args.cases, response_path=args.response,

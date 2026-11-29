@@ -2125,6 +2125,7 @@ def run_pipeline(config: PipelineConfig) -> dict:
             model_tables=dashboard_explanation_tables,
             score_records={"iforest": keys.assign(anomaly_score=if_scores),
                            "vae": keys.assign(anomaly_score=vae_scores)},
+            identity_columns=config.analyst_identity_columns,
             oot_periods=split.oot_periods, run_id=ctx.run_id,
             out_dir=os.path.join(REPORTS_DIR, "agent_triage"),
         )

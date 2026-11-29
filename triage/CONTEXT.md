@@ -28,6 +28,9 @@ etiquetas de fraude ni validación científica del método.
 El exportador local `src/evaluation/agent_export.py` recibe `entity_records`,
 `schema`, `model_scores`, `model_tables`, `oot_periods`, `run_id`, `out_dir`,
 `score_records` y `batch_size` (máximo 25). El esquema 2.0 conserva percentiles
+de presentación; `identity_columns` conserva la lista de identidad configurada,
+incluida la lista vacía. El builder la usa por defecto salvo override explícito.
+El paquete también conserva percentiles
 de la población original y scores persona-mes; main suministra scores alineados
 con claves/mes. Produce `cases.json`, JSONL, lotes y manifiesto. La
 selección es la unión P95 por detector sobre máximos OOT por entidad, con empates.

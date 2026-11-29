@@ -167,7 +167,8 @@ def _write_json(path: Path, value) -> None:
                                separators=(",", ":")) + "\n", encoding="utf-8")
 
 
-def _write_package(stage: Path, envelope: dict, batch_size: int, columns: list, panel_schema: dict, population: int) -> list[str]:
+def _write_package(stage: Path, envelope: dict, batch_size: int, columns: list, panel_schema: dict, population: int,
+                   identity_columns) -> list[str]:
     cases = envelope["cases"]
     _write_json(stage / "cases.json", envelope)
     with (stage / "cases.jsonl").open("w", encoding="utf-8", newline="\n") as stream:
@@ -194,6 +195,7 @@ def _write_package(stage: Path, envelope: dict, batch_size: int, columns: list, 
         "batch_count": len(batches), "batch_size": batch_size, "batches": batches,
         "ordered_case_ids": [c["case_id"] for c in cases], "source_columns": columns,
         "panel_schema": panel_schema, "oot_population_count": population,
+        "identity_columns": list(identity_columns),
         "history_scope": "retained_panel", "workflow_state": "unavailable",
         "hash_algorithm": "SHA256", "files": files,
     })
@@ -222,7 +224,8 @@ def _population_metrics(scores: dict) -> tuple[dict, int]:
 def export_agent_package(*, entity_records: pd.DataFrame, schema: PanelSchema,
                          model_scores: dict[str, dict], model_tables: dict[str, pd.DataFrame],
                          oot_periods, run_id: str, out_dir: str, batch_size: int = 25,
-                         score_records: dict[str, pd.DataFrame] | None = None) -> dict:
+                         score_records: dict[str, pd.DataFrame] | None = None,
+                         identity_columns=()) -> dict:
     try:
         target = _destination(out_dir, run_id, batch_size)
         scores, selected, cutoffs = _detectors(model_scores)
@@ -248,7 +251,7 @@ def export_agent_package(*, entity_records: pd.DataFrame, schema: PanelSchema,
         stage = Path(tempfile.mkdtemp(prefix=f".{run_id}-", dir=target.parent))
         batches = _write_package(stage, envelope, batch_size, list(entity_records.columns),
                                  {"entity_col": entity_col, "time_col": schema.time_col},
-                                 population)
+                                 population, identity_columns)
         if target.exists() or target.is_symlink():
             raise FileExistsError("run directory appeared during staging")
         os.rename(stage, target)

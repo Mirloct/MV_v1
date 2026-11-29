@@ -98,7 +98,9 @@ def _render(cases: dict, manifest: dict, response: dict, policy: dict, output: s
         months_present=vae["months"], n_total_oot=manifest["oot_population_count"], out_path=output,
         model_tables={"iforest": forest["table"], "vae": vae["table"]},
         months_present_by_model={"iforest": forest["months"], "vae": vae["months"]},
-        entity_records=history, identity_columns=identity_columns, review_percentile=95,
+        entity_records=history, identity_columns=(manifest.get("identity_columns", [])
+                                                 if identity_columns is None else identity_columns),
+        review_percentile=95,
         agent_selection=_selection(cases, response, policy))
 
 
@@ -113,7 +115,7 @@ def _output_path(cases_path: str, response_path: str, policy_path: str, out_path
 
 
 def _build_triaged_dashboard(*, cases_path: str, response_path: str, policy_path: str,
-                            out_path: str | None = None, identity_columns=()) -> dict:
+                            out_path: str | None = None, identity_columns=None) -> dict:
     destination = _output_path(cases_path, response_path, policy_path, out_path)
     # Invalidate first: malformed or incomplete responses must never leave a stale queue.
     write_pending_dashboard(cases_path, str(destination))
@@ -137,7 +139,7 @@ def _build_triaged_dashboard(*, cases_path: str, response_path: str, policy_path
 
 
 def build_triaged_dashboard(*, cases_path: str, response_path: str, policy_path: str,
-                           out_path: str | None = None, identity_columns=()) -> dict:
+                           out_path: str | None = None, identity_columns=None) -> dict:
     """Serialize shared artifact writers, then validate and publish the exact selection."""
     destination = _output_path(cases_path, response_path, policy_path, out_path)
     lock = Path(paths.ARTIFACTS_DIR) / ".pipeline.lock"

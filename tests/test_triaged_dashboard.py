@@ -24,12 +24,13 @@ from src.utils.run_lock import artifact_lock
 def flow(tmp_path):
     ids = [f"PERSON_{i:03d}" for i in range(100)]
     frame = pd.DataFrame({"id": ids, "month": ["2026-11"] * 100, "abonos": list(range(100)),
-                          "depositantes_lista": [0] * 99 + [3]})
+                          "depositantes_lista": [0] * 99 + [3], "despuestocolaborador": ["Analista"] * 100})
     scores = dict(zip(ids, range(100)))
     records = frame[["id", "month"]].assign(anomaly_score=list(range(100)))
     package = export_agent_package(entity_records=frame, schema=PanelSchema("month", "id", None),
                                    model_scores={"iforest": scores, "vae": scores}, model_tables={},
                                    score_records={"iforest": records, "vae": records},
+                                   identity_columns=["despuestocolaborador"],
                                    oot_periods=["2026-11"], run_id="flow", out_dir=str(tmp_path))
     cases = json.loads(Path(package["cases_json"]).read_text(encoding="utf-8"))
     policy = {"policy_version": "synthetic-reviewed", "mode": "review", "status": "approved",
@@ -63,6 +64,19 @@ def test_pending_page_contains_no_candidate_data_and_replaces_stale_output(flow)
     page = Path(flow["out_path"]).read_text(encoding="utf-8")
     assert "Pendiente de selección" in page
     assert "PERSON_" not in page
+
+
+def test_configured_identity_fields_survive_the_agent_handoff(flow):
+    result = build_triaged_dashboard(**flow)
+    page = Path(result["dashboard"]).read_text(encoding="utf-8")
+    assert "<th>despuestocolaborador</th>" in page
+    assert '<td class="identitycell">Analista</td>' in page
+
+
+def test_explicit_empty_identity_override_is_valid(flow):
+    result = build_triaged_dashboard(**flow, identity_columns=[])
+    page = Path(result["dashboard"]).read_text(encoding="utf-8")
+    assert "<th>despuestocolaborador</th>" not in page
 
 
 def test_incomplete_agent_response_blocks_and_invalidates_previous_dashboard(flow):

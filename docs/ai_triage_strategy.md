@@ -206,6 +206,9 @@ agente, sin reordenar por score. Las pestañas describen qué detector incorpor�
 persona al universo P95; no aplican un segundo P99 sobre lo ya filtrado. Se muestran
 justificación, prioridad, evidencias e incertidumbres. Un seleccionado requiere al
 menos una referencia a un valor presente. Una política shadow no puede publicar.
+Los campos de identidad de `dashboard.identity_columns` se guardan en el manifiesto
+y se recuperan automáticamente al publicar. `--identity-columns` permite cambiarlos;
+pasarlo sin valores conserva una lista vacía válida y oculta esa columna.
 Respuesta ausente, inválida, incompleta o de otra corrida deja el dashboard pendiente;
 una respuesta válida que selecciona cero produce una cola vacía válida, sin fallback.
 Con cero candidatos,

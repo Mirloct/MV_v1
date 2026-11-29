@@ -18,8 +18,9 @@ Data sources / inputs: configured panel data, reviewed-label files, model
 artifacts, and ``configs/pipeline.yaml``; writes run models, diagnostics, and
 reporting context under the project artifact tree.
 Created: 2026-08-22
-Last modified: 2026-11-26
+Last modified: 2026-11-29
 Changelog:
+- 2026-11-29: P95 agent packages; operational dashboard awaits validated selections.
 - 2026-11-26: Raised the Excel control default to P95; analyst queue stays P99.
 - 2026-11-25: Reconciled the report headline with the actual detector union
   and disclosed split-count fallback cohorts.
@@ -813,6 +814,9 @@ def run_pipeline(config: PipelineConfig) -> dict:
     ctx = observability.start_run(config=asdict(config), seed=config.seed)
     logger.info("Run ID: %s (config_hash=%s) -- structured events: %s",
                 ctx.run_id, ctx.config_hash, ctx.events_path)
+    from src.reporting.triaged_dashboard import write_pending_dashboard
+
+    write_pending_dashboard(os.path.join(REPORTS_DIR, "agent_triage", ctx.run_id, "cases.json"))
     observability.check(
         name="reproducibility.seed_recorded", category="reproducibility",
         definition="A fixed random seed is set for this run.",
@@ -2108,119 +2112,31 @@ def run_pipeline(config: PipelineConfig) -> dict:
                     "deliverables are unaffected.", exc,
                 )
 
-    # -- Analyst dashboard: ONE file, IF + VAE scores together -------------- #
-    # Not one per deliverable model: the dashboard shows both detectors'
-    # scores for the same individual side by side (an in-memory join on
-    # `true_oot_entity_scores`, Phase 8 -- both detectors are always
-    # evaluated regardless of `--stack-iforest-into-vae`). The queue is the
-    # Configured-percentile union (P99 officially), split into only-IF,
-    # only-IF+VAE, and intersection tabs.
-    with log_phase("Phase 9b: analyst dashboard"):
-        try:
-            from scipy.stats import rankdata
+    # -- Local evidence for external shadow triage (required, no AI calls) -- #
+    with log_phase("Phase 9a: P95 agent evidence export"):
+        from src.evaluation.agent_export import export_agent_package
 
-            from src.evaluation import (
-                build_scored_frame,
-                months_present_by_entity,
-                oot_period,
-            )
-            from src.reporting import build_analyst_dashboard
+        agent_package = export_agent_package(
+            entity_records=df, schema=schema,
+            model_scores={
+                "iforest": chart_data["models"]["iforest"]["true_oot_entity_scores"],
+                "vae": chart_data["models"]["vae"]["true_oot_entity_scores"],
+            },
+            model_tables=dashboard_explanation_tables,
+            score_records={"iforest": keys.assign(anomaly_score=if_scores),
+                           "vae": keys.assign(anomaly_score=vae_scores)},
+            oot_periods=split.oot_periods, run_id=ctx.run_id,
+            out_dir=os.path.join(REPORTS_DIR, "agent_triage"),
+        )
+        logger.info("P95 investigative evidence (local, shadow only): %s", agent_package["manifest"])
 
-            primary_name = config.deliverable_models[-1]
-            if primary_name not in deliverable_tables:
-                raise RuntimeError(
-                    f"no OOT export found for the primary deliverable model {primary_name!r}"
-                )
-
-            def _entity_scores(model_name: str) -> dict:
-                return chart_data["models"].get(model_name, {}).get(
-                    "true_oot_entity_scores"
-                ) or {}
-
-            def _percentiles(entity_scores: dict) -> dict:
-                if not entity_scores:
-                    return {}
-                ids = list(entity_scores.keys())
-                vals = np.asarray([entity_scores[i] for i in ids], dtype=float)
-                pct = 100.0 * rankdata(vals) / len(vals)
-                return dict(zip(ids, pct))
-
-            if_scores_by_entity = _entity_scores("iforest")
-            vae_scores_by_entity = _entity_scores("vae")
-            primary_scores_by_entity = (
-                vae_scores_by_entity if primary_name == "vae" else if_scores_by_entity
-            )
-            if_percentiles = _percentiles(if_scores_by_entity)
-            vae_percentiles = _percentiles(vae_scores_by_entity)
-
-            time_col = schema.time_col or "period"
-            oot_periods = oot_period(
-                keys, time_col=time_col, n_oot_periods=config.n_oot_periods,
-            )
-            dash_score_col = "anomaly_score"  # build_scored_frame's default
-            months_by_model = {}
-            for dash_model_name, dash_scores in (
-                ("iforest", if_scores_by_entity), ("vae", vae_scores_by_entity),
-            ):
-                dash_cutoff = (
-                    float(np.percentile(
-                        list(dash_scores.values()), float(config.analyst_review_percentile)
-                    ))
-                    if dash_scores else float("nan")
-                )
-                dash_scored_df = build_scored_frame(
-                    df, keys, models[dash_model_name][1], schema,
-                )
-                months_by_model[dash_model_name] = months_present_by_entity(
-                    dash_scored_df, schema, oot_periods, cutoff=dash_cutoff,
-                    score_col=dash_score_col,
-                )
-            dashboard_path = build_analyst_dashboard(
-                deliverable_tables[primary_name], schema, primary_name, oot_periods,
-                if_percentiles, vae_percentiles,
-                if_scores_by_entity, vae_scores_by_entity, months_by_model[primary_name],
-                n_total_oot=len(primary_scores_by_entity), score_col=dash_score_col,
-                model_tables={
-                    name: dashboard_explanation_tables.get(name, export_table)
-                    for name, export_table in deliverable_tables.items()
-                },
-                months_present_by_model=months_by_model,
-                entity_records=df,
-                identity_columns=config.analyst_identity_columns,
-                review_percentile=float(config.analyst_review_percentile),
-            )
-            analyst_dashboard_path = dashboard_path
-            # Operational count uses both full detector populations; the
-            # broader Excel and its optional top-N override are independent.
-            from src.evaluation.review_policy import review_union
-            review_ids = review_union(
-                if_scores_by_entity, vae_scores_by_entity,
-                config.analyst_review_percentile,
-            )
-            oot_review_count = len(review_ids)
-            oot_review_rate = len(review_ids) / max(
-                1, len(set(if_scores_by_entity) | set(vae_scores_by_entity))
-            )
-            _dash_ok = os.path.isfile(dashboard_path) and os.path.getsize(dashboard_path) > 0
-            observability.check(
-                name="artifact.analyst_dashboard_written", category="artifact",
-                definition="The unified analyst review-queue dashboard HTML exists "
-                           "and is non-empty.",
-                expected="file exists and size_bytes > 0", severity="warning",
-                passed=_dash_ok,
-                observed={"path": dashboard_path,
-                          "size_bytes": os.path.getsize(dashboard_path) if _dash_ok else 0},
-                failure_action="Best-effort artifact; the OOT Excel deliverable(s) above "
-                               "are unaffected. Check the log for the dashboard-build error.",
-                evidence=dashboard_path,
-            )
-        except Exception as exc:
-            logger.exception("Required analyst dashboard failed in Phase 9b")
-            raise RuntimeError(
-                "Phase 9b failed: the official analyst dashboard could not be built. "
-                "Inspect the preceding exception in artifacts/logs/execution.log; "
-                "the P95 control workbook does not replace the operational queue."
-            ) from exc
+    # Only an externally validated agent selection may populate the operational dashboard.
+    # This training/export stage publishes an explicit empty pending page, so a stale
+    # unfiltered queue cannot masquerade as this run's operational output.
+    with log_phase("Phase 9b: analyst dashboard pending agent decisions"):
+        analyst_dashboard_path = write_pending_dashboard(agent_package["cases_json"])
+        oot_review_count = 0
+        oot_review_rate = 0.0
 
     # -- Phase 9c: IF-VAE diagnostic suite (on by default) ------------------- #
     # Cross-validates this run's own already-fitted IF+VAE against the
@@ -2636,6 +2552,7 @@ def run_pipeline(config: PipelineConfig) -> dict:
             "title": "Reporte de Detección de Anomalías del Panel Bancario",
             "generated_at": generated_at,
             "dataset": {
+                "analyst_queue_status": "pending_agent",
                 "rows": int(df.shape[0]),
                 "columns": int(df.shape[1]),
                 "entities": n_entities,
@@ -2728,7 +2645,9 @@ def run_pipeline(config: PipelineConfig) -> dict:
 
     artifacts = {
         "oot_excels": oot_excels,
+        "agent_package": agent_package,
         "analyst_dashboard": analyst_dashboard_path,
+        "analyst_dashboard_status": "pending_agent",
         "ifvae_diagnostic_report": (
             diagnostic_suite_result["report_md_path"] if diagnostic_suite_result else None
         ),
@@ -2752,6 +2671,7 @@ def run_pipeline(config: PipelineConfig) -> dict:
         "PIPELINE COMPLETE - artifact locations:",
         f"  IF P95 checkpoint: {p95_path}",
         f"  OOT Excel(s)   : {', '.join(oot_excels.values()) or '(none)'}",
+        f"  P95 agent evidence: {agent_package['manifest']}",
         f"  Analyst dashboard: {analyst_dashboard_path or '(none)'}",
         f"  IF-VAE diagnostic suite: {artifacts['ifvae_diagnostic_report'] or '(not run)'}",
         f"  Sensitivity analysis: {artifacts['sensitivity_analysis'].get('html', '(not run)')}",
@@ -2827,7 +2747,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
         description=(
             "End-to-end banking-panel anomaly-detection pipeline: data -> "
             "preprocessing -> Isolation Forest + VAE (tune/fit) -> evaluation "
-            "-> OOT P95+ control Excel + P99 analyst dashboard -> interpretability -> HTML/MD report. "
+            "-> OOT P95+ control Excel + agent evidence -> pending analyst dashboard -> HTML/MD report. "
             "Defaults perform a quick CPU run; use --full for the spec-scale run."
         ),
     )

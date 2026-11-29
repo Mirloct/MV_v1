@@ -15,20 +15,24 @@ view derived from the same OOT block
 (:func:`src.evaluation.oot_report.months_present_by_entity`). No business
 categorization is invented over `top_5_variables`.
 
-One dashboard, not one per model: both detector percentiles are shown for
-every individual in the union of both configured-percentile queues. Three tabs make agreement
-explicit: only IF, only IF+VAE, and their intersection. The detail view embeds
+Operational callers supply an explicit agent selection, including a pending
+empty selection before results arrive. That selection alone controls queue
+membership and order; supplied P95 candidate memberships define detector tabs.
+The None selection API retains legacy quantiles for nonoperational technical use.
+Three tabs make agreement explicit: only IF, only IF+VAE, and their intersection. The detail view embeds
 the selected individual's complete raw history (every available source row
 and column) for an offline CSV download. Case-review state is maintained in
 the browser so this self-contained HTML can be used without a backend.
-Data sources / inputs: detector OOT scores/percentiles, exported explanation
-tables, raw entity history, and the configured review percentile.
+Data sources / inputs: explicit agent selections and justifications, detector OOT
+scores/percentiles, exported explanation tables, retained entity history, and the
+legacy technical review percentile.
 Created: 2026-08-30
-Last modified: 2026-11-25
+Last modified: 2026-11-29
 Changelog:
 - 2026-11-22: Made the review universe, labels, recurrence, and logs use the
   configured official percentile (P99 by default).
 - 2026-11-25: Use shared raw-score review selection and validate browser case state.
+- 2026-11-29: Explicit agent selections control the queue; None is legacy technical use only.
 """
 
 from __future__ import annotations
@@ -41,7 +45,10 @@ from typing import Optional, Sequence
 import pandas as pd
 
 from src.data.loader import PanelSchema
-from src.evaluation.review_policy import review_ids
+from src.reporting.analyst_selection import (
+    decision_cells, resolve_dashboard_selection, selection_banner, selection_chrome,
+    selection_presentation,
+)
 from src.utils import paths
 from src.utils.logging_config import setup_logging
 
@@ -103,8 +110,12 @@ def build_analyst_dashboard(
     entity_records: Optional[pd.DataFrame] = None,
     identity_columns: Sequence[str] = ("puesto",),
     review_percentile: float = 99.0,
+    *, agent_selection: Optional[dict] = None, technical_legacy: bool = False,
 ) -> str:
     """Render the single, unified analyst review-queue dashboard.
+
+    Operational callers must supply agent_selection, including an empty pending
+    selection before results arrive. None retains nonoperational legacy behavior.
 
     Args:
         table: The table `export_oot_top_anomalies` returned for
@@ -148,8 +159,13 @@ def build_analyst_dashboard(
             silently masking an earlier real value.
         out_path: Destination ``.html``. Defaults to
             ``artifacts/reports/analyst_dashboard.html``.
-        review_percentile: Per-detector percentile defining the official
-            review universe. Defaults to P99; ties are included via ``>=``.
+        review_percentile: Nonoperational legacy percentile when agent_selection
+            is None; ignored for selection when an agent selection is supplied.
+        technical_legacy: Explicit nonoperational regression/technical view only.
+            Default False leaves a data-free pending queue without agent selection.
+        agent_selection: Explicit ready/pending selection, ordered entity IDs,
+            decisions with justifications, run/policy versions and detector P95
+            candidate memberships. Pending selections contain no selected IDs.
 
     Returns:
         The absolute path written.
@@ -177,25 +193,15 @@ def build_analyst_dashboard(
         return {str(row[entity_col]): row for row in frame.to_dict("records")}
 
     table_rows = {name: _rows_by_entity(frame) for name, frame in model_tables.items()}
-    review_percentile = float(review_percentile)
-    if not 0.0 < review_percentile < 100.0:
-        raise ValueError("review_percentile must be strictly between 0 and 100")
-    review_label = f"P{review_percentile:g}"
-    def _review_ids(scores: dict, percentiles: dict) -> set[str]:
-        if scores:
-            return review_ids(scores, review_percentile)
-        return {eid for eid, pct in percentiles.items() if float(pct) >= review_percentile}
-
-    if_review_ids = _review_ids(if_score_by_entity, if_percentile_by_entity)
-    vae_review_ids = _review_ids(vae_score_by_entity, vae_percentile_by_entity)
-    entity_ids = sorted(
-        if_review_ids | vae_review_ids,
-        key=lambda eid: (
-            -max(float(if_percentile_by_entity.get(eid, -1)),
-                 float(vae_percentile_by_entity.get(eid, -1))),
-            eid,
-        ),
+    selection = resolve_dashboard_selection(
+        agent_selection, if_score_by_entity, vae_score_by_entity,
+        if_percentile_by_entity, vae_percentile_by_entity, review_percentile, technical_legacy,
     )
+    agent_mode = selection["status"] != "legacy"
+    review_label, agent_headers, queue_suffix = selection_presentation(selection, review_percentile)
+    if_review_ids = selection["if_candidate_ids"]
+    vae_review_ids = selection["vae_candidate_ids"]
+    entity_ids = selection["ordered_entity_ids"]
 
     source_records = entity_records if entity_records is not None else oot_records
     records_by_entity: dict[str, list[dict]] = {}
@@ -246,7 +252,7 @@ def build_analyst_dashboard(
         f"<th>{html.escape(' / '.join(str(c) for c in identity_columns))}</th>"
         if has_identity else ""
     )
-    n_header_cols = 8 + (1 if has_identity else 0)
+    n_header_cols = 8 + (1 if has_identity else 0) + (2 if agent_mode else 0)
 
     for i, eid in enumerate(entity_ids, start=1):
         if_pctl = float(if_percentile_by_entity.get(eid, float("nan")))
@@ -300,6 +306,7 @@ def build_analyst_dashboard(
           <td class="scorecell">{_pct_bar(if_pctl, 'if')}</td>
           <td class="scorecell">{_pct_bar(vae_pctl, 'vae')}</td>
           <td class="vars5" title="{safe_top5}">{safe_top5 or '&mdash;'}</td>
+          {decision_cells(selection['decisions_by_entity'].get(eid))}
           <td class="monthscell">
             <span class="mcount mcount-{sev}">{months_count}/{n_months}</span>
             <span class="mdots">{_month_dots_html(present, all_periods, sev)}</span>
@@ -327,10 +334,13 @@ def build_analyst_dashboard(
             "if_months": if_months, "vae_months": vae_months,
             "if_top5": if_top5, "vae_top5": vae_top5,
             "records": records_by_entity.get(eid, []),
+            "agent_review": selection["decisions_by_entity"].get(eid),
+            "run_id": selection["run_id"], "policy_version": selection["policy_version"],
         }
 
     rows_html = "\n".join(row_html_list)
     n_rows = len(entity_ids)
+    chrome = selection_chrome(selection, n_rows, n_total_oot)
     oot_label = ", ".join(all_periods) if all_periods else "(sin periodos)"
 
     month_label = {p: p for p in all_periods}  # ISO date is already the label
@@ -372,6 +382,7 @@ def build_analyst_dashboard(
       </div>
     </header>
 
+    {selection_banner(selection)}
     <section class="kpis">
       <div class="kpi">
         <div class="kpi-label" id="queueKpiLabel">En revisión</div>
@@ -388,8 +399,8 @@ def build_analyst_dashboard(
     <section class="main">
       <div class="col-table">
         <div class="panel-head">
-          <div class="panel-title">Individuos priorizados<span class="hint">clic en una fila &rarr; perfil completo</span></div>
-          <span class="badge" id="rowCountBadge">mostrando {n_rows:,} de {n_total_oot:,}</span>
+          <div class="panel-title">Individuos priorizados{chrome['hint']}</div>
+          {chrome['badge']}
         </div>
         <div class="tabs" role="tablist" aria-label="Coincidencia entre detectores">
           <button class="tabbtn" role="tab" data-tab-target="if_only" onclick="setActiveTab('if_only')">Solo IF <span>{counts['if_only']:,}</span></button>
@@ -411,7 +422,7 @@ def build_analyst_dashboard(
               <tr>
                 <th></th><th>ID</th>{identity_th}<th>Banda</th>
                 <th>Percentil IF</th><th>Percentil VAE</th>
-                <th>Top-5 variables (salida del modelo)</th><th>Meses ({n_months})</th><th>Estado del caso</th>
+                <th>Top-5 variables (salida del modelo)</th>{agent_headers}<th>Meses ({n_months})</th><th>Estado del caso</th>
               </tr>
             </thead>
             <tbody id="priorityTableBody">{rows_html}
@@ -453,6 +464,14 @@ def build_analyst_dashboard(
         <option value="cerrado">Cerrado</option>
       </select>
       <small id="mCaseChanged">Sin cambios registrados</small>
+    </div>
+    <div id="agentReviewPanel" hidden>
+      <div class="mfieldlabel">Prioridad del agente</div><div id="mAgentPriority"></div>
+      <div class="mfieldlabel">Justificación</div><div id="mAgentJustification"></div>
+      <div class="mfieldlabel">Referencias de evidencia</div><div id="mAgentEvidence"></div>
+      <div class="mfieldlabel">Razones</div><div id="mAgentReasons"></div>
+      <div class="mfieldlabel">Incertidumbres</div><div id="mAgentUncertainties"></div>
+      <div class="mfieldlabel">Corrida / política</div><div id="mAgentProvenance"></div>
     </div>
     <div class="mscores">
       <div class="mscore">
@@ -627,10 +646,10 @@ function filterTable(query){{
     var badge = document.getElementById("rowCountBadge");
     var hint = document.getElementById("searchHint");
     if (needle) {{
-      badge.textContent = "mostrando " + shown + " de " + N_ROWS_TOTAL;
+      badge.textContent = {_script_json(chrome['count_prefix'])} + shown + " de " + N_ROWS_TOTAL;
       hint.textContent = shown + " coincidencia" + (shown === 1 ? "" : "s");
     }} else {{
-      badge.textContent = "mostrando " + shown.toLocaleString("es") + " de " + N_TOTAL_OOT.toLocaleString("es");
+      badge.textContent = {_script_json(chrome['count_prefix'])} + shown.toLocaleString("es") + " de " + N_TOTAL_OOT.toLocaleString("es");
       hint.textContent = "";
     }}
   }});
@@ -652,7 +671,7 @@ function setActiveTab(tab){{
     : (RECURRENT_COUNTS[tab] || 0);
   var pct = N_TOTAL_OOT ? (100*count/N_TOTAL_OOT) : 0;
   var recurrentPct = count ? (100*recurrent/count) : 0;
-  document.getElementById("queueKpiLabel").textContent = TAB_LABELS[tab] + (tab === "reviewed" ? "" : " (≥ {review_label})");
+  document.getElementById("queueKpiLabel").textContent = TAB_LABELS[tab] + (tab === "reviewed" ? "" : {_script_json(queue_suffix)});
   document.getElementById("queueKpiValue").textContent = count.toLocaleString("es");
   document.getElementById("queueKpiSub").textContent = tab === "reviewed"
     ? pct.toFixed(1)+"% de "+N_TOTAL_OOT.toLocaleString("es")+" individuos únicos OOT con gestión iniciada"
@@ -674,6 +693,7 @@ function openProfile(id){{
   var r = PROFILES[id]; if(!r) return;
   ACTIVE_PROFILE = r;
   document.getElementById("mId").textContent = r.id;
+  renderAgentReview(r);
   (r.identities||[]).forEach(function(it, i){{
     var el = document.getElementById("mIdentity_"+i);
     if (el) el.textContent = (it && it.value) || "No disponible";
@@ -698,6 +718,17 @@ function openProfile(id){{
   document.getElementById("downloadBtn").disabled = recordCount === 0 || RECORD_COLUMNS.length === 0;
 
   document.getElementById("overlay").classList.add("open");
+}}
+function renderAgentReview(r){{
+  var review=r.agent_review;
+  document.getElementById("agentReviewPanel").hidden=!review;
+  if(!review) return;
+  document.getElementById("mAgentPriority").textContent=review.priority;
+  document.getElementById("mAgentJustification").textContent=review.justification;
+  document.getElementById("mAgentEvidence").textContent=(review.evidence_paths||[]).join("\\n");
+  document.getElementById("mAgentReasons").textContent=(review.reason_codes||[]).join("\\n");
+  document.getElementById("mAgentUncertainties").textContent=(review.uncertainties||[]).join("\\n");
+  document.getElementById("mAgentProvenance").textContent=(r.run_id||"")+" / "+(r.policy_version||"");
 }}
 function renderMonths(targetId, present){{
   var mm=document.getElementById(targetId); mm.innerHTML="";
@@ -903,6 +934,8 @@ tbody tr{cursor:pointer}
 tbody tr:hover{background:var(--surface-2)}
 tbody tr[hidden]{display:none}
 tbody td{padding:9px 10px;border-bottom:1px solid var(--border);font-size:12.5px;vertical-align:middle}
+.agent-justification{min-width:200px;max-width:420px;white-space:normal;overflow-wrap:anywhere}
+#mAgentJustification,#mAgentEvidence,#mAgentReasons,#mAgentUncertainties{white-space:pre-wrap;overflow-wrap:anywhere}
 .idx{width:30px;color:var(--ink-mute);font-family:"IBM Plex Mono",monospace;font-size:11px}
 .idc{font-family:"IBM Plex Mono",monospace;font-weight:600;overflow-wrap:anywhere;min-width:120px}
 .identitycell{color:var(--ink-soft);font-size:11.5px;overflow-wrap:anywhere;min-width:110px}

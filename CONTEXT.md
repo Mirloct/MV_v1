@@ -8,6 +8,24 @@ file stays short enough to read in full before touching code.
 
 ## Purpose
 
+Current investigative extension (2026-11-29): every pipeline run also exports the
+full numeric P95 detector union to local `artifacts/reports/agent_triage/<run_id>/`
+as JSON, JSONL, batches, schema and hashed manifest. It preserves all retained panel
+periods and available explanation rows; it cannot recover previously removed rows.
+Excel stays P95. Main publishes a pending data-free analyst page; only
+`scripts/build_triaged_dashboard.py` may publish validated selected_for_review cases
+with justifications from an approved review-mode policy. No P99/P95 fallback queue.
+No external AI calls are enabled. The initial draft policy focuses on
+patrimonial imbalance and negative-list interactions, requires a complete approved
+variable dictionary, and has no approved capacity or column mappings yet.
+These signals are continuous person-month variables (e.g. deposits, excess-income
+ratio, count of negative-list depositors), not mandatory per-name screening records.
+Source nulls are not expected; exceptional nulls are omitted per value and flagged,
+never replaced by zero. Abstain only where missing evidence prevents a conclusion.
+Read `docs/ai_triage_strategy.md`, `triage/AGENT.md`, `triage/CONTEXT.md`, and the
+versioned multiagent log `docs/wiki/README.md`. Validate returned decisions with
+`scripts/validate_triage_results.py`; a valid contract is not a fraud verdict.
+
 This project is a research framework for anomaly detection in banking-sector
 panel data. It combines an Isolation Forest model and a Variational
 Autoencoder (VAE) as complementary detectors, with Optuna-driven
@@ -341,7 +359,7 @@ it locks in:
 | 4 Tuning | `tune_*(valid_mask=)` | static temporal holdout. IF: `n_estimators=300` fixed, `max_samples` an **absolute integer** (1 024–32 768) + `max_features`, Sobol sweep with anchors, 1-SE + noise-margin selection against the ψ=256 default, objective = AP vs reviewed labels when gate 4.5 authorises them, else `tail_separation`; contamination not searched. VAE: `-ELBO@β=1`/`recon_p50`, KL annealing + early stopping, fingerprinted study |
 | 5 Final fit | `tune_*` refit | winning config refit on train+val |
 | 6 Threshold | `calibrate_threshold` | POT/GPD (or percentile) fitted on **validation**, applied to test |
-| 7 Control workbook | `export_oot_top_anomalies` | distinct individuals at/above P95 of the complete deduplicated OOT score population, banded p95/p99; the analyst dashboard independently uses P99 as its official queue |
+| 7 Control workbook | `export_oot_top_anomalies` | distinct individuals at/above P95 of complete deduplicated OOT, banded p95/p99; the analyst dashboard requires validated agent selection |
 
 **Two hazards that bit us and are now guarded.** A short training window makes a
 column near-constant *in the fit block*, and any scaler fitted there amplifies
@@ -421,7 +439,7 @@ P95 checkpoint, stacking, or the VAE deliverable.
 - **OOT deliverable — the headline business artifact.** Each detector writes
   `artifacts/reports/oot_p95_<model>.xlsx` by default: every individual at or
   above the **95th percentile** of the complete deduplicated OOT score population,
-  retained as a control base. The official analyst queue is the P99 union.
+  retained as a control base. The official queue is the validated agent selection.
   (the highest band it reaches, cut-offs computed over the full de-duplicated
   OOT population, never over the exported subset), sorted by score descending
   (`export_oot_top_anomalies`, `src/evaluation/oot_report.py`). Layout is
@@ -437,8 +455,8 @@ P95 checkpoint, stacking, or the VAE deliverable.
   calibrated on validation, applied to test only.
 - **The report's headline "anomalías marcadas para revisión" figure is NOT
   the `alert`/calibrated-threshold count above.** It counts unique people
-  in the numeric P99 union of both full OOT score populations, matching
-  the operational dashboard independently of Excel filtering. Three report
+  selected by the agent after external validation. During model/export execution
+  the report explicitly shows pending agent selection, not a zero-fraud claim. Three report
   cards additionally show cumulative P95/P97/P99 unions and IF/IF+VAE/both
   breakdowns. They include score ties and never sum overlapping people twice.
 - **P95 inter-layer checkpoint (distinct from the deliverable above).**
@@ -897,18 +915,19 @@ P95 checkpoint, stacking, or the VAE deliverable.
 ## Downstream analyst dashboard
 
 `src/reporting/analyst_dashboard.py::build_analyst_dashboard` runs in Phase
-9b and writes exactly one `artifacts/reports/analyst_dashboard.html` in
-stacked or parallel mode. It is best-effort: an HTML failure never blocks
-the two Excel OOT deliverables.
+9b writes a data-free pending `artifacts/reports/analyst_dashboard.html`.
+After external processing, `scripts/build_triaged_dashboard.py` validates the
+entire P95 response and publishes selected cases only. Publication is required
+and fails closed; a failure leaves the page pending, not an older unfiltered queue.
 
-**Selection is now the union of both P95 rankings, not whichever model was
-the primary export.** Phase 8 already computes one maximum OOT score per
-entity for both detectors. Phase 9b converts each distribution to percentile
-ranks and partitions the configured P99 union into three disjoint tabs:
+**Candidate selection is the numeric P95 union; operational selection belongs
+to the agent.** Phase 8 computes maximum OOT scores per entity. The package
+retains full-population display ranks and numeric cutoffs. Only validated
+`selected_for_review=true` decisions reach the HTML; tabs describe P95 provenance:
 
-- **Solo IF:** IF ≥ P99 and IF+VAE < P99.
-- **Solo IF+VAE:** IF+VAE ≥ P99 and IF < P99.
-- **Intersección:** both scores ≥ P99.
+- **Solo IF:** selected by agent; IF candidate only.
+- **Solo IF+VAE:** selected by agent; IF+VAE candidate only.
+- **Intersección:** selected by agent; candidate from both detectors.
 
 Each row shows both percentiles. Top-variable explanations and monthly
 recurrence are kept per detector: `months_present_by_entity` runs once for
@@ -916,7 +935,7 @@ IF and once for IF+VAE against each detector's own P95 cut-off. Search only
 filters the active tab; the KPIs update with that same partition.
 
 **Full-history download and case workflow.** `main.py` passes the complete raw
-panel into the dashboard; only entities in the P99 union are embedded, but all
+panel into the package; only entities selected by the agent are embedded in HTML, with all
 their available periods and original columns are retained. The UTF-8 profile
 download is therefore a complete entity history, not only OOT. Each case has
 exactly three operational states (`Sin revisión`, `En revisión`, `Cerrado`),
@@ -1571,10 +1590,10 @@ the engineering contract; `CLAUDE.md` points to it. CI runs the complexity
 ratchet and root tests. New functions must meet cyclomatic complexity <=10;
 legacy debt is declared in `scripts/complexity_baseline.json`.
 
-The control Excel now starts at P95+ (superseding P90 on 2026-11-26). Dashboard membership
-now compares raw scores against each detector's full-population numeric P99
-(including ties), rather than comparing percentile display ranks. The report
-headline counts the union, not only the last detector's band. Split-count
+The control Excel starts at P95+ (superseding P90 on 2026-11-26). Since 2026-11-29,
+dashboard membership requires validated agent selection and justification; no
+percentile fallback. P95 candidate selection includes numeric ties. The model
+report shows pending until external selection is supplied. Split-count
 fallback cohorts are disclosed and stacked IF/VAE agreement is not described
 as independent evidence.
 
@@ -1587,8 +1606,9 @@ preprocessing bundle. Synthetic models remain under `_dev/`.
 # Report contract update — 2026-11-26
 
 Control workbooks now default to numeric P95+ (`output.oot_min_percentile: 95`),
-named `oot_p95_iforest.xlsx` and `oot_p95_vae.xlsx`. Analyst membership remains
-the numeric P99 union (`dashboard.review_percentile: 99`). The report adds
+named `oot_p95_iforest.xlsx` and `oot_p95_vae.xlsx`. The former numeric P99 analyst
+queue was superseded on 2026-11-29 by validated agent selections and justifications.
+`dashboard.review_percentile` remains a diagnostic/legacy reference only. The report adds
 three cumulative unique-person cards at P95/P97/P99 with per-detector and
 intersection counts, calculated from full deduplicated OOT scores before any
 Excel filtering. Cards do not sum overlapping people twice.

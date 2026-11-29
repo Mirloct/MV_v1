@@ -1,0 +1,21 @@
+# Wiki versionada de ingeniería y metodología
+
+Creada/actualizada: 2026-11-29. Fuentes: código, PRs, tests, decisiones del investigador.
+
+Se usa Markdown dentro del repositorio para que decisiones, código y pruebas se
+revisen en la misma PR. GitHub también permite una wiki separada; no duplicamos dos
+fuentes de verdad ([documentación GitHub](https://docs.github.com/en/communities/documenting-your-project-with-wikis/about-wikis)).
+Este directorio es el log solicitado; no necesita una extensión `.wiki` especial.
+
+- [ADR-001: exportación y priorización en sombra](ADR-001-ai-triage.md).
+- [Registro de discrepancias y soluciones](issue-log.md).
+- [Plan y punto de reanudación](../ai_triage_task_ledger.md).
+- [Evidencia de validación](../ai_triage_validation.md).
+- Historial general: `CHANGELOG.md`; contratos actuales: `CONTEXT.md` y `AGENTS.md`.
+
+Cada agente debe leer esos contratos, consultar el último ledger y declarar archivos
+de su responsabilidad antes de editar. No sobrescribir trabajo ajeno. Por hallazgo:
+ID, fecha, dueño, síntoma, causa o hipótesis, antítesis, prueba/resultado, arreglo,
+limitación y referencia a commit/PR. Nunca copiar registros individuales ni secretos.
+Al cerrar una ronda actualizar su evidencia y el siguiente paso; no guardar sólo
+conclusiones de chat. Un fallo no resuelto queda abierto con su comando de reproducción.

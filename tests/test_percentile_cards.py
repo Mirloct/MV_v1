@@ -2,8 +2,9 @@
 
 Data sources / inputs: full synthetic per-detector entity-score populations.
 Created: 2026-11-26
-Last modified: 2026-11-26
+Last modified: 2026-11-29
 Changelog: 2026-11-26 — cumulative union, overlap, ties and rendering checks.
+2026-11-29 — percentile setting is explicitly a legacy diagnostic reference.
 """
 import unittest
 
@@ -13,7 +14,7 @@ from src.reporting.percentile_cards import (
 
 
 class PercentileCardTests(unittest.TestCase):
-    def test_pipeline_defaults_keep_control_p95_and_dashboard_p99(self):
+    def test_pipeline_defaults_keep_control_p95_and_legacy_reference_p99(self):
         from main import PipelineConfig, build_arg_parser
         self.assertEqual(PipelineConfig().oot_min_percentile, 95.0)
         self.assertEqual(build_arg_parser().parse_args([]).oot_min_percentile, 95.0)

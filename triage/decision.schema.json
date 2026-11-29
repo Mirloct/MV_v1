@@ -1,0 +1,91 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$comment": "Metadata date: 2026-11-29. Continuous person-month panel triage, not individual Boolean screening. Examples are conceptual, not column mappings. Ignore or flag missing values without zero-fill; abstain for missing decisive evidence. Draft independently requires needs_review, policy_incomplete and request_information through external validation. Structural contract only; external checks enforce exact ID coverage, authorized versions, policy eligibility and factual/temporal evidence validity. Every decision requires selected_for_review and justification. Draft selections are false. Operational dashboard contains only validated selected cases under an approved review-mode policy; shadow cannot publish and no P99 fallback is permitted.",
+  "title": "Canonical investigative triage decisions and review selection",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "run_id",
+    "policy_version",
+    "decisions"
+  ],
+  "properties": {
+    "run_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "policy_version": {
+      "type": "string",
+      "minLength": 1
+    },
+    "decisions": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/decision"
+      }
+    }
+  },
+  "$defs": {
+    "decision": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "case_id",
+        "priority",
+        "reason_codes",
+        "evidence_paths",
+        "uncertainties",
+        "proposed_action",
+        "selected_for_review",
+        "justification"
+      ],
+      "properties": {
+        "case_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "selected_for_review": {
+          "type": "boolean",
+          "description": "Explicit agent selection. Draft requires false. Only an approved review-mode policy and a fully validated response may authorize operational publication; shadow never authorizes publication."
+        },
+        "justification": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "\\S",
+          "description": "Explain selection, nonselection or abstention using available facts and limitations. Selected cases require nonempty factual evidence references checked externally."
+        },
+        "priority": {
+          "enum": [
+            "high",
+            "medium",
+            "low",
+            "needs_review"
+          ]
+        },
+        "reason_codes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "evidence_paths": {
+          "type": "array",
+          "description": "Case-relative RFC 6901 JSON Pointers, for example /history/0/amount. External validation resolves each pointer against the case identified by case_id.",
+          "items": {
+            "type": "string"
+          }
+        },
+        "uncertainties": {
+          "type": "array",
+          "description": "Record aggregate source/list freshness and unavailable match-level metadata as limitations; they do not automatically require universal abstention. Missing decisive evidence requires abstention; draft policy independently requires abstention.",
+          "items": {
+            "type": "string"
+          }
+        },
+        "proposed_action": {
+          "type": "string"
+        }
+      }
+    }
+  }
+}

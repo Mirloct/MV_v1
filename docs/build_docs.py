@@ -18,6 +18,11 @@ Usage (from the project root):
 
 Edit the *source* markdown files, then re-run this script to refresh
 docs/documentation.html. Do not hand-edit the generated HTML.
+
+Data sources / inputs: versioned README, CONTEXT, CHANGELOG and docs Markdown.
+Created: 2026-08-22
+Last modified: 2026-11-29
+Changelog: 2026-11-29 — include investigative architecture, evidence and wiki index.
 """
 
 from __future__ import annotations
@@ -36,6 +41,9 @@ DOCS: list[tuple[str, str, str]] = [
     ("README.md", "readme", "README.md"),
     ("CONTEXT.md", "context", "CONTEXT.md"),
     ("CHANGELOG.md", "changelog", "CHANGELOG.md"),
+    ("docs/ai_triage_strategy.md", "ai-triage", "Priorización investigativa IA"),
+    ("docs/ai_triage_validation.md", "ai-triage-validation", "Validación IA"),
+    ("docs/wiki/README.md", "engineering-wiki", "Wiki versionada"),
     ("docs/guia_practica.md", "guia-practica", "docs/guia_practica.md"),
     ("docs/leakage_free_pipeline.md", "leakage-free-pipeline",
      "docs/leakage_free_pipeline.md"),

@@ -1,0 +1,24 @@
+{
+  "dictionary_version": "DRAFT_REPLACE_WITH_APPROVED_VERSION",
+  "status": "template_not_real_definitions",
+  "as_of": null,
+  "panel_granularity": "person_month",
+  "source_null_expectation": "Normally no nulls; omit and flag any exceptional missing value without replacing it with zero.",
+  "conceptual_priority_examples_not_column_mappings": ["abonos", "ratio de exceso de haberes", "cantidad de personas en listas negativas que depositaron"],
+  "coverage_requirement": "Every source and derived field used by the agent must have an approved definition; unknown fields cause abstention.",
+  "fields": [],
+  "entry_contract": {
+    "column": "Exact source or derived field name",
+    "definition": "Approved business meaning, not a name-based guess",
+    "dtype": "Source data type",
+    "unit": "Currency, count, fraction, category or not applicable",
+    "window": "Balance date or aggregation period",
+    "available_at": "Timestamp or rule defining when the information was available",
+    "source": "Authoritative origin and update frequency",
+    "null_meaning": "Unknown, not applicable, not measured; never assume zero",
+    "zero_meaning": "Meaning of a measured zero",
+    "derivation": "Formula and inputs if derived",
+    "priority_axis": "patrimonial_imbalance, negative_list_interactions, context or excluded",
+    "limitations": "Coverage, revisions, quality and restrictions"
+  }
+}

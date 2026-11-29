@@ -1,5 +1,14 @@
 # Modelo — Framework de Detección de Anomalías Bancarias
 
+**Priorización investigativa IA (2026-11-29):** se exporta la unión P95 a JSON,
+JSONL y lotes con manifiesto en `artifacts/reports/agent_triage/<run_id>/`.
+Los ejes propuestos son desbalance patrimonial e interacciones con listas negativas,
+con diccionario integral obligatorio. Excel sigue P95. El dashboard sólo contiene
+la selección validada del agente con justificaciones; hasta importarla queda pendiente.
+No se envían datos automáticamente a un proveedor.
+Ver [estrategia y ejecución Copilot](docs/ai_triage_strategy.md),
+[instrucciones del agente](triage/AGENT.md) y [wiki/log](docs/wiki/README.md).
+
 Framework de investigación para detección de anomalías en **datos de panel** del
 sector bancario. Combina un **Isolation Forest** y un **Variational Autoencoder
 (VAE)** como detectores complementarios, con tuneo de hiperparámetros vía Optuna,
@@ -688,9 +697,10 @@ The complexity ceiling is 10 for new functions; explicit legacy exceptions
 must decrease or stay unchanged. CI verifies the same contract.
 
 The Excel control export uses P95+. The report adds cumulative P95/P97/P99
-unique-person cards with IF/IF+VAE/intersection breakdown. The official analyst dashboard uses
-the union of each detector's numeric P99 cutoff, including ties. Display
-percentile ranks do not define membership.
+unique-person cards with IF/IF+VAE/intersection breakdown. The official analyst
+dashboard contains only validated agent-selected P95 candidates and their reasons.
+Main leaves it pending; publish via `scripts/build_triaged_dashboard.py` after the
+agent response. Display percentile ranks do not define membership.
 
 `--best-params` / `--reuse-trained` now require the model `.inputs.json`
 manifest. Run training once after upgrading old artifacts. A changed in-time

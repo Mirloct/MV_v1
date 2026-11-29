@@ -1,0 +1,134 @@
+"""Validate explicit agent dashboard selections; legacy quantiles are nonoperational.
+
+Data sources / inputs: validated agent decisions, P95 candidate IDs and legacy score maps.
+Created: 2026-11-29
+Last modified: 2026-11-29
+Changelog: 2026-11-29 — separate exact agent queues from legacy technical rendering.
+"""
+from __future__ import annotations
+
+import html
+
+from src.evaluation.review_policy import review_ids
+
+
+def _ids(values, label: str) -> list[str]:
+    if not isinstance(values, (list, tuple, set)):
+        raise ValueError(f"agent_selection {label} must be an ID collection")
+    if any(not isinstance(value, str) or not value for value in values):
+        raise ValueError(f"agent_selection {label} requires nonempty string IDs")
+    result = list(values)
+    if len(result) != len(set(result)):
+        raise ValueError(f"agent_selection {label} contains duplicate IDs")
+    return result
+
+
+def _decision(decision: dict) -> dict:
+    if not isinstance(decision, dict):
+        raise ValueError("selected agent decision must be an object")
+    justification = decision.get("justification")
+    if not isinstance(justification, str) or not justification.strip():
+        raise ValueError("selected agent decision requires a nonempty justification")
+    if decision.get("priority") not in {"high", "medium", "low", "needs_review"}:
+        raise ValueError("selected agent decision requires a valid priority")
+    return {"priority": decision["priority"], "justification": justification,
+            **{key: _text_list(decision.get(key, []), key)
+               for key in ("evidence_paths", "reason_codes", "uncertainties")}}
+
+
+def _text_list(value, label: str) -> list[str]:
+    if not isinstance(value, list) or any(not isinstance(item, str) for item in value):
+        raise ValueError(f"agent decision {label} must be a list of strings")
+    return list(value)
+
+
+def _agent_selection(selection: dict) -> dict:
+    if not isinstance(selection, dict) or selection.get("status") not in {"ready", "pending"}:
+        raise ValueError("agent_selection status must be ready or pending")
+    ordered = selection.get("ordered_entity_ids", [])
+    if not isinstance(ordered, list):
+        raise ValueError("ordered_entity_ids must be an ordered list")
+    ordered = _ids(ordered, "ordered_entity_ids")
+    if_ids = set(_ids(selection.get("if_candidate_ids", []), "if_candidate_ids"))
+    vae_ids = set(_ids(selection.get("vae_candidate_ids", []), "vae_candidate_ids"))
+    decisions = selection.get("decisions_by_entity", {})
+    _validate_queue(selection, ordered, if_ids | vae_ids, decisions)
+    return {"ordered_entity_ids": ordered, "if_candidate_ids": if_ids,
+            "vae_candidate_ids": vae_ids, "status": selection["status"],
+            "run_id": selection.get("run_id"), "policy_version": selection.get("policy_version"),
+            "decisions_by_entity": {key: _decision(decisions[key]) for key in ordered}}
+
+
+def _validate_queue(selection: dict, ordered: list, candidates: set, decisions) -> None:
+    if not isinstance(decisions, dict):
+        raise ValueError("decisions_by_entity must be an object")
+    if not set(ordered).issubset(candidates & decisions.keys()):
+        raise ValueError("selected IDs must belong to P95 candidates and decisions_by_entity")
+    if selection["status"] == "pending" and ordered:
+        raise ValueError("pending agent_selection must have zero selected IDs")
+    if selection["status"] == "ready":
+        _provenance(selection)
+
+
+def _provenance(selection: dict) -> None:
+    for key in ("run_id", "policy_version"):
+        if not isinstance(selection.get(key), str) or not selection[key].strip():
+            raise ValueError(f"ready agent_selection requires {key}")
+
+
+def _legacy_ids(scores: dict, percentiles: dict, percentile: float) -> set[str]:
+    if scores:
+        return review_ids(scores, percentile)
+    return {key for key, value in percentiles.items() if float(value) >= percentile}
+
+
+def resolve_dashboard_selection(selection, if_scores: dict, vae_scores: dict,
+                                if_percentiles: dict, vae_percentiles: dict,
+                                percentile: float, technical_legacy: bool = False) -> dict:
+    if selection is not None:
+        return _agent_selection(selection)
+    if not technical_legacy:
+        return _agent_selection({"status": "pending"})
+    percentile = float(percentile)
+    if not 0 < percentile < 100:
+        raise ValueError("review_percentile must be strictly between 0 and 100")
+    if_ids = _legacy_ids(if_scores, if_percentiles, percentile)
+    vae_ids = _legacy_ids(vae_scores, vae_percentiles, percentile)
+    ordered = sorted(if_ids | vae_ids, key=lambda key: (
+        -max(float(if_percentiles.get(key, -1)), float(vae_percentiles.get(key, -1))), key))
+    return {"ordered_entity_ids": ordered, "if_candidate_ids": if_ids,
+            "vae_candidate_ids": vae_ids, "status": "legacy", "run_id": None,
+            "policy_version": None, "decisions_by_entity": {}}
+
+
+def selection_banner(selection: dict) -> str:
+    messages = {"pending": "Pendiente de resultado del agente: 0 casos seleccionados; sin selección automática por percentil.",
+                "ready": "Selección del agente validada", "legacy": "Vista técnica legacy no operativa"}
+    text = messages[selection["status"]]
+    if selection["status"] == "ready" and not selection["ordered_entity_ids"]:
+        text += ": 0 casos seleccionados (resultado completo vacío)."
+    return f'<div id="agentSelectionStatus" role="status">{html.escape(text)}</div>'
+
+
+def selection_presentation(selection: dict, percentile: float) -> tuple[str, str, str]:
+    if selection["status"] == "legacy":
+        label = f"P{float(percentile):g}"
+        return label, "", f" (≥ {label})"
+    return ("Agente / candidatos P95", "<th>Prioridad del agente</th><th>Justificación</th>",
+            " (selección del agente)")
+
+
+def selection_chrome(selection: dict, row_count: int, population_count: int) -> dict:
+    if selection["status"] != "legacy":
+        return {"hint": "", "badge": '<span class="badge" id="rowCountBadge" hidden></span>',
+                "count_prefix": ""}
+    return {"hint": '<span class="hint">clic en una fila &rarr; perfil completo</span>',
+            "badge": f'<span class="badge" id="rowCountBadge">mostrando {row_count:,} de {population_count:,}</span>',
+            "count_prefix": "mostrando "}
+
+
+def decision_cells(decision: dict | None) -> str:
+    if decision is None:
+        return ""
+    return (f'<td class="agent-priority">{html.escape(decision["priority"], quote=True)}</td>'
+            f'<td class="agent-justification">{html.escape(decision["justification"], quote=True)}</td>')

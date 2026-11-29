@@ -3,9 +3,10 @@
 Data sources / inputs: repository code, configs/pipeline.yaml, artifact manifests,
 GitHub issues/PRs/CI and cited primary documentation.
 Created: 2026-11-25
-Last modified: 2026-11-26
+Last modified: 2026-11-29
 Changelog: 2026-11-25 — established evidence-driven review and release controls.
 2026-11-26 — control Excel raised to P95; report cards show P95/P97/P99.
+2026-11-29 — local P95 evidence package and shadow-only investigative contracts.
 
 ## Required workflow
 
@@ -41,11 +42,19 @@ Changelog: 2026-11-25 — established evidence-driven review and release control
 ## Project contracts
 
 - Excel uses P95+ for control. Report cards show cumulative unique-person
-  unions at P95/P97/P99 with detector breakdown. Analyst dashboard is the union of score >=
-  each detector's empirical OOT P99. Include ties; percentile ranks are display
-  values and must not replace numeric quantile comparisons.
+  unions at P95/P97/P99 with detector breakdown. P95 union is the agent input.
+  Operational dashboard contains only validated agent-selected cases plus their
+  justifications, under an approved review policy. Missing/invalid results leave
+  a pending data-free page; never fall back to P99 or the full P95 candidate queue.
+  Include ties in candidate selection; percentile ranks are display values only.
 - Case state is independent of model classification; history downloads include
   all available periods. Empty configured identity lists are valid.
+- P95 agent packages preserve retained panel history, not removed source rows.
+  Investigative priorities are patrimonial imbalance and negative-list interactions;
+  approved field definitions/mappings and decision-time evidence are mandatory.
+  External instructions live in triage/AGENT.md and triage/CONTEXT.md; never confuse
+  them with this development contract. Publish agent selections only after package,
+  full candidate coverage, policy, justification and evidence validation.
 - Fail clearly with phase, cause and remedy. Optional diagnostics may degrade
   with an explicit status; required operational artifacts must not silently fail.
 - Activate scoped parallel workers on disjoint files when helpful; preserve
@@ -59,3 +68,4 @@ Entrypoint: main.py. Config: configs/pipeline.yaml. Code: src/. Tests: tests/.
 Vendored diagnostic package: tools/if_vae_diagnostic_suite/ (its own AGENTS.md).
 Generated outputs: artifacts/ (ignored). Documentation: docs/ and CONTEXT.md.
 Architecture and release evidence: docs/production_review_2026-11-25.md.
+Investigative strategy: docs/ai_triage_strategy.md. Multiagent log: docs/wiki/README.md.

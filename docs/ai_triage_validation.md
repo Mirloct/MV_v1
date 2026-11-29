@@ -155,6 +155,14 @@ restantes en su alcance. El traspaso de identidades configuradas al segundo paso
 se verificó adicionalmente: **65 tests pasaron**, incluidos defaults del manifiesto,
 override vacío y navegador real. Los campos no se pierden al cambiar de etapa.
 
+CI Linux detectó deriva de pandas3 frente al pandas2.3.1 local: un ID None no
+entraba al subconjunto tras astype(str), y se rechazaba con diagnóstico de historia
+faltante en lugar de clave nula. El bloqueo se mantenía, pero el orden de validación
+era incorrecto. Se adelantó la validación de claves a toda conversión/selección y
+se añadieron escenarios future.infer_string False/True. No se relajó el test ni
+se fijó una versión vieja para ocultar la deriva. Los nulos de features continuas
+siguen siendo null y se omiten/señalan; una identidad nula no es un feature omitible.
+
 Límites pendientes: no existe diccionario real adjunto, política sustantiva aprobada,
 capacidad K, integración desplegada en Copilot ni comparación con etiquetas maduras.
 La corrección estructural no valida procedencia externa, cronología semántica,

@@ -73,9 +73,9 @@ def _detectors(model_scores: dict[str, dict]) -> tuple[dict, dict, dict]:
 def _history(entity_records: pd.DataFrame, entity_col: str, wanted: set[str]) -> dict:
     if entity_col not in entity_records.columns:
         raise ValueError(f"history missing entity column {entity_col!r}; provide original panel records")
+    if entity_records[entity_col].isna().any():
+        raise ValueError("history has null entity IDs; repair original identifiers")
     rows = entity_records.loc[entity_records[entity_col].astype(str).isin(wanted)]
-    if rows[entity_col].isna().any():
-        raise ValueError("selected history has null entity IDs; repair original identifiers")
     histories = {}
     for key, row in zip(rows[entity_col].astype(str), _records(rows)):
         if key in histories and row[entity_col] != histories[key][0][entity_col]:

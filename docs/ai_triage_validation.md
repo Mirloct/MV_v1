@@ -162,6 +162,26 @@ era incorrecto. Se adelantó la validación de claves a toda conversión/selecci
 se añadieron escenarios future.infer_string False/True. No se relajó el test ni
 se fijó una versión vieja para ocultar la deriva. Los nulos de features continuas
 siguen siendo null y se omiten/señalan; una identidad nula no es un feature omitible.
+La corrección sigue la [guía oficial de migración de strings de pandas3](https://pandas.pydata.org/pandas-docs/stable/user_guide/migration-3-strings.html):
+comprobar missingness con isna, antes de depender de su representación textual.
+
+## Release cerrado
+
+PR [#2](https://github.com/Mirloct/MV_v1/pull/2) integrada el 2026-11-29;
+merge `2aa515c78924e41820b6992cccf86b1756e7206c`. Código validado `08c1a5a`.
+Ambos checks finales pasaron:
+[pull request](https://github.com/Mirloct/MV_v1/actions/runs/46319075421)
+y [push](https://github.com/Mirloct/MV_v1/actions/runs/46319069533).
+**620 passed**, 121 warnings, 167,75 s en la ejecución PR. Entorno remoto:
+Python3.13, pandas3.1.1, NumPy2.5.5, scikit-learn1.9.1, PyTorch2.15.0,
+SciPy1.18.1 y jsonschema4.26.0. Las advertencias de deprecación/fixtures siguen
+visibles; no se presentan como cero deuda ni se silencian para aprobar.
+
+Dos workers cerraron revisiones independientes; las regresiones de digest,
+identidades y strings fueron reejecutadas tras sus correcciones. El cierre posterior
+sólo actualiza documentación y HTML consolidado; se valida con build_docs y diff.
+No se modifica código después de esos checks. Integración externa, aprobación de
+criterios y evaluación con casos reales permanecen fuera de esta release.
 
 Límites pendientes: no existe diccionario real adjunto, política sustantiva aprobada,
 capacidad K, integración desplegada en Copilot ni comparación con etiquetas maduras.

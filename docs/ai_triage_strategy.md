@@ -24,6 +24,11 @@ validada, se publica una página pendiente sin personas, sustituyendo la cola an
 Falta mapear columnas del diccionario y aprobar reglas, ventanas y criterios de
 aceptación; la capacidad sigue sin fijarse y no se inventan pesos ni un cupo arbitrario.
 
+Límite metodológico aceptado por este alcance: el agente sólo ve P95; no puede
+recuperar casos relevantes que quedaron fuera de ese universo estadístico. Evaluar
+reglas investigativas sobre toda la población en un experimento separado permitirá
+medir esa pérdida potencial de cobertura, sin confundir menor volumen con mayor recall.
+
 ## Antes
 
 ```mermaid

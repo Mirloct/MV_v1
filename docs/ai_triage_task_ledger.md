@@ -17,15 +17,15 @@ validación; sin respuesta válida queda pendiente, nunca sustituye por P99.
 | Instrucciones y política borrador | Beauvoir/Lead | Hecho | triage/: diccionario, contexto y salida con abstención |
 | Diagramas antes/después y runbook | Lead | Hecho | Arquitectura y máquina de estados, fase externa propuesta |
 | Wiki/log de decisiones e incidentes | Lead | Hecho | docs/wiki/: ADR e incidencias con antítesis |
-| Cuatro rondas adversariales y CI | QA/Lead | En curso | 607 tests raíz; 127 afectados y 12 de flujo/browser; CI final pendiente |
-| Publicar documentación/código | Lead | En curso | Rama codex/investigative-triage-p95; PR tras revisión |
+| Cuatro rondas adversariales y CI | QA/Lead | Hecho | 620 tests en Linux/pandas3.1.1; ambos checks de 08c1a5a verdes |
+| Publicar documentación/código | Lead | Hecho | PR #2 integrada; merge 2aa515c; documentación final publicada |
 | Aprobar mapeos y política sustantiva | Investigador | Fase posterior | Adjuntar diccionario real, cortes/ventanas y capacidad |
 | Integrar tenant Copilot y evaluar utilidad | Operador/DS | Fase posterior | Lotes explícitos, reglas vs LLM, etiquetas congeladas |
 | Publicación post-agente | Ingeniería | Hecho | build_triaged_dashboard.py exige review aprobado, cobertura y motivos |
 | Recurrencia persistente entre corridas | Ingeniería/negocio | Fase posterior | No usar localStorage como expediente compartido |
 
-Punto de reanudación: corrida/schema2 exit 0 y publicación simulada filtrada correctas;
-completar CI y publicar. Ver evidencia y límites en ai_triage_validation.md.
-Después: mapeos, criterios, capacidad e integración del agente externo.
+Punto de reanudación: implementación y release cerrados. Continuar sólo con la
+fase posterior: diccionario real, mapeos, criterios, capacidad e integración externa.
+Evidencia y límites: ai_triage_validation.md. Publicación: https://github.com/Mirloct/MV_v1/pull/2.
 No se autorizan envíos de datos
 reales a proveedores por el mero hecho de generar este paquete local.

@@ -26,4 +26,5 @@ dependencia `jsonschema` para validar contratos. No se añaden servicios ni base
 Evidencia y límites: [estrategia/fuentes](../ai_triage_strategy.md),
 [validación](../ai_triage_validation.md). No hay experimento con datos reales ni
 medición de mejora en fraude. Capacidad mensual y mapeos reales siguen pendientes.
-Referencia de release: PR de esta entrega, enlazada en el registro de cambios.
+Referencia de release: [PR #2](https://github.com/Mirloct/MV_v1/pull/2), merge 2aa515c;
+código 08c1a5a validado con 620 tests en CI. Registro detallado en validación.

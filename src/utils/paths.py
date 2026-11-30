@@ -34,6 +34,9 @@ import os
 
 __all__ = [
     "ARTIFACTS_DIR",
+    "DEFAULT_ARTIFACTS_DIR",
+    "MODELING_DECISIONS_JSONL",
+    "MODELING_DECISIONS_MD",
     "DATA_DIR",
     "LOGS_DIR",
     "MODELS_DIR",
@@ -74,9 +77,22 @@ __all__ = [
 ]
 
 # -- roots ------------------------------------------------------------------ #
-ARTIFACTS_DIR = "artifacts"
+#: Root every pipeline OUTPUT is written under. A second-pass run
+#: (``second_pass.py``) sets ``MV_ARTIFACTS_DIR`` to
+#: ``artifacts/passes/<run_label>`` BEFORE anything from ``src`` is imported, so
+#: its models, tuning studies, logs and reports can never overwrite the first
+#: pass. Read once at import: every module copies these constants by value.
+DEFAULT_ARTIFACTS_DIR = "artifacts"
+ARTIFACTS_DIR = os.environ.get("MV_ARTIFACTS_DIR") or DEFAULT_ARTIFACTS_DIR
 
-DATA_DIR = os.path.join(ARTIFACTS_DIR, "data")
+#: The INPUT panel stays where the first pass reads it, whatever the output
+#: root: a second pass re-models the same data, it does not get a copy.
+DATA_DIR = os.path.join(DEFAULT_ARTIFACTS_DIR, "data")
+#: Append-only, project-wide record of human modelling decisions (second-pass
+#: exclusions and their reasons). Deliberately at the DEFAULT root, never the
+#: redirected one, so every pass appends to the same history.
+MODELING_DECISIONS_JSONL = os.path.join(DEFAULT_ARTIFACTS_DIR, "modeling_decisions.jsonl")
+MODELING_DECISIONS_MD = os.path.join(DEFAULT_ARTIFACTS_DIR, "modeling_decisions.md")
 LOGS_DIR = os.path.join(ARTIFACTS_DIR, "logs")
 MODELS_DIR = os.path.join(ARTIFACTS_DIR, "models")
 # Optuna outputs (study databases + best-params YAML). Named "tuning" rather

@@ -41,7 +41,14 @@ from typing import Mapping, Optional
 import numpy as np
 import pandas as pd
 
-__all__ = ["TaxonomyInputs", "entity_view", "taxonomy_table", "render_taxonomy_markdown", "write_taxonomy"]
+__all__ = ["AUDIT_SAMPLE_SIZE", "TaxonomyInputs", "entity_view", "taxonomy_table", "render_taxonomy_markdown",
+           "write_taxonomy", "run_taxonomy"]
+
+#: Size of the R-07 random audit draw below the queue's cut (shared design with
+#: src/evaluation/audit_sample.py: one draw per run, simple random sample).
+AUDIT_SAMPLE_SIZE = 50
+#: The queue's entity cut: P95, as the stats audit and the agent export use.
+QUEUE_SHARE = 0.05
 
 HISTORY_BINS = (("1-2", 1, 2), ("3-5", 3, 5), ("6+", 6, np.inf))
 
@@ -169,3 +176,83 @@ def write_taxonomy(table: pd.DataFrame, markdown: str, out_dir: str) -> dict:
     with open(paths["md"], "w", encoding="utf-8") as fh:
         fh.write(markdown)
     return paths
+
+
+# --------------------------------------------------------------------------- #
+# Pipeline hook (main._error_taxonomy_phase)                                  #
+# --------------------------------------------------------------------------- #
+def _entity_history(keys: pd.DataFrame, schema) -> np.ndarray:
+    """Per row: periods the entity has been observed up to and including this row."""
+    if schema.time_col not in keys.columns:
+        return np.ones(len(keys))
+    frame = pd.DataFrame({"e": keys[schema.entity_col].astype(str).to_numpy(),
+                          "o": keys[schema.time_col].rank(method="first").to_numpy()})
+    return (frame.sort_values("o").groupby("e").cumcount() + 1).reindex(frame.index).to_numpy()
+
+
+def _row_missing_share(df: pd.DataFrame, schema) -> np.ndarray:
+    cols = [c for c in df.columns if c not in (schema.entity_col, schema.time_col)]
+    if not cols:
+        return np.zeros(len(df))
+    return df[cols].reset_index(drop=True).isna().mean(axis=1).to_numpy()
+
+
+def _optional_column(df: pd.DataFrame, name: str):
+    return df[name].reset_index(drop=True).to_numpy() if name and name in df.columns else None
+
+
+def pipeline_inputs(models: dict, df: pd.DataFrame, keys: pd.DataFrame, schema, oot_mask,
+                    segment_col: str = "") -> tuple:
+    """``(shipped model name, TaxonomyInputs)`` for the OOT block of a pipeline run."""
+    shipped = "fusion" if "fusion" in models else "vae"
+    m = np.asarray(oot_mask, dtype=bool)
+    driver = models["fusion"][0].driver()[m] if shipped == "fusion" else None
+    segment = _optional_column(df, segment_col)
+    period = keys[schema.time_col].to_numpy() if schema.time_col in keys.columns else np.zeros(len(keys))
+    return shipped, TaxonomyInputs(
+        entity=keys[schema.entity_col].astype(str).to_numpy()[m], period=period[m],
+        score=np.asarray(models[shipped][1], dtype=float)[m], history=_entity_history(keys, schema)[m],
+        missing_share=_row_missing_share(df, schema)[m], driver=driver,
+        segment=None if segment is None else segment[m])
+
+
+def period_label(period) -> str:
+    """``YYYY-MM`` for the audit log: from a timestamp, a ``YYYYMM`` code or a date-like string."""
+    text = str(period).strip()
+    if text.isdigit() and len(text) == 6:
+        return f"{text[:4]}-{text[4:]}"
+    stamp = pd.to_datetime(text, errors="coerce")
+    return stamp.strftime("%Y-%m") if not pd.isna(stamp) else text
+
+
+def _audit_draw(view: pd.DataFrame, queue_ids, run_id: str, shipped: str, period) -> tuple:
+    """The run's one R-07 draw (src/evaluation/audit_sample.py); ``(ids, p, note)``."""
+    import zlib
+
+    try:
+        from src.evaluation.audit_sample import draw_audit_sample
+    except ImportError:
+        return [], 0.0, "Muestra de auditoría no disponible en esta versión."
+    cut = float(view.loc[list(queue_ids), "score"].min()) if len(queue_ids) else float("inf")
+    draw = draw_audit_sample(view["score"], cut, AUDIT_SAMPLE_SIZE, zlib.crc32(run_id.encode()) & 0x7FFFFFFF,
+                             run_id=run_id, queue=shipped, period=period_label(period))
+    return list(draw.entity_ids), float(draw.inclusion_probability), f"Sorteo {draw.draw_id}."
+
+
+def run_taxonomy(models: dict, df: pd.DataFrame, keys: pd.DataFrame, schema, oot_mask, *, run_id: str,
+                 segment_col: str, out_dir: str, logger=None) -> Optional[dict]:
+    """Queue at the P95 entity cut, the run's audit draw below it, and the written table."""
+    if not np.any(oot_mask) or not schema.entity_col:
+        return None
+    shipped, inputs = pipeline_inputs(models, df, keys, schema, oot_mask, segment_col)
+    view = entity_view(inputs)
+    k = int(np.ceil(len(view) * QUEUE_SHARE))
+    queue_ids = list(view.sort_values("score", ascending=False, kind="stable").index[:k])
+    audit_ids, p, note = _audit_draw(view, queue_ids, run_id, shipped, inputs.period.max())
+    table = taxonomy_table(view, queue_ids, audit_ids, p)
+    md = render_taxonomy_markdown(table, k=k, n_audit=len(audit_ids), inclusion_probability=p,
+                                  labelled=False, audit_note=note)
+    paths = write_taxonomy(table, md, out_dir)
+    if logger is not None:
+        logger.info("Error taxonomy of the %s queue (k=%d, audit draw %d): %s", shipped, k, len(audit_ids), paths)
+    return {"paths": paths, "k": k, "audit_ids": audit_ids, "inclusion_probability": p}

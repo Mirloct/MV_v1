@@ -102,7 +102,7 @@ def test_pipeline_phase_ships_the_table_and_calls_the_shared_audit_sampler(tmp_p
 
     def draw_audit_sample(entity_scores, cut, n, seed, *, run_id, queue, period, **_kw):
         below = entity_scores[entity_scores < cut]
-        calls.update(cut=cut, n=n, seed=seed, run_id=run_id, queue=queue, n_below=len(below),
+        calls.update(cut=cut, n=n, seed=seed, run_id=run_id, queue=queue, period=period, n_below=len(below),
                      max_below=float(below.max()))
         ids = list(below.sample(n=n, random_state=seed).index)
         return types.SimpleNamespace(entity_ids=ids, inclusion_probability=n / len(below), draw_id="d1")
@@ -115,7 +115,9 @@ def test_pipeline_phase_ships_the_table_and_calls_the_shared_audit_sampler(tmp_p
     cfg.diagnostic_segment_column = "seg"
     out = main._error_taxonomy_phase(cfg, models, df, keys, schema, oot, "run-7", logging.getLogger("t"))
     assert out is not None and out["k"] == 10                      # 5% of 200 entities
-    assert calls["n"] == main.AUDIT_SAMPLE_SIZE and calls["run_id"] == "run-7" and calls["queue"] == "vae"
+    from src.evaluation.error_taxonomy import AUDIT_SAMPLE_SIZE
+    assert calls["n"] == AUDIT_SAMPLE_SIZE and calls["run_id"] == "run-7" and calls["queue"] == "vae"
+    assert calls["period"] == "2"          # integer period index in this fake panel, passed through
     assert calls["n_below"] == 190 and calls["max_below"] < calls["cut"]   # strictly below the queue's cut
     assert out["inclusion_probability"] == pytest.approx(50 / 190)
     md = (tmp_path / "error_taxonomy.md").read_text(encoding="utf-8")
@@ -124,3 +126,11 @@ def test_pipeline_phase_ships_the_table_and_calls_the_shared_audit_sampler(tmp_p
     table = pd.read_csv(tmp_path / "error_taxonomy.csv")
     assert table[table.dimension == "history"]["category"].tolist() == ["3-5"]   # OOT is the 3rd period
     assert table[table.dimension == "segment"]["n_audit"].sum() == 50
+
+
+@pytest.mark.parametrize("raw, expected", [(202504, "2025-04"), ("2025-04-01 00:00:00", "2025-04"),
+                                           (np.datetime64("2024-12-01"), "2024-12"), ("2025-07", "2025-07")])
+def test_audit_period_is_written_as_year_month(raw, expected):
+    from src.evaluation.error_taxonomy import period_label
+
+    assert period_label(raw) == expected

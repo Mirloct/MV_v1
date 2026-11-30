@@ -68,7 +68,7 @@ Paired differences, all-types recall [95% CI], wins/ties/losses, Holm p:
    not a missing feature. On an unregistered development seed (999),
    `account_balance_own_z` alone ranks the planted local anomalies at AUC 0.93,
    but the forest receives it among ~70 columns and dilutes it. The
-   pre-registered follow-up below tests whether a dedicated own-history
+   pre-registered follow-up below confirms that a dedicated own-history
    detector fixes this.
 
 ## Pre-registered follow-up: seeds 501–520
@@ -79,7 +79,35 @@ largest robust |own_z| of the row) and its Cauchy fusion with the panel forest
 `if_panel_robust`, without losing all-types recall. Holm across the family vs
 `if_panel_robust`.
 
-RESULT_501_520
+**Result on seeds 501–520: confirmed.** JSON:
+`docs/validation/2026-11-30_gap_review/score_fusion_benchmark_seeds501-520.json`.
+
+| Arm | All-types recall | Local | Contextual | Global | Collective | Entity PR-AUC |
+|---|---|---|---|---|---|---|
+| `if_panel_robust` (reference) | 0.458 | 0.061 | 0.065 | 0.808 | 0.998 | 0.433 |
+| `if_panel_robust_ctx` | 0.469 | 0.061 | 0.073 | 0.838 | 0.999 | 0.441 |
+| `own_z_max` | **0.570** | **0.313** | **0.139** | **1.000** | 0.943 | **0.610** |
+| `fusion_if_panel_ownz` (Cauchy) | 0.531 | 0.185 | 0.101 | 0.942 | 0.988 | 0.545 |
+
+Paired vs `if_panel_robust`, [95% CI], W/T/L, Holm p:
+
+* Local recall: `own_z_max` +0.252 [+0.189, +0.315], 19/1/0, p=0.003;
+  fusion +0.124 [+0.072, +0.176], 16/4/0, p<0.001.
+* All-types recall: `own_z_max` +0.112 [+0.082, +0.142], 18/0/2, p<0.001;
+  fusion +0.073 [+0.053, +0.094], 19/1/0, p<0.001.
+* Entity PR-AUC: +0.177 and +0.112, 20/0/0 each, p<0.001.
+
+**Reading.** The local blind spot was dilution, not a missing feature: the
+same `own_z` columns the forest already had, scored on their own, take local
+recall from chance to 0.31. The only cost is collective recall (0.998 →
+0.943), which the fusion mostly keeps (0.988).
+
+**Caveat, and why this is not a new default yet.** Every synthetic anomaly
+type is visible on one or two columns, which favours marginal detectors such
+as `own_z_max` (DD-05 in `docs/wiki/recurrence-log.md`). Real anomalies may
+be multivariate. The next step is to ship the own-history detector as an
+optional third score in the fusion, off by default, and turn it on only if
+the planted-anomaly check on the real panel agrees.
 
 ## Re-check on the real data
 

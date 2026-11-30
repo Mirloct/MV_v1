@@ -924,87 +924,6 @@ def _fusion_entry(config, models: dict, val_mask, logger, oot_mask=None) -> dict
     return {"fusion": (scorer, fused, params, models["iforest"][3], models["iforest"][4])}
 
 
-#: Size of the R-07 random audit draw below the queue's cut (shared design with
-#: src/evaluation/audit_sample.py: one draw per run, simple random sample).
-AUDIT_SAMPLE_SIZE = 50
-
-
-def _entity_history(keys, schema) -> np.ndarray:
-    """Per row: periods the entity has been observed up to and including this row."""
-    import pandas as pd
-
-    if schema.time_col not in keys.columns:
-        return np.ones(len(keys))
-    frame = pd.DataFrame({"e": keys[schema.entity_col].astype(str).to_numpy(),
-                          "o": keys[schema.time_col].rank(method="first").to_numpy()})
-    return (frame.sort_values("o").groupby("e").cumcount() + 1).reindex(frame.index).to_numpy()
-
-
-def _row_missing_share(df, schema) -> np.ndarray:
-    cols = [c for c in df.columns if c not in (schema.entity_col, schema.time_col)]
-    if not cols:
-        return np.zeros(len(df))
-    return df[cols].reset_index(drop=True).isna().mean(axis=1).to_numpy()
-
-
-def _optional_column(df, name: str):
-    return df[name].reset_index(drop=True).to_numpy() if name and name in df.columns else None
-
-
-def _taxonomy_inputs(models: dict, df, keys, schema, oot_mask, segment_col: str):
-    """Row arrays of the OOT block for :mod:`src.evaluation.error_taxonomy`."""
-    from src.evaluation.error_taxonomy import TaxonomyInputs
-
-    shipped = "fusion" if "fusion" in models else "vae"
-    m = np.asarray(oot_mask, dtype=bool)
-    driver = models["fusion"][0].driver()[m] if shipped == "fusion" else None
-    segment = _optional_column(df, segment_col)
-    period = keys[schema.time_col].to_numpy() if schema.time_col in keys.columns else np.zeros(len(keys))
-    return shipped, TaxonomyInputs(
-        entity=keys[schema.entity_col].astype(str).to_numpy()[m], period=period[m],
-        score=np.asarray(models[shipped][1], dtype=float)[m], history=_entity_history(keys, schema)[m],
-        missing_share=_row_missing_share(df, schema)[m], driver=driver,
-        segment=None if segment is None else segment[m])
-
-
-def _audit_draw(view, queue_ids, run_id: str, shipped: str, period):
-    """The run's one R-07 draw (src/evaluation/audit_sample.py); ``(ids, p, note)``."""
-    import zlib
-
-    try:
-        from src.evaluation.audit_sample import draw_audit_sample
-    except ImportError:
-        return [], 0.0, "Muestra de auditoría no disponible en esta versión."
-    cut = float(view.loc[list(queue_ids), "score"].min()) if len(queue_ids) else float("inf")
-    draw = draw_audit_sample(view["score"], cut, AUDIT_SAMPLE_SIZE, zlib.crc32(run_id.encode()) & 0x7FFFFFFF,
-                             run_id=run_id, queue=shipped, period=str(period))
-    return list(draw.entity_ids), float(draw.inclusion_probability), f"Sorteo {draw.draw_id}."
-
-
-def _error_taxonomy_phase(config, models: dict, df, keys, schema, oot_mask, run_id: str, logger) -> Optional[dict]:
-    """Write ``error_taxonomy.{csv,md}`` and the audit draw; non-blocking (the queue is already final)."""
-    if not np.any(oot_mask) or not schema.entity_col:
-        return None
-    from src.evaluation.error_taxonomy import (entity_view, render_taxonomy_markdown, taxonomy_table,
-                                               write_taxonomy)
-
-    try:
-        shipped, inputs = _taxonomy_inputs(models, df, keys, schema, oot_mask, config.diagnostic_segment_column)
-        view = entity_view(inputs)
-        k = int(np.ceil(len(view) * 0.05))
-        queue_ids = list(view.sort_values("score", ascending=False, kind="stable").index[:k])
-        audit_ids, p, note = _audit_draw(view, queue_ids, run_id, shipped, inputs.period.max())
-        table = taxonomy_table(view, queue_ids, audit_ids, p)
-        md = render_taxonomy_markdown(table, k=k, n_audit=len(audit_ids), inclusion_probability=p,
-                                      labelled=False, audit_note=note)
-        paths = write_taxonomy(table, md, REPORTS_DIR)
-        logger.info("Error taxonomy of the %s queue (k=%d, audit draw %d): %s", shipped, k, len(audit_ids), paths)
-        return {"paths": paths, "k": k, "audit_ids": audit_ids, "inclusion_probability": p}
-    except Exception as exc:  # evidence, not load-bearing
-        logger.warning("Error taxonomy failed (%s); the queue is unaffected.", exc)
-        return None
-
-
 def _review_labels(event_prepared) -> tuple:
     """Reviewed labels for the rule recheck: only when gate 4.5 authorises them."""
     if not event_prepared or event_prepared.get("status") != "loaded":
@@ -1043,6 +962,21 @@ def _fusion_rule_review(config, models: dict, masks: dict, event_prepared, logge
     models["fusion"][2]["rule_review"] = {**rec, "report": paths["markdown"]}
     return review
 
+
+
+def _error_taxonomy_phase(config, models: dict, df, keys, schema, oot_mask, run_id: str, logger) -> Optional[dict]:
+    """Gap review item 3 / R-07: ``error_taxonomy.{csv,md}`` plus the run's random audit draw.
+
+    Non-blocking: the queue is already final. See src/evaluation/error_taxonomy.py.
+    """
+    from src.evaluation.error_taxonomy import run_taxonomy
+
+    try:
+        return run_taxonomy(models, df, keys, schema, oot_mask, run_id=run_id,
+                            segment_col=config.diagnostic_segment_column, out_dir=REPORTS_DIR, logger=logger)
+    except Exception as exc:  # evidence, not load-bearing
+        logger.warning("Error taxonomy failed (%s); the queue is unaffected.", exc)
+        return None
 
 def _metric_matrix(detector, X_model):
     """Distance-based views (silhouette, PCA/UMAP) must not read category *indices* as magnitudes:

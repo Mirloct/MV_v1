@@ -3141,10 +3141,11 @@ def build_arg_parser() -> argparse.ArgumentParser:
                         help="Ship one queue from the fused IF+VAE score (default unless "
                              "--stack-iforest-into-vae). --no-score-fusion with no stacking "
                              "ships one queue per detector (parallel).")
-    parser.add_argument("--fusion-rule", choices=["mean", "max", "fisher"], default="mean",
+    parser.add_argument("--fusion-rule", choices=["mean", "max", "fisher", "cauchy"], default="mean",
                         help="How calibrated scores are combined: mean = both models must agree "
                              "(default, best in the benchmark); max = either model alone; "
-                             "fisher = in between.")
+                             "fisher = in between; cauchy = Cauchy combination, the only rule whose "
+                             "fused tail stays calibrated when the detectors are correlated.")
     parser.add_argument("--vae-standardize-input", action=argparse.BooleanOptionalAction, default=True,
                         help="Standardise the VAE's one-hot input on the train rows when not "
                              "stacking (default on; stacking always did this).")

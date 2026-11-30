@@ -162,3 +162,61 @@ Research behind these fixes is in [score_fusion.md](../score_fusion.md)
 - **Replay:** Remove the `shown.every(...)` clause. The walk then fails
   intermittently on the tab-membership assertion.
 - **Recurrence:** P-08
+
+## FUS-010 "4.6 = 1% tail" was false for the fused score
+
+- **Context:** The research red-team checked each claim in `score_fusion.md`,
+  the report and the docstrings against the combination literature.
+- **Symptom:** The report and the docs said a fused score of 4.6 marks the top
+  1%. For the default `mean` rule the real share is 0.02–0.7%, for `max`
+  1.4–2.0%, and for `fisher` 5.6–9.6%, depending on how correlated IF and VAE are.
+- **Diagnostics:** Simulate uniform tail p-values at correlations 0, 0.5 and
+  0.9 (400k rows), fuse them, and count the share above ln(100).
+- **Root cause:** Each detector's surprisal is calibrated (a conformal p-value),
+  but a function of two dependent p-values is not. Fisher's method assumes
+  independence. The arithmetic mean of p-values is valid only after a factor
+  of 2 (Vovk & Wang 2020).
+- **Fix:** The wording is corrected in the report, docs and docstrings. A new
+  `cauchy` rule (Cauchy combination test, Liu & Xie 2020) stays calibrated at
+  any correlation (1.01–1.07%). Thresholds were never affected, because they
+  are calibrated on the validation fused scores.
+- **Proof:** `tests/test_score_fusion.py::test_only_the_cauchy_rule_keeps_its_tail_calibrated_when_detectors_are_correlated`,
+  `tests/test_score_fusion.py::test_cauchy_rule_orders_extreme_rows_and_is_continuous_at_its_log_switch`
+- **Replay:** The simulation in the test, with `rule` set to each of
+  `FUSION_RULES`.
+- **Recurrence:** P-09
+
+## FUS-011 Report jump-nav linked to chapters that were not rendered
+
+- **Context:** Live Playwright walk of `anomaly_report.html` from a
+  `--no-suite` e2e run (every link, button and `<details>` clicked, at 1366
+  and 390 px).
+- **Symptom:** "Diagnóstico cruzado", "Interpretación" and "Sensibilidad" in the
+  sticky nav pointed at ids that did not exist, so the clicks did nothing.
+- **Diagnostics:** Compare every `href="#x"` with `document.getElementById(x)`.
+- **Root cause:** The nav was a fixed string, while those chapters render
+  only when their phase ran.
+- **Fix:** `_prune_jump_nav` drops links whose target id is absent from the
+  final page.
+- **Proof:** `tests/test_report_layout.py::test_jump_nav_drops_links_to_chapters_that_did_not_render`,
+  `tests/test_report_layout.py::test_jump_nav_is_untouched_when_every_chapter_rendered`
+- **Replay:** `node pages.cjs anomaly_report.html` (the walk script in the
+  ledger, step 5.6) and read `deadAnchors`.
+- **Recurrence:** P-06
+
+## FUS-012 Report overflowed a 390 px phone by 50 px
+
+- **Context:** Same walk, narrow viewport.
+- **Symptom:** The model cards were 420 px wide on a 390 px screen. After the
+  first fix, 8 px of overflow remained, caused by a wide parameter table inside
+  a grid item.
+- **Diagnostics:** List the elements whose right edge passes the viewport and
+  that have no scrolling ancestor.
+- **Root cause:** `minmax(420px, 1fr)` has a hard minimum. Grid items default
+  to `min-width: auto`, so a table's min-content width pushes the column wider.
+- **Fix:** `minmax(min(Npx, 100%), 1fr)` on every report grid, plus
+  `min-width: 0` on the grid children. The tables then scroll inside their
+  `.table-wrap`.
+- **Proof:** `tests/test_report_layout.py::test_report_grids_never_demand_more_than_the_viewport`
+- **Replay:** Walk the report at 390 px. `overflow390` must be 0.
+- **Recurrence:** P-10

@@ -39,24 +39,26 @@ in the suite, CI re-proves each `done` row on every push.
 | 4.1 | Research best practice for score combination | Literature section with sources | `doc:docs/score_fusion.md::## Literature` | done |
 | 4.2 | Assess connection pooling, outbox, optimistic locking | Written verdict with reason (no DB/broker/shared record) | `doc:docs/score_fusion.md::outbox` | done |
 | 4.3 | Varied synthetic distributions | 10 seeds with contextual, global and local anomaly types | `doc:docs/validation/2026-11-30_score_fusion/score_fusion_benchmark.json::"seeds":10[\s\S]*"contextual"` | done |
-| 4.4 | Real public data (Kaggle / OpenML credit-card fraud) | Benchmark JSON on a public labelled dataset | `cmd:test -s docs/validation/2026-11-30_score_fusion/public_dataset_benchmark.json` | open |
+| 4.4 | Real public data (ADBench Classical, incl. the Kaggle credit-card fraud set) | 11 labelled datasets × 3 seeds, average ranks and paired Wilcoxon per metric | `doc:docs/validation/2026-11-30_score_fusion/public_dataset_benchmark.json::"13_fraud"[\s\S]*"wilcoxon"` | done |
+| 4.5 | Red team the research claims (calibration of the fused scale) | Each rule's tail share measured under correlated detectors; only claims that hold remain (FUS-010) | `test:tests/test_score_fusion.py::test_only_the_cauchy_rule_keeps_its_tail_calibrated_when_detectors_are_correlated` | done |
+| 4.6 | State-of-the-art combination under dependence | Cauchy combination rule, overflow-free and continuous | `test:tests/test_score_fusion.py::test_cauchy_rule_orders_extreme_rows_and_is_continuous_at_its_log_switch` | done |
+| 4.7 | Literature covers p-value combination, conformal calibration, benchmarks, comparison method | Liu & Xie, Vovk & Wang, Bates et al., ADBench and Demšar cited with their role | `doc:docs/score_fusion.md::Liu, Y\. & Xie[\s\S]*Bates, S\.[\s\S]*Demšar` | done |
 | 5.1 | Live Playwright walk of the triaged dashboard | Every tab, profile, status control, search, export and reload works with 0 console errors | `test:tests/test_fusion_handoff.py::test_live_fusion_dashboard_walk_every_tab_button_and_export` | done |
 | 5.2 | UX: show the evidence that put a case in the queue | Fused percentile column, fused top-5, Spanish priority | `test:tests/test_fusion_handoff.py::test_fusion_run_dashboard_shows_the_fused_evidence_that_put_a_case_in_the_queue` | done |
 | 5.3 | UX: no fusion chrome in non-fusion runs; consistent VAE label | Stacked run has no fusion column and says "IF+VAE" | `test:tests/test_fusion_handoff.py::test_non_fusion_dashboard_has_no_fusion_column_and_labels_the_stacked_vae` | done |
 | 5.4 | UX: analyst-facing variable names | Only known preprocessing prefixes are dropped | `test:tests/test_fusion_handoff.py::test_display_vars_only_drops_known_preprocessing_prefixes` | done |
 | 5.5 | Earlier first-setup / daily / weekly / monthly flow walk | Walk report with cross-tab consistency | `doc:docs/user_flow_review_2026-11-30.md::cross-surface consistency` | done |
+| 5.6 | Live walk of the generated report and flow view (all links, buttons, details; 1366 and 390 px) | No dead nav links and no overflow at 390 px (FUS-011, FUS-012) | `test:tests/test_report_layout.py::test_report_grids_never_demand_more_than_the_viewport` | done |
+| 5.7 | Reusable live page checker | Fails on dead anchors, overflow, unlabeled buttons and page errors; passes the fusion dashboard | `test:tests/test_report_layout.py::test_live_page_checker_catches_dead_links_overflow_and_errors` | done |
 | 6.1 | Tests portable across machines | No test hardcodes a user path (FUS-004) | `test:tests/test_review_ledger.py::test_no_test_hardcodes_a_machine_specific_path` | done |
 | 6.2 | pandas 3 compatibility | Episode IDs build with Arrow strings and empty input (FUS-005) | `test:tests/test_review_ledger.py::test_episode_ids_survive_arrow_backed_strings` | done |
 | 6.3 | Complexity ratchet respected | Quality gate passes without raising a baseline (FUS-008) | `test:tests/test_quality_gate.py` | done |
 | 6.4 | Issue wiki and recurrence log are complete | Every issue has all sections and real proofs; repeated patterns have deep dives | `test:tests/test_review_ledger.py::test_issue_wiki_entries_are_complete_and_cite_real_tests` | done |
-| 7.1 | CI green on the PR head | Latest "Quality" run on claude/score-fusion succeeded | `cmd:gh api "repos/Mirloct/MV_v1/actions/runs?branch=claude/score-fusion&per_page=1" --jq '.workflow_runs[0].conclusion' \| grep -qx success` | open |
+| 7.1 | CI green on the PR head | Latest "Quality" run on claude/score-fusion succeeded | `cmd:gh api "repos/Mirloct/MV_v1/actions/runs?branch=claude/score-fusion&per_page=1" --jq '.workflow_runs[0].conclusion' \| grep -qx success` | done — 2026-11-30, runs 46502009188 and 46501991605 green on 68eb8f2 |
 | 7.2 | Merge #5 | PR #5 head is an ancestor of main | `cmd:git fetch -q origin main && git merge-base --is-ancestor origin/claude/flow-consistency-fixes origin/main` | done — 2026-11-30, merge commit 8695e0d on main |
 | 7.3 | Merge #6 after #5 | PR #6 head is an ancestor of main | `cmd:git fetch -q origin main && git merge-base --is-ancestor origin/claude/second-pass-on-flow-fixes origin/main` | done — 2026-11-30, merge commit 685960d on main (base retargeted to main first) |
-| 7.4 | Merge #7 after #6 | PR #7 head is an ancestor of main | `cmd:git fetch -q origin main && git merge-base --is-ancestor origin/claude/score-fusion origin/main` | open |
+| 7.4 | Merge #7 after #6 | PR #7 head is an ancestor of main | `cmd:git fetch -q origin main && git merge-base --is-ancestor origin/claude/score-fusion origin/main` | done — 2026-11-30, merge commit c22c767 on main |
 | U.1 | User review: UX changes on the analyst dashboard | Pablo accepts or requests changes on PR #7 | `cmd:gh api repos/Mirloct/MV_v1/pulls/7/reviews --jq '[.[].state] \| index("APPROVED")' \| grep -qv null` | open |
 | U.2 | User review: policy for fusion-only cases | Investigator confirms fusion-only cases belong in the agent's candidate set | `cmd:grep -q "fusion-only approved by" triage/CONTEXT.md` | open |
 
-Resume point: rows 4.4, 7.1, 7.4 and U.x. Row 4.4 is blocked because this environment's
-egress proxy refuses kaggle.com and openml.org (HTTP 403, 2026-11-30). To finish it,
-download the ULB credit-card fraud data on a machine with access and run
-`tools/score_fusion_benchmark.py` against it.
+Resume point: rows U.x (user reviews).

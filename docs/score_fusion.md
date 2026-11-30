@@ -60,7 +60,10 @@ default-on switch, and fusion uses the standardised VAE.
    above the validation maximum `1 − p` underflows to 0 in float64 once a
    score is ~37 tail scales out, so with `p` the most extreme rows tied at
    1.0 (measured: all four test outliers tied with a bimodal reference). The
-   fused score is a surprisal too.
+   fused score is on the same log scale, but only `cauchy` keeps its tail
+   meaning (see "Is the fused scale calibrated?" below). For the other rules
+   it orders rows, and the alert threshold, calibrated on validation, gives it
+   meaning.
    * `mean` (default): `−ln(mean(1 − p))`, same order as the average of the
      calibrated probabilities. Rewards rows both detectors find unusual; a row
      is ranked by its *weaker* detector, so one model alone cannot lift it.
@@ -68,6 +71,11 @@ default-on switch, and fusion uses the standardised VAE.
      detector alone put a row on top.
    * `fisher`: `Σ z = Σ −ln(1 − p)`. Behaves like `max` at the extreme tail and
      like `mean` elsewhere.
+   * `cauchy`: Cauchy combination test (Liu & Xie 2020) on the tail p-values
+     `q = 1 − p`: `T = mean(cot(π q))`, fused `q = ½ − arctan(T)/π`. Like
+     `fisher` it lets one extreme detector dominate, but its tail stays
+     calibrated however correlated the detectors are. Computed in log space
+     beyond z = 30, so it never overflows or ties.
 4. **Downstream is unchanged.** The fused score goes through the same POT
    threshold on validation, the same entity-deduplicated OOT P95 queue
    (`oot_p95_fusion.xlsx`), Phase 8d pattern dominance, agent triage evidence
@@ -81,6 +89,28 @@ non-finite scores and uncalibrated models, with a `FusionError` that names the
 cause. The run log reports the split of rows by driving model
 (e.g. `rows driven by {'vae': 0.553, 'iforest': 0.447}`), so a fusion that has
 quietly become one detector is visible.
+
+## Is the fused scale calibrated?
+
+Each detector's surprisal is calibrated on validation by construction (it is a
+conformal p-value; Bates et al. 2023). The fused score is a different statistic,
+and earlier versions of this page and the report said "4.6 = 1% tail" for it.
+That claim is false for three of the rules. Measured on 400,000 null rows with
+uniform tail p-values at a given correlation between the two detectors
+(`tests/test_score_fusion.py`):
+
+| Rule | Share above 4.6, ρ = 0 | ρ = 0.5 | ρ = 0.9 | Reading |
+|---|---|---|---|---|
+| mean | 0.02% | 0.21% | 0.72% | conservative; depends on ρ |
+| max | 2.0% | 1.9% | 1.4% | about 2× too many |
+| fisher | 5.6% | 8.0% | 9.6% | assumes independent detectors, which IF and VAE are not |
+| **cauchy** | **1.02%** | **1.07%** | **1.05%** | calibrated at any ρ (ρ = 0.99: 1.01%) |
+
+Nothing downstream relied on the absolute value: the POT threshold and the
+P95 cutoff are both computed from the fused scores of the validation rows.
+The wording is fixed in the report and the docstrings. If a fused score has
+to be read as a tail probability (for example "flag below 1 in 1,000"), use
+`--fusion-rule cauchy`.
 
 ## Contracts (inputs, outputs, types)
 
@@ -265,3 +295,31 @@ applies (see `docs/state_machine_inventory.md`, "Patrones considerados").
 * Fisher, R. A. (1932). *Statistical Methods for Research Workers*, 4th ed.
   Combination of independent probabilities (`−2 Σ log p`), used here on the
   upper tail.
+* Liu, Y. & Xie, J. (2020). Cauchy combination test: a powerful test with
+  analytic p-value calculation under arbitrary dependency structures. *JASA*
+  115(529), 393–402. The `cauchy` rule. Its tail is calibrated when the
+  combined p-values are dependent, which IF and VAE always are.
+* Wilson, D. J. (2019). The harmonic mean p-value for combining dependent
+  tests. *PNAS* 116(4), 1195–1200. Alternative with the same goal. Not
+  added: it needs a multilevel correction for exact calibration with
+  few tests (here k = 2), and Cauchy is closed-form.
+* Vovk, V. & Wang, R. (2020). Combining p-values via averaging. *Biometrika*
+  107(4), 791–808. The arithmetic mean of p-values is valid only after a
+  factor of 2. It explains why `mean` is conservative in the table above.
+* Bates, S., Candès, E., Lei, L., Romano, Y. & Sesia, M. (2023). Testing for
+  outliers with conformal p-values. *Annals of Statistics* 51(1), 149–178.
+  The per-detector calibration is a conformal p-value. It is valid when the
+  validation rows are exchangeable with the scored rows. The forest's
+  in-sample validation scores break this slightly (see Trade-offs).
+* Zhao, Y., Nasrullah, Z. & Li, Z. (2019). PyOD: a Python toolbox for scalable
+  outlier detection. *JMLR* 20(96). Standard combination baselines (average,
+  maximisation, AOM, MOA). `mean` and `max` here are the first two, after
+  calibration instead of z-scoring.
+* Han, S., Hu, X., Huang, H., Jiang, M. & Zhao, Y. (2022). ADBench: anomaly
+  detection benchmark. *NeurIPS Datasets and Benchmarks*. No unsupervised
+  detector dominates across datasets, and Isolation Forest is a strong
+  baseline. Its "Classical" datasets are used in
+  `tools/public_dataset_benchmark.py`.
+* Demšar, J. (2006). Statistical comparisons of classifiers over multiple data
+  sets. *JMLR* 7, 1–30. Average ranks and paired Wilcoxon signed-rank tests
+  across datasets. This is the protocol of the public-data benchmark.

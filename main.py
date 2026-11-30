@@ -18,8 +18,9 @@ Data sources / inputs: configured panel data, reviewed-label files, model
 artifacts, and ``configs/pipeline.yaml``; writes run models, diagnostics, and
 reporting context under the project artifact tree.
 Created: 2026-08-22
-Last modified: 2026-11-29
+Last modified: 2026-11-30
 Changelog:
+- 2026-11-30: Agent JSON/instructions and pending-page failures no longer block diagnostics or reports.
 - 2026-11-29: Bind publication to the successful current run; latent acceptance uses in-time evidence.
 - 2026-11-29: P95 agent packages; operational dashboard awaits validated selections.
 - 2026-11-26: Raised the Excel control default to P95; analyst queue stays P99.
@@ -835,7 +836,7 @@ def run_pipeline(config: PipelineConfig) -> dict:
     logger.info("Run ID: %s (config_hash=%s) -- structured events: %s",
                 ctx.run_id, ctx.config_hash, ctx.events_path)
     from src.reporting.triaged_dashboard import write_pending_dashboard
-    from src.reporting.publication_state import begin_publication_run, register_agent_package
+    from src.reporting.publication_state import begin_publication_run
 
     begin_publication_run(ctx.run_id)
     write_pending_dashboard(os.path.join(REPORTS_DIR, "agent_triage", ctx.run_id, "cases.json"))
@@ -2136,30 +2137,61 @@ def run_pipeline(config: PipelineConfig) -> dict:
                     "deliverables are unaffected.", exc,
                 )
 
-    # -- Local evidence for external shadow triage (required, no AI calls) -- #
+    # -- Local evidence for external triage (no AI calls, non-blocking) ------ #
     with log_phase("Phase 9a: P95 agent evidence export"):
         from src.evaluation.agent_export import export_agent_package
+        from src.evaluation.agent_handoff import attempt_and_record
 
-        agent_package = export_agent_package(
-            entity_records=df, schema=schema,
-            model_scores={
-                "iforest": chart_data["models"]["iforest"]["true_oot_entity_scores"],
-                "vae": chart_data["models"]["vae"]["true_oot_entity_scores"],
-            },
-            model_tables=dashboard_explanation_tables,
-            score_records={"iforest": keys.assign(anomaly_score=if_scores),
-                           "vae": keys.assign(anomaly_score=vae_scores)},
-            identity_columns=config.analyst_identity_columns,
-            oot_periods=split.oot_periods, run_id=ctx.run_id,
-            out_dir=os.path.join(REPORTS_DIR, "agent_triage"),
+        agent_export_result = attempt_and_record(
+            name="agent_package",
+            writer=lambda: export_agent_package(
+                entity_records=df, schema=schema,
+                model_scores={
+                    "iforest": chart_data["models"]["iforest"]["true_oot_entity_scores"],
+                    "vae": chart_data["models"]["vae"]["true_oot_entity_scores"],
+                },
+                model_tables=dashboard_explanation_tables,
+                score_records={"iforest": keys.assign(anomaly_score=if_scores),
+                               "vae": keys.assign(anomaly_score=vae_scores)},
+                identity_columns=config.analyst_identity_columns,
+                oot_periods=split.oot_periods, run_id=ctx.run_id,
+                out_dir=os.path.join(REPORTS_DIR, "agent_triage"),
+            ),
+            logger=logger,
+            definition="The P95 cases and versioned agent instructions were published atomically.",
+            expected="agent package available",
+            failure_action="Inspect Phase 9a and rerun the export. Other dashboards and reports remain valid.",
+            evidence=os.path.join(REPORTS_DIR, "agent_triage"),
+            continuation="Diagnostic suite, interpretability and reports will continue.",
         )
-        logger.info("P95 investigative evidence (local, shadow only): %s", agent_package["manifest"])
+        agent_package = agent_export_result["value"]
+        from src.evaluation.agent_handoff import result_path
+        logger.info(
+            "P95 investigative evidence and instructions: %s",
+            result_path(agent_export_result, "manifest", "unavailable; see Phase 9a"),
+        )
 
     # Only an externally validated agent selection may populate the operational dashboard.
     # This training/export stage publishes an explicit empty pending page, so a stale
     # unfiltered queue cannot masquerade as this run's operational output.
     with log_phase("Phase 9b: analyst dashboard pending agent decisions"):
-        analyst_dashboard_path = write_pending_dashboard(agent_package["cases_json"])
+        expected_cases_path = result_path(
+            agent_export_result, "cases_json",
+            os.path.join(REPORTS_DIR, "agent_triage", ctx.run_id, "cases.json"),
+        )
+        pending_result = attempt_and_record(
+            name="pending_analyst_dashboard",
+            writer=lambda: write_pending_dashboard(expected_cases_path),
+            logger=logger,
+            definition="A data-free pending page represents the operational analyst queue.",
+            expected="pending dashboard available",
+            failure_action="Inspect Phase 9b; do not substitute the unfiltered P95 package.",
+            evidence=paths.ANALYST_DASHBOARD_DEFAULT,
+            continuation="Diagnostic suite and reports will continue.",
+        )
+        analyst_dashboard_path = pending_result["value"]
+        from src.evaluation.agent_handoff import analyst_queue_status as queue_status
+        analyst_queue_status = queue_status(agent_export_result)
         oot_review_count = 0
         oot_review_rate = 0.0
 
@@ -2577,7 +2609,7 @@ def run_pipeline(config: PipelineConfig) -> dict:
             "title": "Reporte de Detección de Anomalías del Panel Bancario",
             "generated_at": generated_at,
             "dataset": {
-                "analyst_queue_status": "pending_agent",
+                "analyst_queue_status": analyst_queue_status,
                 "rows": int(df.shape[0]),
                 "columns": int(df.shape[1]),
                 "entities": n_entities,
@@ -2671,8 +2703,9 @@ def run_pipeline(config: PipelineConfig) -> dict:
     artifacts = {
         "oot_excels": oot_excels,
         "agent_package": agent_package,
+        "agent_package_status": agent_export_result["status"],
         "analyst_dashboard": analyst_dashboard_path,
-        "analyst_dashboard_status": "pending_agent",
+        "analyst_dashboard_status": analyst_queue_status,
         "ifvae_diagnostic_report": (
             diagnostic_suite_result["report_md_path"] if diagnostic_suite_result else None
         ),
@@ -2696,7 +2729,8 @@ def run_pipeline(config: PipelineConfig) -> dict:
         "PIPELINE COMPLETE - artifact locations:",
         f"  IF P95 checkpoint: {p95_path}",
         f"  OOT Excel(s)   : {', '.join(oot_excels.values()) or '(none)'}",
-        f"  P95 agent evidence: {agent_package['manifest']}",
+        f"  P95 agent evidence: {result_path(agent_export_result, 'manifest', '(unavailable; see Phase 9a)')}",
+        f"  Agent instructions: {result_path(agent_export_result, 'instructions', '(unavailable; see Phase 9a)')}",
         f"  Analyst dashboard: {analyst_dashboard_path or '(none)'}",
         f"  IF-VAE diagnostic suite: {artifacts['ifvae_diagnostic_report'] or '(not run)'}",
         f"  Sensitivity analysis: {artifacts['sensitivity_analysis'].get('html', '(not run)')}",
@@ -2714,7 +2748,17 @@ def run_pipeline(config: PipelineConfig) -> dict:
     summary = "\n".join(summary_lines)
     logger.info("Final summary:\n%s", summary)
     print(summary)
-    register_agent_package(agent_package["cases_json"])
+    from src.evaluation.agent_handoff import register_current_agent_state
+    registration_result = attempt_and_record(
+        name="agent_package_registration",
+        writer=lambda: register_current_agent_state(agent_package),
+        logger=logger,
+        definition="Current-run publication state matches package availability.",
+        expected="awaiting_agent or package_unavailable recorded",
+        failure_action="Repair active_run.json by rerunning main; do not publish a historical package.",
+        evidence=os.path.join(REPORTS_DIR, "agent_triage", "active_run.json"),
+        continuation="Reports were generated, but operational publication remains disabled.",
+    )
     health_summary = observability.end_run(ctx, status="success")
     if health_summary["failed_checks"]:
         logger.warning(

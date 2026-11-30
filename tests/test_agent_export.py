@@ -1,3 +1,10 @@
+"""Agent package selection, integrity, instructions and failure contracts.
+
+Data sources / inputs: synthetic person-month frames and repository triage contracts.
+Created: 2026-11-29
+Last modified: 2026-11-30
+Changelog: 2026-11-30 — verify the hashed, versioned instructions.json bundle.
+"""
 from __future__ import annotations
 
 import hashlib
@@ -271,6 +278,29 @@ def test_release_jsonl_and_schema(release_paths):
     schema = _read(paths["schema"])
     assert schema["properties"]["schema_version"]["const"] == "2.0"
     assert set(schema["required"]) == {"schema_version", "run_id", "selection", "oot_periods", "cases"}
+
+
+def test_release_instructions_bind_run_and_nonblocking_contract(release_paths):
+    instructions = _read(release_paths["instructions"])
+    assert instructions["run_id"] == "run-2026-11-29"
+    assert instructions["execution_contract"]["agent_response_blocks_pipeline"] is False
+    assert instructions["execution_contract"]["operational_dashboard_requires_validated_selection"] is True
+    assert instructions["execution_contract"]["unfiltered_candidate_fallback"] is False
+
+
+def test_release_instructions_include_investigative_context_and_templates(release_paths):
+    instructions = _read(release_paths["instructions"])
+    assert "desbalance patrimonial" in instructions["agent_instructions"].lower()
+    assert "listas negativas" in instructions["operational_context"].lower()
+    assert instructions["dictionary_template"]["fields"] == []
+    assert instructions["policy_template"]["status"] == "draft"
+    assert instructions["decision_schema"]["title"]
+
+
+def test_release_manifest_hashes_instruction_bundle(release_paths):
+    manifest = _read(release_paths["manifest"])
+    assert manifest["instructions"] == "instructions.json"
+    assert "instructions.json" in manifest["files"]
 
 
 def test_release_envelopes_validate_against_schema(release_paths):

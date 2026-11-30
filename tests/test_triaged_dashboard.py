@@ -1,9 +1,10 @@
 """Operational gating against independent synthetic candidate/decision fixtures.
 
-Inputs: continuous person-month panel, full OOT scores, synthetic agent response.
+Data sources / inputs: continuous person-month panel, full OOT scores, synthetic agent response.
 Created: 2026-11-29
-Last modified: 2026-11-29
+Last modified: 2026-11-30
 Changelog: 2026-11-29 — selected-only flow, justification, failures and zero decisions.
+2026-11-30 — disclose package-unavailable state without exposing candidate counts.
 """
 import json
 import subprocess
@@ -124,6 +125,13 @@ def test_model_report_does_not_claim_percentile_queue_is_operational():
     assert "Pendiente" in hero or "pendiente" in hero
     assert "1,234" not in hero
     assert "no constituyen una cola operativa" in hero
+
+
+def test_model_report_discloses_unavailable_agent_package_and_keeps_report_context():
+    hero = _hero_html({"analyst_queue_status": "package_unavailable", "n_anomalies": 1234})
+    assert "Paquete del agente no disponible" in hero
+    assert "suite y los reportes continuaron" in hero
+    assert "1,234" not in hero
 
 
 def test_render_failure_leaves_pending_page_without_previous_selected_cases(flow, monkeypatch):

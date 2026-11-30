@@ -26,8 +26,9 @@ files, or ``oot_excel=None`` are simply omitted.
 Data sources / inputs: the orchestrator's run context and generated artifact
 paths; writes the HTML, Markdown, and technical run documentation.
 Created: 2026-08-22
-Last modified: 2026-11-29
+Last modified: 2026-11-30
 Changelog:
+- 2026-11-30: Report package-export failures explicitly while preserving later outputs.
 - 2026-11-29: Model report distinguishes pending agent selection from zero anomalies.
 - 2026-11-26: Added cumulative unique-person P95/P97/P99 OOT cards.
 - 2026-11-25: Disclosed the fallback sample in the split-count interpretation.
@@ -1129,6 +1130,8 @@ def _hero_html(dataset: dict) -> str:
     Returns ``''`` when the run reported no anomaly count -- a hero figure with
     nothing to say is worse than none, and there must never be two.
     """
+    if dataset.get("analyst_queue_status") == "package_unavailable":
+        return "<div class='hero'><div class='hero-text'><div class='hero-label'>Paquete del agente no disponible</div><div class='hero-sub'>La suite y los reportes continuaron; revisa la Fase 9a y repite la exportación.</div></div></div>"
     if dataset.get("analyst_queue_status") == "pending_agent":
         return "<div class='hero'><div class='hero-text'><div class='hero-label'>Dashboard pendiente de selección del agente</div><div class='hero-sub'>Los candidatos P95 aún no constituyen una cola operativa.</div></div></div>"
     n_anom = dataset.get("n_anomalies")

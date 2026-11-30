@@ -219,6 +219,12 @@ una respuesta válida que selecciona cero produce una cola vacía válida, sin f
 Con cero candidatos,
 se acepta una respuesta vacía; con candidatos, una respuesta vacía falla.
 
+La exportación del paquete y el procesamiento externo son asíncronos respecto de
+la suite, interpretabilidad y reportería ML. `instructions.json` viaja dentro del
+paquete con instrucciones, contexto y contratos versionados. Una falla de Fase 9a
+queda como `package_unavailable` y no detiene los otros entregables; sí impide
+publicar el dashboard operativo hasta reparar y regenerar el paquete vigente.
+
 El destino operativo exige la corrida vigente en `agent_triage/active_run.json`,
 registrada por main sólo al finalizar satisfactoriamente. Replays históricos usan
 `--out` separado y no reemplazan la página actual; si falta el registro ejecutar

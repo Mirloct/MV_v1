@@ -3352,3 +3352,14 @@ Dos scripts nuevos, mismo patrón de ~20 líneas que `suite_plus_sensitivity.py`
 - Root integration: 658 tests and 92 subtests passed locally; integrated compatible
   reuse pipeline completed. Final focused and remote CI evidence lives in
   docs/state_machine_review_2026-11-29.md. No fraud-yield improvement claimed.
+
+## 2026-11-30 — Non-blocking agent handoff
+
+- Bundle agent instructions, operating context, dictionary/policy templates and
+  response schema in hashed `instructions.json` beside every P95 package.
+- Treat Phase 9a and the pending-page write as explicit degradable artifacts:
+  failures remain in logs, health checks and the model report, while the diagnostic
+  suite, sensitivity, interpretability, attribution and reports continue.
+- Add `package_unavailable` publication state. It cannot authorize the analyst
+  dashboard and has no historical/P95 fallback; a successful current package still
+  moves to `awaiting_agent` and later requires a validated approved selection.

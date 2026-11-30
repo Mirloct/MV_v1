@@ -52,8 +52,8 @@ código/docs es el redeploy disponible; no se inventa un sitio productivo.
 | M15 | Umbral estadístico — thresholds.py | percentil; POT → ajustado o fallback percentil con razón | Calibración en val; extrapolación no es garantía de FPR real sin negativos verificados |
 | M16 | Bandas/candidatos — review_policy.py, oot_report.py | scores OOT deduplicados → cortes → unión P95 y empates | Ranks sólo presentación; checkpoint IF P95 in-time no es universo OOT |
 | M17 | Explicación — interpretability | disponible/row_present; presupuesto/fallo/ausencia → unavailable | Ausente no significa normal; no causalidad ni fraude probado |
-| M18 | Paquete — agent_export.py | validación → staging → rename/publicado; error → limpieza; destino repetido → rechazo | Manifiesto + hashes; historial y scores persona-mes; paquete inmutable |
-| M19 | Propiedad actual — publication_state.py | preparing → awaiting_agent al éxito de main; nueva corrida sustituye propietario | El lock solo no establece vigencia; antiguo no puede publicar en destino operativo |
+| M18 | Paquete — agent_export.py/agent_handoff.py | validación → staging → rename/publicado; error → unavailable y limpieza | Manifiesto + hashes + instructions.json; no bloquea suite/reportes; paquete publicado es inmutable |
+| M19 | Propiedad actual — publication_state.py | preparing → awaiting_agent o package_unavailable al cierre; nueva corrida sustituye propietario | Sólo awaiting_agent puede publicar; antiguo no puede ocupar el destino operativo |
 | M20 | Política del agente — triage_results.py/triage | draft/shadow → abstención; approved/shadow → simulación; approved/review → elegible | Aprobación declarada no prueba semántica ni autenticidad; no selection por score automático |
 | M21 | Respuesta — triage_results.py | recibida → schema/versión/cobertura/evidencia válidos o rechazo | Cada candidato una vez; nulos/refusal no se convierten en prioridad baja |
 | M22 | Publicación — triaged_dashboard.py | pendiente → validando → temporal → ready; error actual → pendiente; replay viejo → rechazo sin mutación | Sólo selected_for_review y motivos; cero válido ≠ falta de respuesta; replay separado con --out |
@@ -79,9 +79,12 @@ flowchart TD
     A[Lock de artifacts] --> B[Corrida activa]
     B --> C[Registro preparing y página pendiente]
     B --> D[ML y aceptación in-time]
-    D --> E[Paquete P95]
-    E --> F[Reportes y cierre satisfactorio]
-    F --> G[Registro awaiting_agent]
+    D --> E{Paquete P95 e instrucciones}
+    E -->|disponible| G[Registro awaiting_agent]
+    E -->|no disponible| P[Registro package_unavailable]
+    D --> F[Suite, interpretabilidad y reportes]
+    E --> F
+    P --> F
     G --> H[Respuesta externa completa]
     H --> I{Es la corrida vigente}
     I -->|no| J[Rechazar sin tocar página actual]
@@ -114,7 +117,9 @@ el siguiente proceso crea propietario nuevo bajo lock.
 stateDiagram-v2
     [*] --> Preparing
     Preparing --> AwaitingAgent: main termina y registra paquete
+    Preparing --> PackageUnavailable: export falla; reportes terminan
     AwaitingAgent --> Preparing: comienza otra corrida
+    PackageUnavailable --> Preparing: comienza otra corrida
     Preparing --> Preparing: fallo o cancelación, no autoriza publicar
 ```
 

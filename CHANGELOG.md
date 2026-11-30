@@ -29,7 +29,12 @@ the later one says so, but earlier numbers are not deleted.
 * **Dependency planting was too weak to test anything.** It swapped one column from one
   donor. On the end-to-end synthetic run every arm was at chance for it (0.04 to 0.09
   against 0.05). Each column of the row now comes from a different donor in the same
-  period (marginals kept, joint structure broken; ADBench, Han et al. 2022).
+  period (marginals kept, joint structure broken; ADBench, Han et al. 2022). Measured
+  after the change on the same 1,500-entity synthetic run, dependency recall is still
+  0.04 to 0.08 for every arm. The synthetic columns are close to independent (audit
+  DD-05), so breaking their joint structure changes little. The planter is now right,
+  and the known-answer test shows it is detected where columns are correlated. On this
+  panel it still cannot rank arms, and the real panel will show whether it can there.
 * Ledger 9.8's proof pointed at `artifacts/real_data_default_check.json`. The file is
   written to `artifacts/reports/`. Rows 9.9 to 9.13 were added.
 

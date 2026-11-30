@@ -39,8 +39,12 @@ jobs:
           BASE_REF: ${{ github.event.pull_request.base.sha || github.event.before }}
         shell: bash
         run: |
-          if [[ -z "$BASE_REF" || "$BASE_REF" =~ ^0+$ ]]; then
-            BASE_REF="$(git rev-parse HEAD^)"
+          # A force-push leaves github.event.before pointing at a commit that no
+          # longer exists; fall back to the fork point with main instead of erroring.
+          if [[ -z "$BASE_REF" || "$BASE_REF" =~ ^0+$ ]] || ! git cat-file -e "${BASE_REF}^{commit}" 2>/dev/null; then
+            echo "BASE_REF '${BASE_REF}' unavailable; using merge-base with origin/main"
+            BASE_REF="$(git merge-base HEAD origin/main 2>/dev/null || git rev-parse HEAD^)"
+            if [[ "$BASE_REF" == "$(git rev-parse HEAD)" ]]; then BASE_REF="$(git rev-parse HEAD^)"; fi
           fi
           make chore-lint BASE_REF="$BASE_REF"
       - name: Root tests

@@ -21,6 +21,17 @@ every arm. One generator bug meant no benchmark ever evaluated collective
 anomalies. All of this is synthetic evidence. Section 6 describes how each
 default is re-checked on every real-data run.
 
+**Note added on restack:** after this audit Pablo switched the default rule to
+`cauchy` (fusion-validation branch, on public-data evidence). The cauchy arm was
+not in the 101–120 run; it enters the benchmark through `FUSION_RULES` and is
+measured on the reserved seeds 201–220. The forest-vs-fusion conclusion above
+applies to the rules measured here.
+
+The per-run rule review (`src/models/fusion_review.py`) is the labelled half of
+the re-check in section 6. Its entity-cluster paired bootstrap is the right
+resampling unit; Holm should replace Bonferroni there, because Holm controls the
+same family-wise error and is never less powerful.
+
 ## 2. Method
 
 * **Benchmark.** `tools/score_fusion_benchmark.py`, 2,000 entities × 16 months,
@@ -61,7 +72,7 @@ Means over seeds. 95% CIs and Holm-adjusted p-values for every pair are in the J
 | stacked_vae (old default) | 0.087 | 0.059 | 0.061 | 0.176 | 0.036 | 0.085 |
 | vae_only (raw input) | 0.042 | 0.035 | 0.043 | 0.043 | 0.046 | 0.073 |
 | if_only (Yeo-Johnson, shipped) | 0.170 | 0.437 | 0.036 | 0.243 | 0.059 | 0.171 |
-| **fusion_std_mean (current default)** | 0.152 | 0.146 | 0.050 | 0.366 | 0.039 | 0.136 |
+| **fusion_std_mean (default when audited)** | 0.152 | 0.146 | 0.050 | 0.366 | 0.039 | 0.136 |
 | fusion_std_fisher | 0.154 | 0.214 | 0.035 | 0.334 | 0.049 | 0.145 |
 | fusion_std_max | 0.152 | 0.281 | 0.040 | 0.271 | 0.061 | 0.142 |
 | robust_z_max (naive) | 0.310 | 0.067 | 0.042 | **1.000** | 0.041 | 0.174 |

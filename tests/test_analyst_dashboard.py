@@ -22,6 +22,7 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+import pytest
 
 from src.data.loader import PanelSchema
 from src.reporting.analyst_dashboard import build_analyst_dashboard
@@ -489,6 +490,7 @@ class OfficialScoreSelectionTests(unittest.TestCase):
 
 
 class BrowserDownloadTests(unittest.TestCase):
+    @pytest.mark.browser
     def test_operational_replays_tabs_search_modal_and_responsive_layout(self):
         selection = {
             "status": "ready", "run_id": "browser-run", "policy_version": "policy-v1",
@@ -506,7 +508,7 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const input=JSON.parse(fs.readFileSync(0,'utf8'));
 (async()=>{
   const browser=await chromium.launch({headless:true,
-    executablePath:process.env.CHROME_PATH || (process.platform==='win32' ? 'C:/Program Files/Google/Chrome/Application/chrome.exe' : undefined)});
+    executablePath:process.env.CHROME_PATH || undefined});
   try {
     const context=await browser.newContext({acceptDownloads:true});
     const page=await context.newPage(), errors=[];
@@ -622,6 +624,7 @@ const input=JSON.parse(fs.readFileSync(0,'utf8'));
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout, "ok")
 
+    @pytest.mark.browser
     def test_real_browser_download_bytes_and_malicious_history(self):
         node=shutil.which('node')
         self.assertIsNotNone(node, 'Node.js is required for browser download verification')
@@ -634,7 +637,7 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const input=JSON.parse(fs.readFileSync(0,'utf8'));
 (async()=>{
   const browser=await chromium.launch({headless:true,
-    executablePath:process.env.CHROME_PATH || (process.platform==='win32' ? 'C:/Program Files/Google/Chrome/Application/chrome.exe' : undefined)});
+    executablePath:process.env.CHROME_PATH || undefined});
   try {
     const context=await browser.newContext({acceptDownloads:true});
     const page=await context.newPage();

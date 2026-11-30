@@ -192,6 +192,7 @@ def test_concurrent_publisher_is_rejected_before_output_mutation(flow):
     assert destination.read_text(encoding="utf-8") == "previous validated queue"
 
 
+@pytest.mark.browser
 def test_selected_dashboard_browser_profile_tabs_and_mobile_overflow(flow):
     build_triaged_dashboard(**flow)
     browser_script = r"""
@@ -200,7 +201,7 @@ const {pathToFileURL} = require('node:url');
 const {chromium} = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
 (async()=>{
   const browser = await chromium.launch({headless:true,
-    executablePath:process.env.CHROME_PATH || (process.platform==='win32' ? 'C:/Program Files/Google/Chrome/Application/chrome.exe' : undefined)});
+    executablePath:process.env.CHROME_PATH || undefined});
   try {
     for (const width of [1365,390]) {
       const page = await browser.newPage({viewport:{width,height:900}});
@@ -250,6 +251,7 @@ def test_report_cards_state_the_agent_selected_p95_dashboard_contract():
         assert "seleccionados por el agente" in text
 
 
+@pytest.mark.browser
 def test_case_closed_before_this_publication_is_flagged_as_a_new_alert(flow):
     build_triaged_dashboard(**flow)
     browser_script = r"""
@@ -258,7 +260,7 @@ const {pathToFileURL} = require('node:url');
 const {chromium} = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
 (async()=>{
   const browser = await chromium.launch({headless:true,
-    executablePath:process.env.CHROME_PATH || (process.platform==='win32' ? 'C:/Program Files/Google/Chrome/Application/chrome.exe' : undefined)});
+    executablePath:process.env.CHROME_PATH || undefined});
   try {
     const url = pathToFileURL(process.argv[1]);
     const page = await browser.newPage();

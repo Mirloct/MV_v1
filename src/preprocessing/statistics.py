@@ -66,6 +66,19 @@ DEFAULT_FIGURE_DIR = paths.FIGURES_DIR
 _DEFAULT_DIAG_TRANSFORMS: tuple[str, ...] = ("raw", "log1p", "yeo-johnson", "quantile")
 
 
+
+def _anderson_normal_statistic(v: np.ndarray) -> float:
+    """Anderson-Darling statistic vs a fitted normal, on every supported SciPy.
+
+    SciPy >= 1.17 warns unless ``method`` is given and 1.19 changes the result
+    object; the statistic itself is the same in both forms.
+    """
+    import inspect
+
+    if "method" in inspect.signature(stats.anderson).parameters:
+        return float(stats.anderson(v, dist="norm", method="interpolate").statistic)
+    return float(stats.anderson(v, dist="norm").statistic)
+
 def infer_numeric_features(
     df: pd.DataFrame, schema: Optional[PanelSchema] = None
 ) -> list[str]:
@@ -147,7 +160,7 @@ def _distribution_stats(values: np.ndarray) -> dict:
     except (ValueError, RuntimeWarning):
         pass
     try:
-        out["anderson_stat"] = float(stats.anderson(v, dist="norm").statistic)
+        out["anderson_stat"] = _anderson_normal_statistic(v)
     except (ValueError, RuntimeWarning):
         pass
     p99 = float(np.percentile(v, 99))

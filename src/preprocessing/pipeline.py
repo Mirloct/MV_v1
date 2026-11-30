@@ -77,6 +77,13 @@ __all__ = [
 #: detector consumes without special handling.
 CATEGORICAL_FEATURE_PREFIX = "cat__"
 
+# dtypes routed to the categorical branch. ``"string"`` is explicit because
+# ``["object", "category"]`` alone silently skips pandas ``StringDtype`` columns
+# (``"string"``, ``"string[pyarrow]"``) on pandas 2 and 3, and pandas 4 will also
+# stop matching the default inferred ``str`` dtype (Pandas4Warning in pandas 3).
+# A skipped column falls into ``remainder="drop"`` and vanishes from both models.
+CATEGORICAL_DTYPES = ("object", "string", "category")
+
 # Allowed values for the ``numeric_transform`` argument. These are the exact
 # strings an Optuna study can enumerate as a categorical hyperparameter; each
 # maps to a scikit-learn transformer in :func:`make_numeric_transformer`:
@@ -943,7 +950,7 @@ def build_preprocessing_pipeline(
         excluded_columns=key_columns(schema) - {schema.entity_col, schema.time_col},
     )
 
-    cat_selector = make_column_selector(dtype_include=["object", "category"])
+    cat_selector = make_column_selector(dtype_include=list(CATEGORICAL_DTYPES))
     bool_selector = make_column_selector(dtype_include="bool")
 
     transformers = [
@@ -972,7 +979,7 @@ def categorical_feature_mask(feature_names: Sequence[str]) -> np.ndarray:
     Identification is purely by **column dtype**, decided upstream and recorded
     in the name: `build_preprocessing_pipeline` routes columns to the
     categorical branch with
-    ``make_column_selector(dtype_include=["object", "category"])``, and the
+    ``make_column_selector(dtype_include=CATEGORICAL_DTYPES)``, and the
     ColumnTransformer stamps that branch's outputs with
     :data:`CATEGORICAL_FEATURE_PREFIX`. Nothing here inspects column *names* or
     keeps a hardcoded list, so a new string column in the source data is picked
@@ -1001,7 +1008,7 @@ def group_name_by_source(name: str, categorical_columns: Sequence[str]) -> str:
     `CONTEXT.md` on VAE feature attribution.
 
     ``categorical_columns`` must be the *original* (pre-transform) categorical
-    column names (e.g. ``df.select_dtypes(include=["object", "category"]).
+    column names (e.g. ``df.select_dtypes(include=list(CATEGORICAL_DTYPES)).
     columns``) -- matched longest-first so a name like ``"region_type"`` is
     preferred over ``"region"`` when both are real source columns and the
     derived name is ``cat__region_type_X``.
@@ -1135,6 +1142,69 @@ def _warn_on_extreme_magnitudes(X, feature_names: list, log: logging.Logger) -> 
     )
 
 
+
+def unrouted_columns(column_transform: ColumnTransformer) -> list[str]:
+    """Input columns that no branch of a fitted ``ColumnTransformer`` claimed.
+
+    ``remainder="drop"`` discards them without a trace, so a source column whose
+    dtype drifts (e.g. text read as ``string[pyarrow]``, a date left unparsed)
+    would silently disappear from both detectors. Callers log these by name.
+    """
+    for name, _, columns in getattr(column_transform, "transformers_", []):
+        if name == "remainder":
+            features = list(getattr(column_transform, "feature_names_in_", []))
+            return [str(features[c]) if isinstance(c, (int, np.integer)) and features else str(c)
+                    for c in columns]
+    return []
+
+
+def _warn_unrouted_columns(column_transform: ColumnTransformer, log: logging.Logger) -> list[str]:
+    dropped = unrouted_columns(column_transform)
+    if dropped:
+        log.warning(
+            "Preprocessing DROPPED %d input column(s) that no branch handles "
+            "(numeric, cyclical, categorical %s, bool): %s. If any is a real "
+            "feature, cast it to a supported dtype in the loader.",
+            len(dropped), list(CATEGORICAL_DTYPES), dropped,
+        )
+    return dropped
+
+
+def numeric_looking_text_columns(df: pd.DataFrame, column_transform: ColumnTransformer,
+                                 min_share: float = 0.95) -> list[str]:
+    """Categorical-branch columns whose non-null values are mostly numbers.
+
+    A numeric source column that arrives as text (thousand separators, a stray
+    ``"N/A"`` string, a CSV export quirk) is one-hot encoded: one dummy per
+    distinct amount, and the IF never sees it at all. Detection only; the
+    loader owns any cast, so this never changes the matrix.
+    """
+    flagged = []
+    for name, _, columns in getattr(column_transform, "transformers_", []):
+        if name != "cat":
+            continue
+        for col in columns:
+            values = df[col].dropna() if col in df.columns else pd.Series(dtype=object)
+            if isinstance(values.dtype, pd.CategoricalDtype) or values.empty:
+                continue
+            parsed = pd.to_numeric(values.astype(str).str.strip(), errors="coerce")
+            if parsed.notna().mean() >= min_share:
+                flagged.append(str(col))
+    return flagged
+
+
+def _warn_numeric_text_columns(df: pd.DataFrame, column_transform: ColumnTransformer,
+                               log: logging.Logger) -> list[str]:
+    flagged = numeric_looking_text_columns(df, column_transform)
+    if flagged:
+        log.warning(
+            "Preprocessing ONE-HOT ENCODED %d text column(s) whose values are >=95%% "
+            "numbers: %s. If they are amounts or counts, convert them to numeric in "
+            "the loader; as text the Isolation Forest ignores them and the VAE sees "
+            "one dummy per distinct value.", len(flagged), flagged,
+        )
+    return flagged
+
 def fit_transform_panel(
     df: pd.DataFrame,
     schema: PanelSchema,
@@ -1230,6 +1300,8 @@ def fit_transform_panel(
                 int(mask.sum()), len(df), 100.0 * mask.mean(),
             )
 
+        _warn_unrouted_columns(column_transform, log)
+        _warn_numeric_text_columns(df, column_transform, log)
         feature_names = [
             str(c) for c in column_transform.get_feature_names_out(
                 engineer.get_feature_names_out()

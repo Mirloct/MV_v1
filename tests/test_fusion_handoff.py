@@ -217,6 +217,7 @@ const {chromium} = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
 """
 
 
+@pytest.mark.browser
 def test_live_fusion_dashboard_walk_every_tab_button_and_export(tmp_path):
     """Real browser: badges match rows, the fusion-only case is reachable in one
     click with its fused percentile, status changes from row or profile, the

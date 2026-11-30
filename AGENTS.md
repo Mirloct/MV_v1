@@ -103,7 +103,7 @@ scored model did not train on, or the bias must be measured and stated. Alarm
 thresholds state their null distribution and false-alarm rate. Synthetic
 benchmarks establish mechanism, not operational detection rates; say so.
 Seed blocks are recorded in the seed registry (docs/statistical_audit_2026-11-30.md);
-a block is spent once a decision is read from it. Helpers (land with branch
+a block is spent once a decision is read from it. Helpers (land with PR #10, branch
 `claude/statistical-audit`): `src/evaluation/benchmark_stats.py` (paired CI, exact
 sign test, Wilcoxon, Holm, chance recall, binomial alarm rates) and
 `src/evaluation/exceedance_alarm.py` (two-sided Wilson alarm with design effect).

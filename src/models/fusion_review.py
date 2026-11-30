@@ -40,6 +40,7 @@ import numpy as np
 from scipy.stats import spearmanr
 from sklearn.metrics import average_precision_score
 
+from src.evaluation.power import PRACTICAL_MARGIN, mdd_two_proportions, power_verdict
 from src.models.fusion import FUSION_RULES, fuse_surprisals, tail_exceedance
 
 __all__ = ["ReviewPolicy", "review_fusion_rule", "render_review_markdown", "write_review"]
@@ -129,7 +130,7 @@ def _paired_bootstrap(arms: dict, y: np.ndarray, entity: np.ndarray, base: str, 
     p_raw = {a: _two_sided_p(d) for a, d in diffs.items()}
     p_holm = _holm(p_raw)
     q = policy.alpha / 2
-    vs_base = {a: {"ci_low": float(np.quantile(d, q)), "ci_high": float(np.quantile(d, 1 - q)),
+    vs_base = {a: {"mean_diff": float(np.mean(d)), "ci_low": float(np.quantile(d, q)), "ci_high": float(np.quantile(d, 1 - q)),
                    "p_value": round(p_raw[a], 5), "p_holm": round(p_holm[a], 5), "n_boot": len(d)}
                for a, d in diffs.items()}
     return {"vs_configured": vs_base, "above_chance": {a: bool(np.quantile(v, q) > 0) for a, v in lift.items() if v}}
@@ -156,7 +157,8 @@ def _supervised(arms: dict, rule: str, labelled: tuple, policy: ReviewPolicy) ->
         metrics[a] = {"ap": round(float(average_precision_score(yy, s[keep])), 4),
                       "recall_at_capacity": round(float(yy[top].sum() / max(1, yy.sum())), 4)}
     out = {"n_rows": int(keep.sum()), "n_positive_rows": int(yy.sum()), "n_positive_episodes": n_episodes,
-           "capacity_rows": k, "prevalence": round(float(yy.mean()), 5), "metrics": metrics}
+           "capacity_rows": k, "prevalence": round(float(yy.mean()), 5), "metrics": metrics,
+           "power": _power(metrics, rule, n_episodes, len(arms) - 1)}
     if n_episodes < policy.min_positive_episodes:
         return out
     boot = _paired_bootstrap({a: s[keep] for a, s in arms.items()}, yy, entity[keep], rule, policy)
@@ -164,15 +166,44 @@ def _supervised(arms: dict, rule: str, labelled: tuple, policy: ReviewPolicy) ->
     return out
 
 
+def _power(metrics: dict, rule: str, n_episodes: int, m: int) -> dict:
+    """Recall-at-capacity MDD at 80% power on the run's positive episodes (Holm first step)."""
+    p = metrics[rule]["recall_at_capacity"]
+    return power_verdict(mdd_two_proportions(p, n_episodes, m=max(1, m)), PRACTICAL_MARGIN, n=n_episodes)
+
+
+def _audited(arms: dict, labelled: tuple, audit: Optional[dict]) -> Optional[dict]:
+    """R-07: AP on the randomly audited rows below the cut, reported apart from queue AP."""
+    if not audit:
+        return None
+    keep, y = labelled[0], labelled[1]
+    rows = keep & np.asarray(audit.get("audited_mask", np.zeros_like(keep)), bool)
+    out = {"sufficient": bool(audit.get("sufficient")), "reason": audit.get("reason"), "n_rows": int(rows.sum()),
+           "n_positive_rows": int((y[rows] == 1).sum())}
+    if 0 < out["n_positive_rows"] < out["n_rows"]:
+        out["ap"] = {a: round(float(average_precision_score(y[rows].astype(int), s[rows])), 4)
+                     for a, s in arms.items()}
+    return out
+
+
 def _decide(rule: str, supervised: Optional[dict], reason_unlabelled: str, policy: ReviewPolicy) -> dict:
     if supervised is None:
         return {"action": "keep", "recommended": rule, "evidence": "label_free",
                 "why": reason_unlabelled}
+    audited = supervised.get("audited")
+    if audited is not None and not audited["sufficient"]:
+        return {"action": "keep", "recommended": rule, "evidence": "labels_unaudited",
+                "why": f"las etiquetas no pueden cambiar la regla: {audited['reason']}"}
     if "paired_vs_configured" not in supervised:
         return {"action": "keep", "recommended": rule, "evidence": "labels_insufficient",
                 "why": f"solo {supervised['n_positive_episodes']} episodio(s) positivo(s); se necesitan al menos "
                        f"{policy.min_positive_episodes} para distinguir un cambio de regla del ruido"}
-    return _decide_with_labels(rule, supervised, policy)
+    decision = _decide_with_labels(rule, supervised, policy)
+    if decision["action"] == "keep" and supervised["power"]["status"] == "underpowered":
+        decision["why"] += (f"; potencia insuficiente: solo se detectan diferencias de recall >= "
+                            f"{supervised['power']['mdd_at_80_power']:.3f} con 80% de potencia, así que "
+                            "'mantener' significa 'sin evidencia suficiente', no 'la regla es mejor'")
+    return decision
 
 
 def _decide_with_labels(rule: str, supervised: dict, policy: ReviewPolicy) -> dict:
@@ -206,18 +237,23 @@ def _change(rule: str, best: str, ap: dict, test: dict) -> dict:
 def review_fusion_rule(surprisals: Mapping[str, np.ndarray], rule: str, *, val_mask: np.ndarray,
                        eval_mask: np.ndarray, oot_mask: np.ndarray, labels: Any = None,
                        labels_note: str = "esta corrida no tiene etiquetas revisadas",
-                       policy: ReviewPolicy = ReviewPolicy()) -> dict:
+                       policy: ReviewPolicy = ReviewPolicy(), audit: Optional[dict] = None) -> dict:
     """Recheck ``rule`` on this run's data. Returns diagnostics, metrics and a recommendation.
 
     ``labels`` is an ``EventLabels`` aligned with the panel rows, or ``None``. Pass it
-    only when gate 4.5 authorises labels. ``eval_mask`` covers the out-of-sample rows
+    only when gate 4.5 authorises labels. ``audit`` is the ``random_audit`` block of
+    ``prepare_event_labels`` (R-07); without a sufficient random audit below the
+    cut, labels are reported but cannot change the rule. ``eval_mask`` covers the out-of-sample rows
     (test + OOT) on which the labelled comparison runs.
     """
     val, oot = np.asarray(val_mask, bool), np.asarray(oot_mask, bool)
     surprisals = {n: np.asarray(surprisals[n], dtype=float) for n in SINGLE}
     diagnostics = _label_free(surprisals, rule, val, oot)
     labelled = _labelled(labels, np.asarray(eval_mask, bool))
-    supervised = _supervised(_arms(surprisals), rule, labelled, policy) if labelled else None
+    arms = _arms(surprisals)
+    supervised = _supervised(arms, rule, labelled, policy) if labelled else None
+    if supervised is not None and audit is not None:
+        supervised["audited"] = _audited(arms, labelled, audit)
     note = labels_note if labels is None else "hay etiquetas, pero ninguna fila utilizable en test/OOT"
     return {"configured_rule": rule, "policy": policy.__dict__, "label_free": diagnostics,
             "labelled": supervised, "recommendation": _decide(rule, supervised, note, policy)}
@@ -230,6 +266,23 @@ _ACTIONS = {"keep": "Mantener la regla configurada", "switch_rule": "Cambiar la 
 
 def _pct(shares: dict) -> str:
     return ", ".join(f"{name} {value:.1%}" for name, value in shares.items())
+
+
+def _power_md(power: Optional[dict]) -> str:
+    if not power or power.get("mdd_at_80_power") is None:
+        return "Potencia: no calculable."
+    text = (f"Potencia: diferencia mínima de recall detectable con 80% de potencia = {power['mdd_at_80_power']:.3f} "
+            f"({power.get('n')} episodios; margen práctico {power['practical_margin']}).")
+    return text + (" **Potencia insuficiente.**" if power["status"] == "underpowered" else "")
+
+
+def _audit_md(audited: Optional[dict]) -> str:
+    if audited is None:
+        return "Auditoría aleatoria bajo el corte: no hay registro de sorteos (R-07)."
+    ap = audited.get("ap")
+    detail = ", ".join(f"{a} {v:.3f}" for a, v in ap.items()) if ap else "sin positivos y negativos para calcular AP"
+    return (f"Auditoría aleatoria bajo el corte: {audited['n_rows']} filas, {audited['n_positive_rows']} positivas; "
+            f"AP en filas auditadas: {detail}. {'Suficiente' if audited['sufficient'] else audited['reason']}.")
 
 
 def render_review_markdown(review: dict) -> str:
@@ -254,7 +307,7 @@ def render_review_markdown(review: dict) -> str:
                   f"episodios; prevalencia {lab['prevalence']:.3%}; capacidad {lab['capacity_rows']} filas.", "",
                   "| Brazo | AP | Recall a capacidad |", "|---|---|---|"]
         lines += [f"| {a} | {m['ap']:.3f} | {m['recall_at_capacity']:.3f} |" for a, m in lab["metrics"].items()]
-        lines.append("")
+        lines += ["", _power_md(lab.get("power")), _audit_md(lab.get("audited")), ""]
     lines += ["## Contexto", "",
               "Los benchmarks no coinciden: `mean` ganó en el panel sintético y `cauchy`/`max` en 11 datasets "
               "públicos reales. Por eso cada corrida re-chequea la regla con sus propios datos. Sin etiquetas, "

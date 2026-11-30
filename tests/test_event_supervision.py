@@ -558,12 +558,18 @@ class LabelsForTuningTests(unittest.TestCase):
         self.masks = make_masks(self.keys)
         self.in_mask = self.masks["train"] | self.masks["val"]
 
-    def _prepare(self, plan, path=None):
+    def _prepare(self, plan, path=None, audited_entities=40):
+        from src.evaluation.audit_sample import draw_audit_sample
         from src.evaluation.event_supervision import prepare_event_labels
         if path is None:
             path = os.path.join(self.tmp.name, "reviewed_labels.csv")
             write_labels(path, self.keys, plan)
-        cfg = EventSupervisionConfig(labels_path=path, labels_dir=None,
+        log = os.path.join(self.tmp.name, "audit_samples.jsonl")
+        if audited_entities:
+            scores = pd.Series(np.arange(150, dtype=float), index=[f"{i:05d}" for i in range(150)])
+            draw_audit_sample(scores, cut=140.0, n=audited_entities, seed=3, run_id="t", queue="iforest",
+                              period=str(month_start(15).date()), log_path=log)
+        cfg = EventSupervisionConfig(labels_path=path, labels_dir=None, audit_log_path=log,
                                      out_dir=os.path.join(self.tmp.name, "out"))
         return cfg, prepare_event_labels(cfg=cfg, schema=SCHEMA, keys=self.keys, masks=self.masks)
 
@@ -582,6 +588,19 @@ class LabelsForTuningTests(unittest.TestCase):
         self.assertTrue(np.isnan(y[~val_in]).all())          # never a label on the fit rows
         self.assertTrue(set(np.unique(y[~np.isnan(y)])) <= {0.0, 1.0})
         self.assertGreaterEqual(res["n_positive_rows"], 3)
+
+    def test_without_a_random_audit_below_the_cut_labels_never_tune(self):
+        """R-07: an authorised gate is not enough; queue-only labels would teach the
+        tuner to reproduce the past queue."""
+        _, prepared = self._prepare(episode_plan(60), audited_entities=0)
+        self.assertNotEqual(prepared["gate"]["level"], "rojo")
+        res = self._tuning(prepared, min_positive_rows=3)
+        self.assertFalse(res["used"])
+        self.assertIn("R-07", res["reason"])
+        self.assertIsNone(prepared["metrics"]["n_audited_nonalerts"])
+        few = self._prepare(episode_plan(60), audited_entities=29)[1]   # one short of the minimum
+        self.assertFalse(self._tuning(few, min_positive_rows=3)["used"])
+        self.assertEqual(few["random_audit"]["n_audited_entities"], 29)
 
     def test_red_gate_keeps_tuning_label_free(self):
         _, prepared = self._prepare(episode_plan(12))

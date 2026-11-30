@@ -3,6 +3,8 @@ import re
 import subprocess
 from pathlib import Path
 
+import pytest
+
 from src.reporting import report
 from src.reporting.report import _prune_jump_nav
 
@@ -36,6 +38,7 @@ def _check(*pages):
                           encoding="utf-8", timeout=180)
 
 
+@pytest.mark.browser
 def test_live_page_checker_catches_dead_links_overflow_and_errors(tmp_path):
     bad = tmp_path / "bad.html"
     bad.write_text("<!DOCTYPE html><html><head><meta name='viewport' content='width=device-width'></head><body>"
@@ -47,6 +50,7 @@ def test_live_page_checker_catches_dead_links_overflow_and_errors(tmp_path):
         assert needle in result.stdout, needle
 
 
+@pytest.mark.browser
 def test_fusion_dashboard_passes_the_live_page_checker(tmp_path):
     from tests.test_fusion_handoff import FUSION_ONLY, _decide, _package
 

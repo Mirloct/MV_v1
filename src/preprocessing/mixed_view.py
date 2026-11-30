@@ -178,9 +178,9 @@ class MixedLayout:
 
 def categorical_sources(df: pd.DataFrame, schema: Any) -> list[str]:
     """Original categorical columns of the panel: EXACTLY the columns the pipeline's categorical branch
-    one-hot encodes (``make_column_selector(dtype_include=["object", "category"])``, keys excluded), so the
+    one-hot encodes (``make_column_selector(dtype_include=CATEGORICAL_DTYPES)``, keys excluded), so the
     embedding representation covers the same variables the one-hot representation did -- no more (e.g. a
-    ``string`` or ``timedelta`` column the one-hot branch drops) and no fewer. ``key_columns`` (structural
+    ``timedelta`` column the one-hot branch drops) and no fewer. ``key_columns`` (structural
     keys, target, ``schema.identification_columns``) is excluded, same as the one-hot branch."""
     from sklearn.compose import make_column_selector
 
@@ -188,7 +188,9 @@ def categorical_sources(df: pd.DataFrame, schema: Any) -> list[str]:
 
     keys = key_columns(schema)
     candidates = [c for c in df.columns if c not in keys]
-    return list(make_column_selector(dtype_include=["object", "category"])(df[candidates]))
+    from src.preprocessing.pipeline import CATEGORICAL_DTYPES
+
+    return list(make_column_selector(dtype_include=list(CATEGORICAL_DTYPES))(df[candidates]))
 
 
 def assert_no_onehot(layout: MixedLayout) -> None:

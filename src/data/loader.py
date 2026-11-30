@@ -180,15 +180,21 @@ def _infer_time_col(df: pd.DataFrame, logger: logging.Logger) -> Optional[str]:
         if pd.api.types.is_datetime64_any_dtype(df[col]):
             return col
     for col in df.columns:
-        if df[col].dtype == object:
-            sample = df[col].dropna()
-            if sample.empty:
-                continue
-            parsed = pd.to_datetime(sample, errors="coerce")
-            if parsed.notna().mean() > 0.95:
-                return col
+        if _text_parses_as_dates(df[col]):
+            return col
     logger.warning("Could not infer a time column")
     return None
+
+
+def _text_parses_as_dates(series: pd.Series) -> bool:
+    # pandas >= 3 reads text as the ``str`` dtype, not ``object``; checking
+    # ``== object`` alone silently skipped every CSV text column there.
+    if not (series.dtype == object or isinstance(series.dtype, pd.StringDtype)):
+        return False
+    sample = series.dropna()
+    if sample.empty:
+        return False
+    return bool(pd.to_datetime(sample, errors="coerce").notna().mean() > 0.95)
 
 
 def _infer_entity_col(df: pd.DataFrame, time_col: Optional[str], logger: logging.Logger) -> Optional[str]:

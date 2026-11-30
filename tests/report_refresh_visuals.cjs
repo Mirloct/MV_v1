@@ -6,7 +6,7 @@ const {pathToFileURL} = require('url');
 const {chromium}=require(process.env.PLAYWRIGHT_MODULE || 'playwright');
 
 async function main() {
-  const browser=await chromium.launch({headless:true,executablePath:process.env.CHROME_PATH || (process.platform==='win32'?'C:/Program Files/Google/Chrome/Application/chrome.exe':undefined)});
+  const browser=await chromium.launch({headless:true,executablePath:process.env.CHROME_PATH || undefined});
   const page=await browser.newPage(); const errors=[];
   page.on('pageerror',e=>errors.push(String(e)));
   const output=path.resolve('artifacts/validation/report-refresh'); fs.mkdirSync(output,{recursive:true});

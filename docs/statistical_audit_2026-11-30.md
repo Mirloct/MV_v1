@@ -1,0 +1,179 @@
+# Statistical methodology audit — 2026-11-30
+
+Scope: the evidence behind PRs #5–#7 (flow fixes, pattern dominance and second
+pass, score fusion) on `main` at c22c767. Question asked of every claim: would a
+statistician accept it as stated, and if not, what would they require?
+Issues with diagnostics and replay steps: [wiki/statistical-audit-issues.md](wiki/statistical-audit-issues.md).
+Raw output: `docs/validation/2026-11-30_statistical_audit/`.
+
+## 1. Verdict in one paragraph
+
+Fusion beats the old stacked VAE, and that is now confirmed on 20 fresh seeds.
+But the claim that fusion beats the Isolation Forest alone does not hold: on
+fresh seeds fusion is no better on recall and is significantly worse on
+entity-level PR-AUC. This matches the public-data result of the fusion
+thread (ADBench Classical: forest alone beats every fusion rule). Two
+parameter-free baselines (ECOD, max robust z) beat every shipped arm on the
+synthetic panel. The largest single gain available is not an ensemble rule but
+the forest's input transform: the same forest without Yeo-Johnson more than
+doubles recall. Contextual and local anomalies are found at chance level by
+every arm. One generator bug meant no benchmark ever evaluated collective
+anomalies. All of this is synthetic evidence. Section 6 describes how each
+default is re-checked on every real-data run.
+
+**Note added on restack:** after this audit Pablo switched the default rule to
+`cauchy` (fusion-validation branch, on public-data evidence). The cauchy arm was
+not in the 101–120 run; it enters the benchmark through `FUSION_RULES` and is
+measured on the reserved seeds 201–220. The forest-vs-fusion conclusion above
+applies to the rules measured here.
+
+The per-run rule review (`src/models/fusion_review.py`) is the labelled half of
+the re-check in section 6. Its entity-cluster paired bootstrap is the right
+resampling unit; Holm should replace Bonferroni there, because Holm controls the
+same family-wise error and is never less powerful.
+
+## 2. Method
+
+* **Benchmark.** `tools/score_fusion_benchmark.py`, 2,000 entities × 16 months,
+  chronological split (train / 2 val / 3 test / 3 OOT), metrics on the
+  entity-deduplicated OOT P95 queue (k = 100 of 2,000 entities).
+* **Seeds.** Selection seeds 1–10 (the ones PR #7 chose its default on) were
+  rerun with the fixed generator. **Confirmation seeds 101–120** had never been
+  used. Seed registry below; a seed block is spent once a decision is read
+  from it.
+* **Statistics.** `src/evaluation/benchmark_stats.py`. Per-seed paired
+  differences, t interval (95%), exact sign test (ties excluded, not counted as
+  losses), Wilcoxon signed-rank, Holm across the family of arms compared with
+  one reference (Holm 1979). References: `stacked_vae`, `if_only`, `ecod`.
+* **Chance and naive baselines.** Random-queue recall = k/N = 0.05 for every
+  type. Row prevalence in OOT 2.1%, entity prevalence 6.1%. ECOD (Li et al.,
+  TKDE 2022) and max robust z, both fitted on train only with no
+  hyper-parameters (`src/evaluation/naive_baselines.py`).
+* **Units.** Macro recall (equal weight per anomaly type), pooled recall, and
+  PR-AUC at both row and entity level (entity score = max over its OOT rows,
+  which is what the queue ranks).
+
+### Seed registry
+
+| Seeds | Used for | Status |
+|---|---|---|
+| 1–10 | PR #7 choice of the fusion default | spent |
+| 101–120 | This audit's confirmation; first sight of the IF-transform result | spent |
+| 201–220 | Reserved: confirm any default chosen from 101–120 (IF transform, fusion rule) | fresh |
+| 301–310 | Second-pass route benchmark rerun | spent |
+
+## 3. Results on 20 fresh seeds (101–120)
+
+Means over seeds. 95% CIs and Holm-adjusted p-values for every pair are in the JSON.
+
+| Arm | Macro recall | Collective | Contextual | Global | Local | Entity PR-AUC |
+|---|---|---|---|---|---|---|
+| chance (random queue) | 0.050 | 0.050 | 0.050 | 0.050 | 0.050 | 0.061 |
+| stacked_vae (old default) | 0.087 | 0.059 | 0.061 | 0.176 | 0.036 | 0.085 |
+| vae_only (raw input) | 0.042 | 0.035 | 0.043 | 0.043 | 0.046 | 0.073 |
+| if_only (Yeo-Johnson, shipped) | 0.170 | 0.437 | 0.036 | 0.243 | 0.059 | 0.171 |
+| **fusion_std_mean (default when audited)** | 0.152 | 0.146 | 0.050 | 0.366 | 0.039 | 0.136 |
+| fusion_std_fisher | 0.154 | 0.214 | 0.035 | 0.334 | 0.049 | 0.145 |
+| fusion_std_max | 0.152 | 0.281 | 0.040 | 0.271 | 0.061 | 0.142 |
+| robust_z_max (naive) | 0.310 | 0.067 | 0.042 | **1.000** | 0.041 | 0.174 |
+| ecod (parameter-free) | 0.231 | 0.851 | 0.064 | 0.176 | 0.050 | 0.234 |
+| **if_robust = if_standard** | **0.408** | **0.998** | 0.051 | 0.738 | 0.041 | **0.392** |
+| if_quantile | 0.047 | 0.074 | 0.038 | 0.040 | 0.049 | 0.092 |
+
+Key paired contrasts (difference, 95% CI, wins/losses of 20, Holm p):
+
+| Contrast | Macro recall | Entity PR-AUC |
+|---|---|---|
+| fusion default − stacked_vae | +0.066 [+0.048, +0.083], 19/1, 6e-5 | +0.051 [+0.042, +0.060], 20/0, 3e-5 |
+| fusion default − if_only | −0.018 [−0.049, +0.014], 6/14, 0.57 | **−0.035 [−0.060, −0.010], 6/14, 0.03** |
+| ecod − if_only | +0.061 [+0.035, +0.086], 15/5, 0.004 | +0.064 [+0.032, +0.095], 18/2, 3e-4 |
+| if_robust − if_only | **+0.238 [+0.217, +0.259], 20/0, 3e-5** | **+0.221 [+0.182, +0.261], 20/0, 3e-5** |
+| if_robust − ecod | +0.177 [+0.147, +0.207], 20/0, 3e-5 | +0.158 [+0.136, +0.180], 20/0, 3e-5 |
+
+Per-type, 95% CI over seeds: contextual recall is 0.036 [0.022, 0.050] for the
+forest, 0.050 [0.036, 0.063] for fusion, 0.064 [0.048, 0.080] for ECOD; local
+is 0.04–0.06 for all. **Every arm detects contextual and local anomalies at
+the chance level.** That matches R-11 (no within-entity features) and
+contextual anomalies need month-aware features. No ensemble rule can fix it.
+
+Selection seeds 1–10 rerun with the fixed generator agree in direction on every
+contrast above (same JSON folder).
+
+## 4. Findings
+
+| ID | Finding | Severity | Status |
+|---|---|---|---|
+| STAT-001 | Default chosen and reported on the same seeds, no CIs, no multiplicity control; "+2 points over the forest" refuted on fresh seeds | High | Fixed (tooling); claim corrected here |
+| STAT-002 | Generator bug: collective anomalies only ever in training months | High | Fixed |
+| STAT-003 | No chance level or naive baseline; raw VAE at chance; ECOD and robust z beat shipped arms | High | Fixed (tooling) |
+| STAT-004 | Drift alarm: fixed 15%, no null, one-sided | Medium | Fixed |
+| STAT-005 | Row-level PR-AUC vs entity-level queue; pooled recall with a seed-dependent type mix | Medium | Fixed (tooling) |
+| STAT-006 | Yeo-Johnson before the forest hides global and collective anomalies | High | Open: ML-engineering thread owns the option, to be confirmed on seeds 201–220 |
+| STAT-007 | Forest calibration reference in-sample | Low | Measured negligible, accepted |
+| STAT-008 | Per-type differences under one entity read as findings | Low | Corrected here |
+| STAT-009 | Second-pass routes ranked on 3 seeds with the buggy generator | Medium | Rerun below |
+
+## 5. Recommendations, with the trade-off of each
+
+1. **Do not claim fusion beats the forest.** Fusion vs stacking is confirmed;
+   fusion vs forest is not, on synthetic or public data. *Recommendation:* make
+   the forest (with a linear numeric transform, STAT-006) the primary queue and
+   keep fusion as an option, *after* confirming on seeds 201–220 and on the
+   public benchmark. *Trade-off:* the VAE stops shaping the default queue; it
+   remains available. This changes the deliverable, so it is Pablo's decision.
+2. **Per-model numeric transform** (R-06, STAT-006): linear (robust/standard,
+   identical for the forest) for the forest, Yeo-Johnson kept for the VAE.
+   *Trade-off:* two preprocessing fits and a larger reuse fingerprint.
+3. **Report every metric next to chance and a naive baseline**, with CIs and
+   Holm (now automatic in the benchmark; rule in AGENTS.md via PR #9).
+4. **Within-entity and month-aware features** are the only route to local and
+   contextual anomalies (R-11). Fusion rules and transforms do not move them.
+5. **Synthetic panel construct validity** (DD-05): every planted type is
+   visible on one or two columns, which favours marginal detectors (ECOD,
+   robust z). Add a multivariate-only type before ranking multivariate
+   detectors on this panel.
+
+## 6. Re-check on every real-data run (standing rule, 2026-11-30)
+
+Pablo's rule: follow the evidence and the state of the art for each default,
+then re-check it on each real-data run and recommend a switch, with that run's
+numbers, when the data disagree. What this means for the defaults audited here:
+
+| Default | Checked on each real run by | Recommend a switch when |
+|---|---|---|
+| Drift alarm (`exceedance_alarm`) | Per-detector verdict in `params["oot_exceedance_verdict"]` | `high`/`low` on a detector: recalibrate or retrain before trusting the queue |
+| Fusion rule and fusion vs forest alone | With reviewed labels (gate 4.5): paired comparison of the arms' queues on audited cases with `benchmark_stats`. Without labels: semi-synthetic check, i.e. plant known anomalies of each type into a copy of the real validation block (as ADBench does) and measure recall per arm on the real distribution | A different arm wins on that run's data with a CI that excludes zero |
+| IF numeric transform | Same semi-synthetic check, plus the share of the forest's queue explained by a single variable (Phase 8d) | The planted-global recall under the chosen transform falls below the alternative's |
+| Calibration reference | OOT exceedance of the in-sample vs a train-only forest | The gap exceeds 1 percentage point |
+
+The semi-synthetic real-data check is not built yet: it is the next step and
+the place where a recommendation can change with the data's actual structure
+and distribution. Until it exists, synthetic and public results are the only
+evidence, and they say so.
+
+## 7. Second-pass route rerun (10 fresh seeds, fixed generator)
+
+`python tools/second_pass_route_benchmark.py --seeds 10 --seed-start 301`
+(3,000 entities, ruleteo pattern at 6%). Recall of the *other* anomalies,
+paired against the first pass; Holm over 11 routes.
+
+| Route | Docs said (3 seeds, old generator) | Now: mean | Paired diff vs A [95% CI], W/L, Holm p |
+|---|---|---|---|
+| A. first pass | 0.088 | 0.139 | — |
+| B. drop the pattern's variables | **0.168, best** | 0.144 | +0.005 [−0.036, +0.046], 6/4, 1.0 |
+| C. queue-only, signature rule | — | 0.181 | +0.042 [+0.029, +0.056], 10/0, 0.02 |
+| D'. fit and queue, signature rule | 0.119 | 0.174 | +0.035 [+0.017, +0.054], 9/1, 0.05 |
+| D''. level (P99) rule | 0.091 | 0.142 | +0.002 [−0.019, +0.024], 6/4, 1.0 |
+| E. diversified queue | 0.128 | 0.167 | +0.028 [+0.003, +0.053], 8/2, 0.26 |
+| F. B + D' | 0.153 | 0.143 | +0.004 [−0.046, +0.054], 5/5, 1.0 |
+
+**The ranking changed.** Dropping the variables (B), documented as the best
+route, gives no measurable gain once collective anomalies reach OOT: they live
+on `monthly_transactions_amount`, one of the dropped variables, and their
+recall falls from 0.30 to 0.13 while global recall rises. That is exactly the
+trade-off `docs/second_pass.md` warned about, now quantified. Excluding
+pattern rows with the signature rule (C/D') is the only realistic route that
+is confirmed. The diversified queue helps on 8 of 10 seeds but does not
+survive Holm. `docs/second_pass.md` should be updated to this table (sent to
+its owner); the code needs no change, because the spec already makes the
+choice explicit and logged.

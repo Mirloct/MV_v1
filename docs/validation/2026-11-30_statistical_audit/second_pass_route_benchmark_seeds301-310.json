@@ -1,0 +1,1636 @@
+{
+  "args": {
+    "seeds": 10,
+    "seed_start": 301,
+    "n_individuals": 3000,
+    "pattern_frac": 0.06,
+    "out": "/tmp/sp"
+  },
+  "runs": [
+    {
+      "seed": 301,
+      "queue_capacity": 150,
+      "dominance": {
+        "first_pass": {
+          "status": "balanced",
+          "largest_share": 0.3933333333333333,
+          "reason": "largest crisp pattern holds 39% of the queue (threshold 50%; signature mass 89%); signature: monthly_transactions_amount (x4.5), avg_transaction_amount (x3.7), monthly_transactions_count (x0.2)"
+        },
+        "second_pass_signature": {
+          "status": "balanced",
+          "largest_share": 0.4429530201342282,
+          "reason": "largest crisp pattern holds 34% of the queue (threshold 50%; signature mass 89%); signature: monthly_transactions_amount (x4.7), avg_transaction_amount (x3.9), account_balance (x0.2)"
+        },
+        "first_pass_without_injected_pattern": {
+          "status": "balanced",
+          "largest_share": 0.4899328859060403,
+          "reason": "largest crisp pattern holds 49% of the queue (threshold 50%; signature mass 89%); signature: monthly_transactions_amount (x4.7), avg_transaction_amount (x3.9), account_balance (x0.2)"
+        }
+      },
+      "row_rules": {
+        "p99_rule": {
+          "precision": 1.0,
+          "recall": 0.026143790849673203,
+          "flags_other_anomalies": 0
+        },
+        "signature_rule": {
+          "precision": 0.5210147671336615,
+          "recall": 0.9992737835875091,
+          "flags_other_anomalies": 79
+        }
+      },
+      "routes": {
+        "A_baseline": {
+          "collective": 0.45454545454545453,
+          "contextual": 0.06818181818181818,
+          "global": 0.14634146341463414,
+          "local": 0.1282051282051282,
+          "other_total": 0.2523364485981308,
+          "queue_share_pattern": 0.37333333333333335
+        },
+        "B_drop_variables": {
+          "collective": 0.21212121212121213,
+          "contextual": 0.045454545454545456,
+          "global": 0.3170731707317073,
+          "local": 0.05128205128205128,
+          "other_total": 0.16355140186915887,
+          "queue_share_pattern": 0.08666666666666667
+        },
+        "C_queue_only[oracle]": {
+          "collective": 0.5959595959595959,
+          "contextual": 0.09090909090909091,
+          "global": 0.21951219512195122,
+          "local": 0.10256410256410256,
+          "other_total": 0.3317757009345794,
+          "queue_share_pattern": 0.03333333333333333
+        },
+        "D_fit_and_queue[oracle]": {
+          "collective": 0.48484848484848486,
+          "contextual": 0.09090909090909091,
+          "global": 0.1951219512195122,
+          "local": 0.10256410256410256,
+          "other_total": 0.2757009345794392,
+          "queue_share_pattern": 0.02666666666666667
+        },
+        "F_drop_vars_and_rows[oracle]": {
+          "collective": 0.2222222222222222,
+          "contextual": 0.022727272727272728,
+          "global": 0.36585365853658536,
+          "local": 0.07692307692307693,
+          "other_total": 0.1822429906542056,
+          "queue_share_pattern": 0.02666666666666667
+        },
+        "C_queue_only[p99_rule]": {
+          "collective": 0.45454545454545453,
+          "contextual": 0.06818181818181818,
+          "global": 0.14634146341463414,
+          "local": 0.1282051282051282,
+          "other_total": 0.2523364485981308,
+          "queue_share_pattern": 0.34
+        },
+        "D_fit_and_queue[p99_rule]": {
+          "collective": 0.36363636363636365,
+          "contextual": 0.06818181818181818,
+          "global": 0.14634146341463414,
+          "local": 0.05128205128205128,
+          "other_total": 0.205607476635514,
+          "queue_share_pattern": 0.36666666666666664
+        },
+        "F_drop_vars_and_rows[p99_rule]": {
+          "collective": 0.23232323232323232,
+          "contextual": 0.045454545454545456,
+          "global": 0.2926829268292683,
+          "local": 0.05128205128205128,
+          "other_total": 0.17289719626168223,
+          "queue_share_pattern": 0.08666666666666667
+        },
+        "C_queue_only[signature_rule]": {
+          "collective": 0.494949494949495,
+          "contextual": 0.045454545454545456,
+          "global": 0.2682926829268293,
+          "local": 0.07692307692307693,
+          "other_total": 0.29439252336448596,
+          "queue_share_pattern": 0.03333333333333333
+        },
+        "D_fit_and_queue[signature_rule]": {
+          "collective": 0.3838383838383838,
+          "contextual": 0.045454545454545456,
+          "global": 0.17073170731707318,
+          "local": 0.07692307692307693,
+          "other_total": 0.22429906542056074,
+          "queue_share_pattern": 0.02666666666666667
+        },
+        "F_drop_vars_and_rows[signature_rule]": {
+          "collective": 0.20202020202020202,
+          "contextual": 0.022727272727272728,
+          "global": 0.34146341463414637,
+          "local": 0.0,
+          "other_total": 0.1588785046728972,
+          "queue_share_pattern": 0.02666666666666667
+        },
+        "E_diversified_queue": {
+          "collective": 0.32323232323232326,
+          "contextual": 0.09090909090909091,
+          "global": 0.2926829268292683,
+          "local": 0.10256410256410256,
+          "other_total": 0.22429906542056074,
+          "queue_share_pattern": 0.29333333333333333
+        }
+      }
+    },
+    {
+      "seed": 302,
+      "queue_capacity": 150,
+      "dominance": {
+        "first_pass": {
+          "status": "balanced",
+          "largest_share": 0.34,
+          "reason": "largest crisp pattern holds 34% of the queue (threshold 50%; signature mass 89%); signature: monthly_transactions_count (x4.7), withdrawal_amount (x3.2), monthly_transactions_amount (x2.5)"
+        },
+        "second_pass_signature": {
+          "status": "balanced",
+          "largest_share": 0.2953020134228188,
+          "reason": "largest crisp pattern holds 30% of the queue (threshold 50%; signature mass 68%); signature: avg_transaction_amount (x3.9), monthly_transactions_amount (x2.6), withdrawal_amount (x0.5)"
+        },
+        "first_pass_without_injected_pattern": {
+          "status": "balanced",
+          "largest_share": 0.738255033557047,
+          "reason": "largest crisp pattern holds 26% of the queue (threshold 50%; signature mass 69%); signature: account_balance (x5.1), avg_transaction_amount (x0.8), credit_score (x1.0)"
+        }
+      },
+      "row_rules": {
+        "p99_rule": {
+          "precision": 1.0,
+          "recall": 0.026931254429482635,
+          "flags_other_anomalies": 0
+        },
+        "signature_rule": {
+          "precision": 0.5228031145717463,
+          "recall": 0.9992912827781715,
+          "flags_other_anomalies": 74
+        }
+      },
+      "routes": {
+        "A_baseline": {
+          "contextual": 0.07407407407407407,
+          "global": 0.21311475409836064,
+          "local": 0.046511627906976744,
+          "other_total": 0.11764705882352941,
+          "queue_share_pattern": 0.36
+        },
+        "B_drop_variables": {
+          "contextual": 0.018518518518518517,
+          "global": 0.39344262295081966,
+          "local": 0.023255813953488372,
+          "other_total": 0.16339869281045752,
+          "queue_share_pattern": 0.02
+        },
+        "C_queue_only[oracle]": {
+          "contextual": 0.07407407407407407,
+          "global": 0.26229508196721313,
+          "local": 0.046511627906976744,
+          "other_total": 0.13725490196078433,
+          "queue_share_pattern": 0.006666666666666667
+        },
+        "D_fit_and_queue[oracle]": {
+          "contextual": 0.05555555555555555,
+          "global": 0.2459016393442623,
+          "local": 0.046511627906976744,
+          "other_total": 0.12418300653594772,
+          "queue_share_pattern": 0.013333333333333334
+        },
+        "F_drop_vars_and_rows[oracle]": {
+          "contextual": 0.05555555555555555,
+          "global": 0.5245901639344263,
+          "local": 0.023255813953488372,
+          "other_total": 0.21568627450980393,
+          "queue_share_pattern": 0.02666666666666667
+        },
+        "C_queue_only[p99_rule]": {
+          "contextual": 0.07407407407407407,
+          "global": 0.21311475409836064,
+          "local": 0.046511627906976744,
+          "other_total": 0.11764705882352941,
+          "queue_share_pattern": 0.34
+        },
+        "D_fit_and_queue[p99_rule]": {
+          "contextual": 0.07407407407407407,
+          "global": 0.2459016393442623,
+          "local": 0.046511627906976744,
+          "other_total": 0.13071895424836602,
+          "queue_share_pattern": 0.32
+        },
+        "F_drop_vars_and_rows[p99_rule]": {
+          "contextual": 0.018518518518518517,
+          "global": 0.32786885245901637,
+          "local": 0.023255813953488372,
+          "other_total": 0.13725490196078433,
+          "queue_share_pattern": 0.02666666666666667
+        },
+        "C_queue_only[signature_rule]": {
+          "contextual": 0.07407407407407407,
+          "global": 0.26229508196721313,
+          "local": 0.046511627906976744,
+          "other_total": 0.13725490196078433,
+          "queue_share_pattern": 0.006666666666666667
+        },
+        "D_fit_and_queue[signature_rule]": {
+          "contextual": 0.05555555555555555,
+          "global": 0.29508196721311475,
+          "local": 0.046511627906976744,
+          "other_total": 0.1437908496732026,
+          "queue_share_pattern": 0.02
+        },
+        "F_drop_vars_and_rows[signature_rule]": {
+          "contextual": 0.037037037037037035,
+          "global": 0.5081967213114754,
+          "local": 0.023255813953488372,
+          "other_total": 0.20915032679738563,
+          "queue_share_pattern": 0.02
+        },
+        "E_diversified_queue": {
+          "contextual": 0.07407407407407407,
+          "global": 0.39344262295081966,
+          "local": 0.09302325581395349,
+          "other_total": 0.19607843137254902,
+          "queue_share_pattern": 0.3333333333333333
+        }
+      }
+    },
+    {
+      "seed": 303,
+      "queue_capacity": 150,
+      "dominance": {
+        "first_pass": {
+          "status": "balanced",
+          "largest_share": 0.42,
+          "reason": "largest crisp pattern holds 42% of the queue (threshold 50%; signature mass 86%); signature: withdrawal_amount (x3.4), monthly_transactions_count (x3.7), monthly_transactions_amount (x2.6)"
+        },
+        "second_pass_signature": {
+          "status": "balanced",
+          "largest_share": 0.4429530201342282,
+          "reason": "largest crisp pattern holds 44% of the queue (threshold 50%; signature mass 78%); signature: avg_transaction_amount (x3.9), monthly_transactions_amount (x3.3), overdraft_count (x0.8)"
+        },
+        "first_pass_without_injected_pattern": {
+          "status": "balanced",
+          "largest_share": 0.47333333333333333,
+          "reason": "largest crisp pattern holds 35% of the queue (threshold 50%; signature mass 78%); signature: avg_transaction_amount (x3.8), monthly_transactions_amount (x3.3), overdraft_count (x0.8)"
+        }
+      },
+      "row_rules": {
+        "p99_rule": {
+          "precision": 1.0,
+          "recall": 0.0851063829787234,
+          "flags_other_anomalies": 0
+        },
+        "signature_rule": {
+          "precision": 0.5272045028142589,
+          "recall": 0.9964539007092199,
+          "flags_other_anomalies": 81
+        }
+      },
+      "routes": {
+        "A_baseline": {
+          "collective": 0.3103448275862069,
+          "contextual": 0.02,
+          "global": 0.16666666666666666,
+          "local": 0.03125,
+          "other_total": 0.11258278145695365,
+          "queue_share_pattern": 0.44
+        },
+        "B_drop_variables": {
+          "collective": 0.20689655172413793,
+          "contextual": 0.0,
+          "global": 0.38095238095238093,
+          "local": 0.0625,
+          "other_total": 0.15894039735099338,
+          "queue_share_pattern": 0.03333333333333333
+        },
+        "C_queue_only[oracle]": {
+          "collective": 0.4482758620689655,
+          "contextual": 0.06,
+          "global": 0.30952380952380953,
+          "local": 0.0625,
+          "other_total": 0.19205298013245034,
+          "queue_share_pattern": 0.006666666666666667
+        },
+        "D_fit_and_queue[oracle]": {
+          "collective": 0.41379310344827586,
+          "contextual": 0.06,
+          "global": 0.40476190476190477,
+          "local": 0.0625,
+          "other_total": 0.2119205298013245,
+          "queue_share_pattern": 0.006666666666666667
+        },
+        "F_drop_vars_and_rows[oracle]": {
+          "collective": 0.13793103448275862,
+          "contextual": 0.0,
+          "global": 0.4523809523809524,
+          "local": 0.0625,
+          "other_total": 0.16556291390728478,
+          "queue_share_pattern": 0.0
+        },
+        "C_queue_only[p99_rule]": {
+          "collective": 0.3448275862068966,
+          "contextual": 0.02,
+          "global": 0.16666666666666666,
+          "local": 0.03125,
+          "other_total": 0.11920529801324503,
+          "queue_share_pattern": 0.38
+        },
+        "D_fit_and_queue[p99_rule]": {
+          "collective": 0.41379310344827586,
+          "contextual": 0.04,
+          "global": 0.23809523809523808,
+          "local": 0.03125,
+          "other_total": 0.15894039735099338,
+          "queue_share_pattern": 0.35333333333333333
+        },
+        "F_drop_vars_and_rows[p99_rule]": {
+          "collective": 0.27586206896551724,
+          "contextual": 0.02,
+          "global": 0.4523809523809524,
+          "local": 0.0625,
+          "other_total": 0.19205298013245034,
+          "queue_share_pattern": 0.02666666666666667
+        },
+        "C_queue_only[signature_rule]": {
+          "collective": 0.4482758620689655,
+          "contextual": 0.06,
+          "global": 0.2857142857142857,
+          "local": 0.0625,
+          "other_total": 0.18543046357615894,
+          "queue_share_pattern": 0.013333333333333334
+        },
+        "D_fit_and_queue[signature_rule]": {
+          "collective": 0.5172413793103449,
+          "contextual": 0.06,
+          "global": 0.16666666666666666,
+          "local": 0.0625,
+          "other_total": 0.16556291390728478,
+          "queue_share_pattern": 0.013333333333333334
+        },
+        "F_drop_vars_and_rows[signature_rule]": {
+          "collective": 0.1724137931034483,
+          "contextual": 0.0,
+          "global": 0.40476190476190477,
+          "local": 0.0625,
+          "other_total": 0.15894039735099338,
+          "queue_share_pattern": 0.0
+        },
+        "E_diversified_queue": {
+          "collective": 0.3103448275862069,
+          "contextual": 0.02,
+          "global": 0.2857142857142857,
+          "local": 0.03125,
+          "other_total": 0.1456953642384106,
+          "queue_share_pattern": 0.20666666666666667
+        }
+      }
+    },
+    {
+      "seed": 304,
+      "queue_capacity": 150,
+      "dominance": {
+        "first_pass": {
+          "status": "balanced",
+          "largest_share": 0.46,
+          "reason": "largest crisp pattern holds 46% of the queue (threshold 50%; signature mass 85%); signature: monthly_transactions_count (x4.0), withdrawal_amount (x3.3), monthly_transactions_amount (x2.7)"
+        },
+        "second_pass_signature": {
+          "status": "balanced",
+          "largest_share": 0.3825503355704698,
+          "reason": "largest crisp pattern holds 26% of the queue (threshold 50%; signature mass 76%); signature: avg_transaction_amount (x4.0), monthly_transactions_amount (x3.3), credit_score (x0.5)"
+        },
+        "first_pass_without_injected_pattern": {
+          "status": "balanced",
+          "largest_share": 0.47651006711409394,
+          "reason": "largest crisp pattern holds 39% of the queue (threshold 50%; signature mass 76%); signature: avg_transaction_amount (x3.8), monthly_transactions_amount (x3.5), overdraft_count (x0.5)"
+        }
+      },
+      "row_rules": {
+        "p99_rule": {
+          "precision": 1.0,
+          "recall": 0.056357388316151204,
+          "flags_other_anomalies": 0
+        },
+        "signature_rule": {
+          "precision": 0.5554281345565749,
+          "recall": 0.9986254295532646,
+          "flags_other_anomalies": 79
+        }
+      },
+      "routes": {
+        "A_baseline": {
+          "collective": 0.2857142857142857,
+          "contextual": 0.03636363636363636,
+          "global": 0.04,
+          "local": 0.023255813953488372,
+          "other_total": 0.0658682634730539,
+          "queue_share_pattern": 0.44666666666666666
+        },
+        "B_drop_variables": {
+          "collective": 0.047619047619047616,
+          "contextual": 0.05454545454545454,
+          "global": 0.28,
+          "local": 0.06976744186046512,
+          "other_total": 0.12574850299401197,
+          "queue_share_pattern": 0.04
+        },
+        "C_queue_only[oracle]": {
+          "collective": 0.5238095238095238,
+          "contextual": 0.03636363636363636,
+          "global": 0.1,
+          "local": 0.06976744186046512,
+          "other_total": 0.12574850299401197,
+          "queue_share_pattern": 0.0
+        },
+        "D_fit_and_queue[oracle]": {
+          "collective": 0.6190476190476191,
+          "contextual": 0.03636363636363636,
+          "global": 0.06,
+          "local": 0.06976744186046512,
+          "other_total": 0.12574850299401197,
+          "queue_share_pattern": 0.013333333333333334
+        },
+        "F_drop_vars_and_rows[oracle]": {
+          "collective": 0.047619047619047616,
+          "contextual": 0.05454545454545454,
+          "global": 0.34,
+          "local": 0.046511627906976744,
+          "other_total": 0.1377245508982036,
+          "queue_share_pattern": 0.02
+        },
+        "C_queue_only[p99_rule]": {
+          "collective": 0.38095238095238093,
+          "contextual": 0.03636363636363636,
+          "global": 0.04,
+          "local": 0.023255813953488372,
+          "other_total": 0.07784431137724551,
+          "queue_share_pattern": 0.4066666666666667
+        },
+        "D_fit_and_queue[p99_rule]": {
+          "collective": 0.23809523809523808,
+          "contextual": 0.03636363636363636,
+          "global": 0.04,
+          "local": 0.06976744186046512,
+          "other_total": 0.0718562874251497,
+          "queue_share_pattern": 0.34
+        },
+        "F_drop_vars_and_rows[p99_rule]": {
+          "collective": 0.047619047619047616,
+          "contextual": 0.03636363636363636,
+          "global": 0.24,
+          "local": 0.023255813953488372,
+          "other_total": 0.09580838323353294,
+          "queue_share_pattern": 0.04666666666666667
+        },
+        "C_queue_only[signature_rule]": {
+          "collective": 0.47619047619047616,
+          "contextual": 0.03636363636363636,
+          "global": 0.1,
+          "local": 0.06976744186046512,
+          "other_total": 0.11976047904191617,
+          "queue_share_pattern": 0.0
+        },
+        "D_fit_and_queue[signature_rule]": {
+          "collective": 0.3333333333333333,
+          "contextual": 0.03636363636363636,
+          "global": 0.1,
+          "local": 0.06976744186046512,
+          "other_total": 0.10179640718562874,
+          "queue_share_pattern": 0.006666666666666667
+        },
+        "F_drop_vars_and_rows[signature_rule]": {
+          "collective": 0.14285714285714285,
+          "contextual": 0.03636363636363636,
+          "global": 0.32,
+          "local": 0.046511627906976744,
+          "other_total": 0.1377245508982036,
+          "queue_share_pattern": 0.02
+        },
+        "E_diversified_queue": {
+          "collective": 0.38095238095238093,
+          "contextual": 0.03636363636363636,
+          "global": 0.18,
+          "local": 0.06976744186046512,
+          "other_total": 0.1317365269461078,
+          "queue_share_pattern": 0.24
+        }
+      }
+    },
+    {
+      "seed": 305,
+      "queue_capacity": 150,
+      "dominance": {
+        "first_pass": {
+          "status": "balanced",
+          "largest_share": 0.3933333333333333,
+          "reason": "largest crisp pattern holds 39% of the queue (threshold 50%; signature mass 87%); signature: monthly_transactions_count (x4.5), withdrawal_amount (x3.4), monthly_transactions_amount (x2.2)"
+        },
+        "second_pass_signature": {
+          "status": "balanced",
+          "largest_share": 0.4666666666666667,
+          "reason": "largest crisp pattern holds 41% of the queue (threshold 50%; signature mass 76%); signature: avg_transaction_amount (x3.6), monthly_transactions_amount (x3.4), account_balance (x0.3)"
+        },
+        "first_pass_without_injected_pattern": {
+          "status": "balanced",
+          "largest_share": 0.36666666666666664,
+          "reason": "largest crisp pattern holds 37% of the queue (threshold 50%; signature mass 82%); signature: avg_transaction_amount (x3.7), monthly_transactions_amount (x3.9), account_balance (x0.3)"
+        }
+      },
+      "row_rules": {
+        "p99_rule": {
+          "precision": 1.0,
+          "recall": 0.057971014492753624,
+          "flags_other_anomalies": 0
+        },
+        "signature_rule": {
+          "precision": 0.527363184079602,
+          "recall": 0.9985507246376811,
+          "flags_other_anomalies": 82
+        }
+      },
+      "routes": {
+        "A_baseline": {
+          "collective": 0.22580645161290322,
+          "contextual": 0.027777777777777776,
+          "global": 0.18604651162790697,
+          "local": 0.0392156862745098,
+          "other_total": 0.14814814814814814,
+          "queue_share_pattern": 0.4266666666666667
+        },
+        "B_drop_variables": {
+          "collective": 0.07526881720430108,
+          "contextual": 0.027777777777777776,
+          "global": 0.3953488372093023,
+          "local": 0.0784313725490196,
+          "other_total": 0.13425925925925927,
+          "queue_share_pattern": 0.04
+        },
+        "C_queue_only[oracle]": {
+          "collective": 0.3333333333333333,
+          "contextual": 0.027777777777777776,
+          "global": 0.23255813953488372,
+          "local": 0.0392156862745098,
+          "other_total": 0.19907407407407407,
+          "queue_share_pattern": 0.013333333333333334
+        },
+        "D_fit_and_queue[oracle]": {
+          "collective": 0.3010752688172043,
+          "contextual": 0.05555555555555555,
+          "global": 0.20930232558139536,
+          "local": 0.0392156862745098,
+          "other_total": 0.18055555555555555,
+          "queue_share_pattern": 0.013333333333333334
+        },
+        "F_drop_vars_and_rows[oracle]": {
+          "collective": 0.16129032258064516,
+          "contextual": 0.05555555555555555,
+          "global": 0.3023255813953488,
+          "local": 0.0784313725490196,
+          "other_total": 0.1527777777777778,
+          "queue_share_pattern": 0.013333333333333334
+        },
+        "C_queue_only[p99_rule]": {
+          "collective": 0.23655913978494625,
+          "contextual": 0.027777777777777776,
+          "global": 0.18604651162790697,
+          "local": 0.0196078431372549,
+          "other_total": 0.14814814814814814,
+          "queue_share_pattern": 0.38666666666666666
+        },
+        "D_fit_and_queue[p99_rule]": {
+          "collective": 0.1935483870967742,
+          "contextual": 0.0,
+          "global": 0.23255813953488372,
+          "local": 0.0196078431372549,
+          "other_total": 0.12962962962962962,
+          "queue_share_pattern": 0.26666666666666666
+        },
+        "F_drop_vars_and_rows[p99_rule]": {
+          "collective": 0.0967741935483871,
+          "contextual": 0.027777777777777776,
+          "global": 0.32558139534883723,
+          "local": 0.058823529411764705,
+          "other_total": 0.125,
+          "queue_share_pattern": 0.04
+        },
+        "C_queue_only[signature_rule]": {
+          "collective": 0.2903225806451613,
+          "contextual": 0.027777777777777776,
+          "global": 0.23255813953488372,
+          "local": 0.0392156862745098,
+          "other_total": 0.18055555555555555,
+          "queue_share_pattern": 0.02
+        },
+        "D_fit_and_queue[signature_rule]": {
+          "collective": 0.27956989247311825,
+          "contextual": 0.027777777777777776,
+          "global": 0.27906976744186046,
+          "local": 0.0392156862745098,
+          "other_total": 0.18055555555555555,
+          "queue_share_pattern": 0.02
+        },
+        "F_drop_vars_and_rows[signature_rule]": {
+          "collective": 0.0967741935483871,
+          "contextual": 0.027777777777777776,
+          "global": 0.23255813953488372,
+          "local": 0.0784313725490196,
+          "other_total": 0.1111111111111111,
+          "queue_share_pattern": 0.02666666666666667
+        },
+        "E_diversified_queue": {
+          "collective": 0.1935483870967742,
+          "contextual": 0.027777777777777776,
+          "global": 0.32558139534883723,
+          "local": 0.0392156862745098,
+          "other_total": 0.16203703703703703,
+          "queue_share_pattern": 0.2733333333333333
+        }
+      }
+    },
+    {
+      "seed": 306,
+      "queue_capacity": 150,
+      "dominance": {
+        "first_pass": {
+          "status": "balanced",
+          "largest_share": 0.4666666666666667,
+          "reason": "largest crisp pattern holds 47% of the queue (threshold 50%; signature mass 87%); signature: monthly_transactions_count (x4.4), withdrawal_amount (x3.4), monthly_transactions_amount (x2.6)"
+        },
+        "second_pass_signature": {
+          "status": "balanced",
+          "largest_share": 0.4563758389261745,
+          "reason": "largest crisp pattern holds 36% of the queue (threshold 50%; signature mass 76%); signature: avg_transaction_amount (x3.5), monthly_transactions_amount (x3.5), overdraft_count (x0.6)"
+        },
+        "first_pass_without_injected_pattern": {
+          "status": "balanced",
+          "largest_share": 0.4966442953020134,
+          "reason": "largest crisp pattern holds 36% of the queue (threshold 50%; signature mass 75%); signature: avg_transaction_amount (x3.5), monthly_transactions_amount (x3.4), overdraft_count (x0.7)"
+        }
+      },
+      "row_rules": {
+        "p99_rule": {
+          "precision": 1.0,
+          "recall": 0.035196687370600416,
+          "flags_other_anomalies": 0
+        },
+        "signature_rule": {
+          "precision": 0.5351071692535108,
+          "recall": 0.9993098688750862,
+          "flags_other_anomalies": 87
+        }
+      },
+      "routes": {
+        "A_baseline": {
+          "collective": 0.22857142857142856,
+          "contextual": 0.023809523809523808,
+          "global": 0.1111111111111111,
+          "local": 0.08,
+          "other_total": 0.10526315789473684,
+          "queue_share_pattern": 0.4866666666666667
+        },
+        "B_drop_variables": {
+          "collective": 0.14285714285714285,
+          "contextual": 0.07142857142857142,
+          "global": 0.37777777777777777,
+          "local": 0.08,
+          "other_total": 0.1695906432748538,
+          "queue_share_pattern": 0.06666666666666667
+        },
+        "C_queue_only[oracle]": {
+          "collective": 0.34285714285714286,
+          "contextual": 0.047619047619047616,
+          "global": 0.1111111111111111,
+          "local": 0.1,
+          "other_total": 0.14035087719298245,
+          "queue_share_pattern": 0.013333333333333334
+        },
+        "D_fit_and_queue[oracle]": {
+          "collective": 0.2857142857142857,
+          "contextual": 0.047619047619047616,
+          "global": 0.1111111111111111,
+          "local": 0.12,
+          "other_total": 0.13450292397660818,
+          "queue_share_pattern": 0.02666666666666667
+        },
+        "F_drop_vars_and_rows[oracle]": {
+          "collective": 0.11428571428571428,
+          "contextual": 0.047619047619047616,
+          "global": 0.37777777777777777,
+          "local": 0.12,
+          "other_total": 0.1695906432748538,
+          "queue_share_pattern": 0.02666666666666667
+        },
+        "C_queue_only[p99_rule]": {
+          "collective": 0.22857142857142856,
+          "contextual": 0.023809523809523808,
+          "global": 0.1111111111111111,
+          "local": 0.08,
+          "other_total": 0.10526315789473684,
+          "queue_share_pattern": 0.47333333333333333
+        },
+        "D_fit_and_queue[p99_rule]": {
+          "collective": 0.2857142857142857,
+          "contextual": 0.047619047619047616,
+          "global": 0.13333333333333333,
+          "local": 0.1,
+          "other_total": 0.13450292397660818,
+          "queue_share_pattern": 0.4
+        },
+        "F_drop_vars_and_rows[p99_rule]": {
+          "collective": 0.11428571428571428,
+          "contextual": 0.07142857142857142,
+          "global": 0.35555555555555557,
+          "local": 0.08,
+          "other_total": 0.15789473684210525,
+          "queue_share_pattern": 0.06
+        },
+        "C_queue_only[signature_rule]": {
+          "collective": 0.3142857142857143,
+          "contextual": 0.047619047619047616,
+          "global": 0.1111111111111111,
+          "local": 0.1,
+          "other_total": 0.13450292397660818,
+          "queue_share_pattern": 0.02
+        },
+        "D_fit_and_queue[signature_rule]": {
+          "collective": 0.37142857142857144,
+          "contextual": 0.047619047619047616,
+          "global": 0.1111111111111111,
+          "local": 0.08,
+          "other_total": 0.14035087719298245,
+          "queue_share_pattern": 0.02666666666666667
+        },
+        "F_drop_vars_and_rows[signature_rule]": {
+          "collective": 0.14285714285714285,
+          "contextual": 0.047619047619047616,
+          "global": 0.4,
+          "local": 0.14,
+          "other_total": 0.1871345029239766,
+          "queue_share_pattern": 0.04
+        },
+        "E_diversified_queue": {
+          "collective": 0.3142857142857143,
+          "contextual": 0.023809523809523808,
+          "global": 0.3333333333333333,
+          "local": 0.06,
+          "other_total": 0.17543859649122806,
+          "queue_share_pattern": 0.25333333333333335
+        }
+      }
+    },
+    {
+      "seed": 307,
+      "queue_capacity": 150,
+      "dominance": {
+        "first_pass": {
+          "status": "balanced",
+          "largest_share": 0.3933333333333333,
+          "reason": "largest crisp pattern holds 39% of the queue (threshold 50%; signature mass 87%); signature: monthly_transactions_count (x4.6), withdrawal_amount (x3.2), monthly_transactions_amount (x2.4)"
+        },
+        "second_pass_signature": {
+          "status": "balanced",
+          "largest_share": 0.48322147651006714,
+          "reason": "largest crisp pattern holds 31% of the queue (threshold 50%; signature mass 82%); signature: avg_transaction_amount (x3.9), monthly_transactions_amount (x4.0), account_balance (x0.3)"
+        },
+        "first_pass_without_injected_pattern": {
+          "status": "balanced",
+          "largest_share": 0.35570469798657717,
+          "reason": "largest crisp pattern holds 32% of the queue (threshold 50%; signature mass 81%); signature: avg_transaction_amount (x3.8), monthly_transactions_amount (x3.9), withdrawal_amount (x0.3)"
+        }
+      },
+      "row_rules": {
+        "p99_rule": {
+          "precision": 1.0,
+          "recall": 0.0558303886925795,
+          "flags_other_anomalies": 0
+        },
+        "signature_rule": {
+          "precision": 0.536910197869102,
+          "recall": 0.9971731448763251,
+          "flags_other_anomalies": 78
+        }
+      },
+      "routes": {
+        "A_baseline": {
+          "collective": 0.2916666666666667,
+          "contextual": 0.0,
+          "global": 0.07692307692307693,
+          "local": 0.0,
+          "other_total": 0.0972972972972973,
+          "queue_share_pattern": 0.41333333333333333
+        },
+        "B_drop_variables": {
+          "collective": 0.125,
+          "contextual": 0.0,
+          "global": 0.25,
+          "local": 0.02,
+          "other_total": 0.10810810810810811,
+          "queue_share_pattern": 0.05333333333333334
+        },
+        "C_queue_only[oracle]": {
+          "collective": 0.4583333333333333,
+          "contextual": 0.0,
+          "global": 0.11538461538461539,
+          "local": 0.04,
+          "other_total": 0.16216216216216217,
+          "queue_share_pattern": 0.006666666666666667
+        },
+        "D_fit_and_queue[oracle]": {
+          "collective": 0.6041666666666666,
+          "contextual": 0.0,
+          "global": 0.09615384615384616,
+          "local": 0.04,
+          "other_total": 0.1945945945945946,
+          "queue_share_pattern": 0.013333333333333334
+        },
+        "F_drop_vars_and_rows[oracle]": {
+          "collective": 0.20833333333333334,
+          "contextual": 0.0,
+          "global": 0.2692307692307692,
+          "local": 0.0,
+          "other_total": 0.12972972972972974,
+          "queue_share_pattern": 0.02666666666666667
+        },
+        "C_queue_only[p99_rule]": {
+          "collective": 0.2916666666666667,
+          "contextual": 0.0,
+          "global": 0.07692307692307693,
+          "local": 0.0,
+          "other_total": 0.0972972972972973,
+          "queue_share_pattern": 0.38666666666666666
+        },
+        "D_fit_and_queue[p99_rule]": {
+          "collective": 0.3541666666666667,
+          "contextual": 0.0,
+          "global": 0.07692307692307693,
+          "local": 0.0,
+          "other_total": 0.11351351351351352,
+          "queue_share_pattern": 0.35333333333333333
+        },
+        "F_drop_vars_and_rows[p99_rule]": {
+          "collective": 0.125,
+          "contextual": 0.0,
+          "global": 0.21153846153846154,
+          "local": 0.0,
+          "other_total": 0.0918918918918919,
+          "queue_share_pattern": 0.04
+        },
+        "C_queue_only[signature_rule]": {
+          "collective": 0.3541666666666667,
+          "contextual": 0.0,
+          "global": 0.11538461538461539,
+          "local": 0.04,
+          "other_total": 0.13513513513513514,
+          "queue_share_pattern": 0.006666666666666667
+        },
+        "D_fit_and_queue[signature_rule]": {
+          "collective": 0.4583333333333333,
+          "contextual": 0.0,
+          "global": 0.11538461538461539,
+          "local": 0.04,
+          "other_total": 0.16216216216216217,
+          "queue_share_pattern": 0.02
+        },
+        "F_drop_vars_and_rows[signature_rule]": {
+          "collective": 0.041666666666666664,
+          "contextual": 0.0,
+          "global": 0.21153846153846154,
+          "local": 0.02,
+          "other_total": 0.07567567567567568,
+          "queue_share_pattern": 0.02
+        },
+        "E_diversified_queue": {
+          "collective": 0.2708333333333333,
+          "contextual": 0.0,
+          "global": 0.1346153846153846,
+          "local": 0.02,
+          "other_total": 0.11351351351351352,
+          "queue_share_pattern": 0.23333333333333334
+        }
+      }
+    },
+    {
+      "seed": 308,
+      "queue_capacity": 150,
+      "dominance": {
+        "first_pass": {
+          "status": "balanced",
+          "largest_share": 0.43333333333333335,
+          "reason": "largest crisp pattern holds 43% of the queue (threshold 50%; signature mass 86%); signature: monthly_transactions_count (x4.0), monthly_transactions_amount (x2.8), withdrawal_amount (x2.9)"
+        },
+        "second_pass_signature": {
+          "status": "balanced",
+          "largest_share": 0.7986577181208053,
+          "reason": "largest crisp pattern holds 20% of the queue (threshold 50%; signature mass 70%); signature: account_balance (x5.5), credit_score (x1.0), avg_transaction_amount (x0.6)"
+        },
+        "first_pass_without_injected_pattern": {
+          "status": "balanced",
+          "largest_share": 0.30666666666666664,
+          "reason": "largest crisp pattern holds 31% of the queue (threshold 50%; signature mass 76%); signature: avg_transaction_amount (x3.6), monthly_transactions_amount (x3.4), overdraft_count (x0.5)"
+        }
+      },
+      "row_rules": {
+        "p99_rule": {
+          "precision": 1.0,
+          "recall": 0.059233449477351915,
+          "flags_other_anomalies": 0
+        },
+        "signature_rule": {
+          "precision": 0.5192168237853517,
+          "recall": 0.9979094076655052,
+          "flags_other_anomalies": 109
+        }
+      },
+      "routes": {
+        "A_baseline": {
+          "collective": 0.20588235294117646,
+          "contextual": 0.04878048780487805,
+          "global": 0.22448979591836735,
+          "local": 0.09433962264150944,
+          "other_total": 0.14204545454545456,
+          "queue_share_pattern": 0.46
+        },
+        "B_drop_variables": {
+          "collective": 0.08823529411764706,
+          "contextual": 0.04878048780487805,
+          "global": 0.42857142857142855,
+          "local": 0.09433962264150944,
+          "other_total": 0.17045454545454544,
+          "queue_share_pattern": 0.06
+        },
+        "C_queue_only[oracle]": {
+          "collective": 0.4117647058823529,
+          "contextual": 0.024390243902439025,
+          "global": 0.30612244897959184,
+          "local": 0.09433962264150944,
+          "other_total": 0.19318181818181818,
+          "queue_share_pattern": 0.02
+        },
+        "D_fit_and_queue[oracle]": {
+          "collective": 0.35294117647058826,
+          "contextual": 0.04878048780487805,
+          "global": 0.2653061224489796,
+          "local": 0.11320754716981132,
+          "other_total": 0.18181818181818182,
+          "queue_share_pattern": 0.03333333333333333
+        },
+        "F_drop_vars_and_rows[oracle]": {
+          "collective": 0.058823529411764705,
+          "contextual": 0.04878048780487805,
+          "global": 0.46938775510204084,
+          "local": 0.07547169811320754,
+          "other_total": 0.17045454545454544,
+          "queue_share_pattern": 0.05333333333333334
+        },
+        "C_queue_only[p99_rule]": {
+          "collective": 0.20588235294117646,
+          "contextual": 0.024390243902439025,
+          "global": 0.24489795918367346,
+          "local": 0.07547169811320754,
+          "other_total": 0.13636363636363635,
+          "queue_share_pattern": 0.4
+        },
+        "D_fit_and_queue[p99_rule]": {
+          "collective": 0.14705882352941177,
+          "contextual": 0.04878048780487805,
+          "global": 0.2653061224489796,
+          "local": 0.07547169811320754,
+          "other_total": 0.13636363636363635,
+          "queue_share_pattern": 0.38666666666666666
+        },
+        "F_drop_vars_and_rows[p99_rule]": {
+          "collective": 0.058823529411764705,
+          "contextual": 0.024390243902439025,
+          "global": 0.46938775510204084,
+          "local": 0.07547169811320754,
+          "other_total": 0.16477272727272727,
+          "queue_share_pattern": 0.06666666666666667
+        },
+        "C_queue_only[signature_rule]": {
+          "collective": 0.3235294117647059,
+          "contextual": 0.024390243902439025,
+          "global": 0.30612244897959184,
+          "local": 0.09433962264150944,
+          "other_total": 0.17613636363636365,
+          "queue_share_pattern": 0.02
+        },
+        "D_fit_and_queue[signature_rule]": {
+          "collective": 0.17647058823529413,
+          "contextual": 0.04878048780487805,
+          "global": 0.3673469387755102,
+          "local": 0.11320754716981132,
+          "other_total": 0.17613636363636365,
+          "queue_share_pattern": 0.04
+        },
+        "F_drop_vars_and_rows[signature_rule]": {
+          "collective": 0.029411764705882353,
+          "contextual": 0.04878048780487805,
+          "global": 0.46938775510204084,
+          "local": 0.09433962264150944,
+          "other_total": 0.17045454545454544,
+          "queue_share_pattern": 0.05333333333333334
+        },
+        "E_diversified_queue": {
+          "collective": 0.20588235294117646,
+          "contextual": 0.04878048780487805,
+          "global": 0.32653061224489793,
+          "local": 0.1320754716981132,
+          "other_total": 0.17613636363636365,
+          "queue_share_pattern": 0.24666666666666667
+        }
+      }
+    },
+    {
+      "seed": 309,
+      "queue_capacity": 150,
+      "dominance": {
+        "first_pass": {
+          "status": "balanced",
+          "largest_share": 0.36666666666666664,
+          "reason": "largest crisp pattern holds 37% of the queue (threshold 50%; signature mass 86%); signature: withdrawal_amount (x3.5), monthly_transactions_amount (x2.8), monthly_transactions_count (x3.6)"
+        },
+        "second_pass_signature": {
+          "status": "balanced",
+          "largest_share": 0.47651006711409394,
+          "reason": "largest crisp pattern holds 48% of the queue (threshold 50%; signature mass 80%); signature: avg_transaction_amount (x4.0), monthly_transactions_amount (x3.5), account_balance (x0.3)"
+        },
+        "first_pass_without_injected_pattern": {
+          "status": "dominated",
+          "largest_share": 0.5266666666666666,
+          "reason": "largest crisp pattern holds 53% of the queue (threshold 50%; signature mass 84%); signature: avg_transaction_amount (x4.0), monthly_transactions_amount (x3.9), account_balance (x0.2)"
+        }
+      },
+      "row_rules": {
+        "p99_rule": {
+          "precision": 1.0,
+          "recall": 0.05200281096275474,
+          "flags_other_anomalies": 0
+        },
+        "signature_rule": {
+          "precision": 0.534998108210367,
+          "recall": 0.9936753338018272,
+          "flags_other_anomalies": 84
+        }
+      },
+      "routes": {
+        "A_baseline": {
+          "collective": 0.5147058823529411,
+          "contextual": 0.047619047619047616,
+          "global": 0.11363636363636363,
+          "local": 0.07142857142857142,
+          "other_total": 0.23595505617977527,
+          "queue_share_pattern": 0.3933333333333333
+        },
+        "B_drop_variables": {
+          "collective": 0.14705882352941177,
+          "contextual": 0.047619047619047616,
+          "global": 0.3181818181818182,
+          "local": 0.07142857142857142,
+          "other_total": 0.14606741573033707,
+          "queue_share_pattern": 0.08666666666666667
+        },
+        "C_queue_only[oracle]": {
+          "collective": 0.6764705882352942,
+          "contextual": 0.07142857142857142,
+          "global": 0.20454545454545456,
+          "local": 0.07142857142857142,
+          "other_total": 0.3258426966292135,
+          "queue_share_pattern": 0.006666666666666667
+        },
+        "D_fit_and_queue[oracle]": {
+          "collective": 0.4117647058823529,
+          "contextual": 0.047619047619047616,
+          "global": 0.3181818181818182,
+          "local": 0.14285714285714285,
+          "other_total": 0.2640449438202247,
+          "queue_share_pattern": 0.013333333333333334
+        },
+        "F_drop_vars_and_rows[oracle]": {
+          "collective": 0.11764705882352941,
+          "contextual": 0.023809523809523808,
+          "global": 0.25,
+          "local": 0.10714285714285714,
+          "other_total": 0.12359550561797752,
+          "queue_share_pattern": 0.04666666666666667
+        },
+        "C_queue_only[p99_rule]": {
+          "collective": 0.5294117647058824,
+          "contextual": 0.047619047619047616,
+          "global": 0.13636363636363635,
+          "local": 0.07142857142857142,
+          "other_total": 0.24719101123595505,
+          "queue_share_pattern": 0.36666666666666664
+        },
+        "D_fit_and_queue[p99_rule]": {
+          "collective": 0.36764705882352944,
+          "contextual": 0.023809523809523808,
+          "global": 0.18181818181818182,
+          "local": 0.07142857142857142,
+          "other_total": 0.19662921348314608,
+          "queue_share_pattern": 0.37333333333333335
+        },
+        "F_drop_vars_and_rows[p99_rule]": {
+          "collective": 0.08823529411764706,
+          "contextual": 0.023809523809523808,
+          "global": 0.3409090909090909,
+          "local": 0.10714285714285714,
+          "other_total": 0.1348314606741573,
+          "queue_share_pattern": 0.06
+        },
+        "C_queue_only[signature_rule]": {
+          "collective": 0.6323529411764706,
+          "contextual": 0.07142857142857142,
+          "global": 0.20454545454545456,
+          "local": 0.07142857142857142,
+          "other_total": 0.3089887640449438,
+          "queue_share_pattern": 0.006666666666666667
+        },
+        "D_fit_and_queue[signature_rule]": {
+          "collective": 0.47058823529411764,
+          "contextual": 0.07142857142857142,
+          "global": 0.2727272727272727,
+          "local": 0.14285714285714285,
+          "other_total": 0.2752808988764045,
+          "queue_share_pattern": 0.02
+        },
+        "F_drop_vars_and_rows[signature_rule]": {
+          "collective": 0.08823529411764706,
+          "contextual": 0.07142857142857142,
+          "global": 0.3181818181818182,
+          "local": 0.10714285714285714,
+          "other_total": 0.1348314606741573,
+          "queue_share_pattern": 0.05333333333333334
+        },
+        "E_diversified_queue": {
+          "collective": 0.35294117647058826,
+          "contextual": 0.023809523809523808,
+          "global": 0.3181818181818182,
+          "local": 0.07142857142857142,
+          "other_total": 0.2247191011235955,
+          "queue_share_pattern": 0.28
+        }
+      }
+    },
+    {
+      "seed": 310,
+      "queue_capacity": 150,
+      "dominance": {
+        "first_pass": {
+          "status": "balanced",
+          "largest_share": 0.41333333333333333,
+          "reason": "largest crisp pattern holds 41% of the queue (threshold 50%; signature mass 87%); signature: withdrawal_amount (x3.6), monthly_transactions_count (x4.0), monthly_transactions_amount (x2.5)"
+        },
+        "second_pass_signature": {
+          "status": "balanced",
+          "largest_share": 0.5234899328859061,
+          "reason": "largest crisp pattern holds 38% of the queue (threshold 50%; signature mass 80%); signature: avg_transaction_amount (x3.5), monthly_transactions_amount (x3.9), account_balance (x0.4)"
+        },
+        "first_pass_without_injected_pattern": {
+          "status": "balanced",
+          "largest_share": 0.4161073825503356,
+          "reason": "largest crisp pattern holds 31% of the queue (threshold 50%; signature mass 81%); signature: avg_transaction_amount (x3.5), monthly_transactions_amount (x3.8), account_balance (x0.4)"
+        }
+      },
+      "row_rules": {
+        "p99_rule": {
+          "precision": 1.0,
+          "recall": 0.08339324227174695,
+          "flags_other_anomalies": 0
+        },
+        "signature_rule": {
+          "precision": 0.5156017830609212,
+          "recall": 0.9978432782171099,
+          "flags_other_anomalies": 78
+        }
+      },
+      "routes": {
+        "A_baseline": {
+          "collective": 0.18181818181818182,
+          "contextual": 0.06976744186046512,
+          "global": 0.07894736842105263,
+          "local": 0.025,
+          "other_total": 0.11467889908256881,
+          "queue_share_pattern": 0.43333333333333335
+        },
+        "B_drop_variables": {
+          "collective": 0.16161616161616163,
+          "contextual": 0.023255813953488372,
+          "global": 0.13157894736842105,
+          "local": 0.0,
+          "other_total": 0.10091743119266056,
+          "queue_share_pattern": 0.04666666666666667
+        },
+        "C_queue_only[oracle]": {
+          "collective": 0.25252525252525254,
+          "contextual": 0.06976744186046512,
+          "global": 0.10526315789473684,
+          "local": 0.0,
+          "other_total": 0.14678899082568808,
+          "queue_share_pattern": 0.02
+        },
+        "D_fit_and_queue[oracle]": {
+          "collective": 0.26262626262626265,
+          "contextual": 0.06976744186046512,
+          "global": 0.05263157894736842,
+          "local": 0.0,
+          "other_total": 0.14220183486238533,
+          "queue_share_pattern": 0.013333333333333334
+        },
+        "F_drop_vars_and_rows[oracle]": {
+          "collective": 0.15151515151515152,
+          "contextual": 0.046511627906976744,
+          "global": 0.18421052631578946,
+          "local": 0.025,
+          "other_total": 0.11467889908256881,
+          "queue_share_pattern": 0.02
+        },
+        "C_queue_only[p99_rule]": {
+          "collective": 0.1919191919191919,
+          "contextual": 0.09302325581395349,
+          "global": 0.07894736842105263,
+          "local": 0.0,
+          "other_total": 0.11926605504587157,
+          "queue_share_pattern": 0.36666666666666664
+        },
+        "D_fit_and_queue[p99_rule]": {
+          "collective": 0.23232323232323232,
+          "contextual": 0.046511627906976744,
+          "global": 0.10526315789473684,
+          "local": 0.025,
+          "other_total": 0.13761467889908258,
+          "queue_share_pattern": 0.2733333333333333
+        },
+        "F_drop_vars_and_rows[p99_rule]": {
+          "collective": 0.1414141414141414,
+          "contextual": 0.046511627906976744,
+          "global": 0.21052631578947367,
+          "local": 0.0,
+          "other_total": 0.11009174311926606,
+          "queue_share_pattern": 0.06
+        },
+        "C_queue_only[signature_rule]": {
+          "collective": 0.24242424242424243,
+          "contextual": 0.06976744186046512,
+          "global": 0.10526315789473684,
+          "local": 0.0,
+          "other_total": 0.14220183486238533,
+          "queue_share_pattern": 0.02666666666666667
+        },
+        "D_fit_and_queue[signature_rule]": {
+          "collective": 0.29292929292929293,
+          "contextual": 0.09302325581395349,
+          "global": 0.13157894736842105,
+          "local": 0.0,
+          "other_total": 0.1743119266055046,
+          "queue_share_pattern": 0.02666666666666667
+        },
+        "F_drop_vars_and_rows[signature_rule]": {
+          "collective": 0.1111111111111111,
+          "contextual": 0.06976744186046512,
+          "global": 0.13157894736842105,
+          "local": 0.0,
+          "other_total": 0.0871559633027523,
+          "queue_share_pattern": 0.04
+        },
+        "E_diversified_queue": {
+          "collective": 0.20202020202020202,
+          "contextual": 0.046511627906976744,
+          "global": 0.13157894736842105,
+          "local": 0.0,
+          "other_total": 0.12385321100917432,
+          "queue_share_pattern": 0.22
+        }
+      }
+    }
+  ],
+  "summary": [
+    {
+      "route": "A_baseline",
+      "collective_mean": 0.2998950590899161,
+      "contextual_mean": 0.0416373807491221,
+      "global_mean": 0.135727711181754,
+      "local_mean": 0.0539206450410184,
+      "other_total_mean": 0.13918225654996488,
+      "queue_share_pattern_mean": 0.42333333333333334,
+      "collective_sd": 0.11390519793582465,
+      "contextual_sd": 0.024436839371715702,
+      "global_sd": 0.06183230559549362,
+      "local_sd": 0.03888415481536058,
+      "other_total_sd": 0.05991562496150905,
+      "queue_share_pattern_sd": 0.03915780041490244
+    },
+    {
+      "route": "B_drop_variables",
+      "collective_mean": 0.13407478342100687,
+      "contextual_mean": 0.033738021710228175,
+      "global_mean": 0.32729269837436564,
+      "local_mean": 0.05510048737151052,
+      "other_total_mean": 0.14410363980443858,
+      "queue_share_pattern_mean": 0.05333333333333333,
+      "collective_sd": 0.05647437915640526,
+      "contextual_sd": 0.023718968210734263,
+      "global_sd": 0.089066152867231,
+      "local_sd": 0.030799126864787925,
+      "other_total_sd": 0.025632027874656602,
+      "queue_share_pattern_sd": 0.021998877636914813
+    },
+    {
+      "route": "C_queue_only[oracle]",
+      "collective_mean": 0.4492588153338661,
+      "contextual_mean": 0.050232988393510224,
+      "global_mean": 0.19663160140633673,
+      "local_mean": 0.06263270526761351,
+      "other_total_mean": 0.19542327050877645,
+      "queue_share_pattern_mean": 0.012666666666666668,
+      "collective_sd": 0.13400436851615474,
+      "contextual_sd": 0.027975809931930107,
+      "global_sd": 0.08334809314324859,
+      "local_sd": 0.032262448388425694,
+      "other_total_sd": 0.07481355985758037,
+      "queue_share_pattern_sd": 0.00966091783079296
+    },
+    {
+      "route": "D_fit_and_queue[oracle]",
+      "collective_mean": 0.4151086192801933,
+      "contextual_mean": 0.051216986328727676,
+      "global_mean": 0.19584722977501978,
+      "local_mean": 0.07366235486330083,
+      "other_total_mean": 0.18352710085382734,
+      "queue_share_pattern_mean": 0.017333333333333333,
+      "collective_sd": 0.13184876786916042,
+      "contextual_sd": 0.023357127882396647,
+      "global_sd": 0.11652697031164257,
+      "local_sd": 0.04466794702208923,
+      "other_total_sd": 0.05466138267072071,
+      "queue_share_pattern_sd": 0.008432740427115677
+    },
+    {
+      "route": "F_drop_vars_and_rows[oracle]",
+      "collective_mean": 0.13551860158601856,
+      "contextual_mean": 0.035510452552426464,
+      "global_mean": 0.353575718467369,
+      "local_mean": 0.06152364465886263,
+      "other_total_mean": 0.15620438309069512,
+      "queue_share_pattern_mean": 0.026000000000000002,
+      "collective_sd": 0.05929174401131543,
+      "contextual_sd": 0.02219105745765856,
+      "global_sd": 0.10671601724822195,
+      "local_sd": 0.03804680583491705,
+      "other_total_sd": 0.03078203567623421,
+      "queue_share_pattern_sd": 0.015218572149567941
+    },
+    {
+      "route": "C_queue_only[p99_rule]",
+      "collective_mean": 0.3182595518104472,
+      "contextual_mean": 0.04152393775422704,
+      "global_mean": 0.14004125478101187,
+      "local_mean": 0.04757306827446271,
+      "other_total_mean": 0.1420562422797796,
+      "queue_share_pattern_mean": 0.38466666666666666,
+      "collective_sd": 0.11822223524529211,
+      "contextual_sd": 0.0288096259805048,
+      "global_sd": 0.0647858452303864,
+      "local_sd": 0.04091698792234458,
+      "other_total_sd": 0.06000203092681611,
+      "queue_share_pattern_sd": 0.0383679392909249
+    },
+    {
+      "route": "D_fit_and_queue[p99_rule]",
+      "collective_mean": 0.2884425732593086,
+      "contextual_mean": 0.03853402157599548,
+      "global_mean": 0.1665540352807327,
+      "local_mean": 0.049031923372852705,
+      "other_total_mean": 0.14153767115256394,
+      "queue_share_pattern_mean": 0.3433333333333334,
+      "collective_sd": 0.09127281763408718,
+      "contextual_sd": 0.024914675022127835,
+      "global_sd": 0.07822621323286114,
+      "local_sd": 0.030556739948468994,
+      "other_total_sd": 0.03863535485088038,
+      "queue_share_pattern_sd": 0.044804100341457674
+    },
+    {
+      "route": "F_drop_vars_and_rows[p99_rule]",
+      "collective_mean": 0.1311485801872724,
+      "contextual_mean": 0.03142544451619891,
+      "global_mean": 0.3226431305912697,
+      "local_mean": 0.048173176385685745,
+      "other_total_mean": 0.13824960213885976,
+      "queue_share_pattern_mean": 0.05133333333333333,
+      "collective_sd": 0.07651559600832901,
+      "contextual_sd": 0.019591762318189314,
+      "global_sd": 0.08972837424864606,
+      "local_sd": 0.03566353877778651,
+      "other_total_sd": 0.033526194085670716,
+      "queue_share_pattern_sd": 0.018869270858092247
+    },
+    {
+      "route": "C_queue_only[signature_rule]",
+      "collective_mean": 0.39738859890798867,
+      "contextual_mean": 0.045687533848055684,
+      "global_mean": 0.19912869780587217,
+      "local_mean": 0.06006860270351096,
+      "other_total_mean": 0.18143589451543368,
+      "queue_share_pattern_mean": 0.015333333333333332,
+      "collective_sd": 0.12411290647083267,
+      "contextual_sd": 0.024049694160546205,
+      "global_sd": 0.08317494935177538,
+      "local_sd": 0.029649324887482363,
+      "other_total_sd": 0.0672601447027821,
+      "queue_share_pattern_sd": 0.010446808243149475
+    },
+    {
+      "route": "D_fit_and_queue[signature_rule]",
+      "collective_mean": 0.3648592233528655,
+      "contextual_mean": 0.04860028778179658,
+      "global_mean": 0.20096989940056456,
+      "local_mean": 0.06709825229919827,
+      "other_total_mean": 0.17442470202156496,
+      "queue_share_pattern_mean": 0.022,
+      "collective_sd": 0.10751282711813887,
+      "contextual_sd": 0.025009001365889197,
+      "global_sd": 0.09445024443956583,
+      "local_sd": 0.04026918407286331,
+      "other_total_sd": 0.0474964130442409,
+      "queue_share_pattern_sd": 0.008916623398995056
+    },
+    {
+      "route": "F_drop_vars_and_rows[signature_rule]",
+      "collective_mean": 0.11414970122084782,
+      "contextual_mean": 0.036150127261868614,
+      "global_mean": 0.3337667162433152,
+      "local_mean": 0.05721812941938513,
+      "other_total_mean": 0.14310570388616983,
+      "queue_share_pattern_mean": 0.03,
+      "collective_sd": 0.057207046877410656,
+      "contextual_sd": 0.02478915412965696,
+      "global_sd": 0.11775705892460747,
+      "local_sd": 0.04761221541143204,
+      "other_total_sd": 0.042617369056894734,
+      "queue_share_pattern_sd": 0.016703662642636567
+    },
+    {
+      "route": "E_diversified_queue",
+      "collective_mean": 0.2837822997687444,
+      "contextual_mean": 0.039203574245548156,
+      "global_mean": 0.2721661326587067,
+      "local_mean": 0.06193245296397156,
+      "other_total_mean": 0.16735072107885404,
+      "queue_share_pattern_mean": 0.25800000000000006,
+      "collective_sd": 0.06935468847547195,
+      "contextual_sd": 0.026983126992327303,
+      "global_sd": 0.09077419851090669,
+      "local_sd": 0.040475415707153885,
+      "other_total_sd": 0.03952237956339273,
+      "queue_share_pattern_sd": 0.03771890838005145
+    }
+  ],
+  "paired_tests": {
+    "B_drop_variables": {
+      "n": 10,
+      "mean_diff": 0.00492138325447373,
+      "ci_low": -0.03568033675368612,
+      "ci_high": 0.04552310326263358,
+      "wins": 6,
+      "ties": 0,
+      "losses": 4,
+      "p_sign": 0.75390625,
+      "p_wilcoxon": 0.76953125,
+      "p_holm": 1.0,
+      "ci_excludes_zero": false
+    },
+    "C_queue_only[oracle]": {
+      "n": 10,
+      "mean_diff": 0.05624101395881158,
+      "ci_low": 0.03985268904847615,
+      "ci_high": 0.072629338869147,
+      "wins": 10,
+      "ties": 0,
+      "losses": 0,
+      "p_sign": 0.001953125,
+      "p_wilcoxon": 0.001953125,
+      "p_holm": 0.021484375,
+      "ci_excludes_zero": true
+    },
+    "D_fit_and_queue[oracle]": {
+      "n": 10,
+      "mean_diff": 0.04434484430386249,
+      "ci_low": 0.02187713418740822,
+      "ci_high": 0.06681255442031676,
+      "wins": 10,
+      "ties": 0,
+      "losses": 0,
+      "p_sign": 0.001953125,
+      "p_wilcoxon": 0.001953125,
+      "p_holm": 0.021484375,
+      "ci_excludes_zero": true
+    },
+    "F_drop_vars_and_rows[oracle]": {
+      "n": 10,
+      "mean_diff": 0.01702212654073023,
+      "ci_low": -0.029607670630926425,
+      "ci_high": 0.06365192371238688,
+      "wins": 7,
+      "ties": 1,
+      "losses": 2,
+      "p_sign": 0.1796875,
+      "p_wilcoxon": 0.42578125,
+      "p_holm": 1.0,
+      "ci_excludes_zero": false
+    },
+    "C_queue_only[p99_rule]": {
+      "n": 10,
+      "mean_diff": 0.002873985729814732,
+      "ci_low": -0.001146303484078473,
+      "ci_high": 0.006894274943707937,
+      "wins": 4,
+      "ties": 5,
+      "losses": 1,
+      "p_sign": 0.375,
+      "p_wilcoxon": 0.1875,
+      "p_holm": 1.0,
+      "ci_excludes_zero": false
+    },
+    "D_fit_and_queue[p99_rule]": {
+      "n": 10,
+      "mean_diff": 0.002355414602599075,
+      "ci_low": -0.019038417160902685,
+      "ci_high": 0.023749246366100835,
+      "wins": 6,
+      "ties": 0,
+      "losses": 4,
+      "p_sign": 0.75390625,
+      "p_wilcoxon": 0.76953125,
+      "p_holm": 1.0,
+      "ci_excludes_zero": false
+    },
+    "F_drop_vars_and_rows[p99_rule]": {
+      "n": 10,
+      "mean_diff": -0.0009326544111051077,
+      "ci_low": -0.04083120292862312,
+      "ci_high": 0.03896589410641291,
+      "wins": 5,
+      "ties": 0,
+      "losses": 5,
+      "p_sign": 1.0,
+      "p_wilcoxon": 0.921875,
+      "p_holm": 1.0,
+      "ci_excludes_zero": false
+    },
+    "C_queue_only[signature_rule]": {
+      "n": 10,
+      "mean_diff": 0.042253637965468833,
+      "ci_low": 0.02897467496148715,
+      "ci_high": 0.05553260096945052,
+      "wins": 10,
+      "ties": 0,
+      "losses": 0,
+      "p_sign": 0.001953125,
+      "p_wilcoxon": 0.001953125,
+      "p_holm": 0.021484375,
+      "ci_excludes_zero": true
+    },
+    "D_fit_and_queue[signature_rule]": {
+      "n": 10,
+      "mean_diff": 0.0352424454716001,
+      "ci_low": 0.01692554020879746,
+      "ci_high": 0.053559350734402746,
+      "wins": 9,
+      "ties": 0,
+      "losses": 1,
+      "p_sign": 0.021484375,
+      "p_wilcoxon": 0.005859375,
+      "p_holm": 0.046875,
+      "ci_excludes_zero": true
+    },
+    "F_drop_vars_and_rows[signature_rule]": {
+      "n": 10,
+      "mean_diff": 0.003923447336204952,
+      "ci_low": -0.046433692804676845,
+      "ci_high": 0.05428058747708674,
+      "wins": 5,
+      "ties": 0,
+      "losses": 5,
+      "p_sign": 1.0,
+      "p_wilcoxon": 0.921875,
+      "p_holm": 1.0,
+      "ci_excludes_zero": false
+    },
+    "E_diversified_queue": {
+      "n": 10,
+      "mean_diff": 0.028168464528889152,
+      "ci_low": 0.0029430889769146845,
+      "ci_high": 0.05339384008086362,
+      "wins": 8,
+      "ties": 0,
+      "losses": 2,
+      "p_sign": 0.109375,
+      "p_wilcoxon": 0.037109375,
+      "p_holm": 0.259765625,
+      "ci_excludes_zero": true
+    }
+  }
+}

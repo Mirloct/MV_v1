@@ -103,8 +103,7 @@ scored model did not train on, or the bias must be measured and stated. Alarm
 thresholds state their null distribution and false-alarm rate. Synthetic
 benchmarks establish mechanism, not operational detection rates; say so.
 Seed blocks are recorded in the seed registry (docs/statistical_audit_2026-11-30.md);
-a block is spent once a decision is read from it. Helpers (land with PR #10, branch
-`claude/statistical-audit`): `src/evaluation/benchmark_stats.py` (paired CI, exact
+a block is spent once a decision is read from it. Helpers (PR #10): `src/evaluation/benchmark_stats.py` (paired CI, exact
 sign test, Wilcoxon, Holm, chance recall, binomial alarm rates) and
 `src/evaluation/exceedance_alarm.py` (two-sided Wilson alarm with design effect).
 Drift monitors alarm on an effect size with a CI, never on a p-value at production
@@ -112,9 +111,9 @@ n; with many features, control the FDR (Benjamini-Hochberg).
 
 ## ML engineering
 
-Status 2026-11-30: the lock file, the latest-deps CI job, per-component reuse
-fingerprints and the warnings-as-errors filter land with the ML-engineering PR
-(branch `claude/ml-engineering-review`); until then these are the target, not yet enforced.
+Enforced since PR #11: `requirements-lock.txt` + latest-deps CI job, reuse manifest
+versions and fingerprints (`tests/test_ml_engineering_reuse.py`), column-routing
+warnings (`tests/test_ml_engineering_dtypes.py`), warnings-as-errors in `tests/conftest.py`.
 
 - Reproducibility: every trained artifact's reuse contract records library
   versions (python, numpy, pandas, sklearn, torch) and a per-component

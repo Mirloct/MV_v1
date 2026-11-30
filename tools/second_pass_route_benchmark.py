@@ -204,12 +204,15 @@ def _summary_table(runs: list[dict]) -> tuple[pd.DataFrame, list[str]]:
 def main(argv=None) -> None:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--seeds", type=int, default=3)
+    ap.add_argument("--seed-start", type=int, default=1,
+                    help="first seed; confirm a route on seeds that were not used to choose it")
     ap.add_argument("--n-individuals", type=int, default=3000)
     ap.add_argument("--pattern-frac", type=float, default=0.06)
     ap.add_argument("--out", default=".")
     args = ap.parse_args(argv)
     with tempfile.TemporaryDirectory() as tmp:
-        runs = [run_once(s, args.n_individuals, args.pattern_frac, tmp) for s in range(1, args.seeds + 1)]
+        seeds = range(args.seed_start, args.seed_start + args.seeds)
+        runs = [run_once(s, args.n_individuals, args.pattern_frac, tmp) for s in seeds]
     table, cols = _summary_table(runs)
     pd.set_option("display.width", 200)
     print(table[cols].round(3).to_string(index=False))
@@ -217,10 +220,28 @@ def main(argv=None) -> None:
         print("seed", run["seed"], "row-rule quality:", run["row_rules"])
         for key, val in run["dominance"].items():
             print("   dominance", key, "->", val["status"], "|", val["reason"])
+    paired = _paired_vs_baseline(runs)
+    _print_paired(paired)
     os.makedirs(args.out, exist_ok=True)
     with open(os.path.join(args.out, "second_pass_route_benchmark.json"), "w", encoding="utf-8") as fh:
-        json.dump({"args": vars(args), "runs": runs, "summary": table.to_dict("records")}, fh, indent=2,
-                  default=float)
+        json.dump({"args": vars(args), "runs": runs, "summary": table.to_dict("records"), "paired_tests": paired},
+                  fh, indent=2, default=float)
+
+
+def _print_paired(paired: dict) -> None:
+    print("\nRecall of other anomalies, paired vs baseline (95% CI, Wilcoxon p Holm-adjusted over routes):")
+    for route, c in paired.items():
+        print(f"  {route:24s} {c['mean_diff']:+.3f} [{c['ci_low']:+.3f}, {c['ci_high']:+.3f}] "
+              f"W/T/L {c['wins']}/{c['ties']}/{c['losses']}  p_holm={c['p_holm']:.3f}")
+
+
+def _paired_vs_baseline(runs, metric: str = "other_total") -> dict:
+    """Each route against the first pass on the same seed (audit STAT-001/STAT-009)."""
+    from src.evaluation.benchmark_stats import compare_family
+
+    per_seed = {r: [run["routes"][r][metric] for run in runs] for r in runs[0]["routes"]}
+    baseline = next(iter(per_seed))
+    return {r: c.as_dict() for r, c in compare_family(per_seed, baseline).items()}
 
 
 if __name__ == "__main__":

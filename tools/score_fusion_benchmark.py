@@ -33,6 +33,23 @@ OOT block. Usage::
 
     python tools/score_fusion_benchmark.py --seeds 3 --n-individuals 2000
 
+Statistical audit additions (2026-11-30, docs/statistical_audit_2026-11-30.md):
+
+* chance level of every queue metric (random queue recall = k / N entities) and
+  row prevalence / entity prevalence next to PR-AUC;
+* entity-level PR-AUC (entity score = max over its OOT rows), the unit the
+  queue actually ranks, next to the row-level one;
+* parameter-free references fitted on train only: ``robust_z_max`` and ``ecod``;
+* ``fusion_std_mean_if_train``: fusion whose forest is fitted on train only, so
+  its validation reference is out-of-sample (measures the in-sample bias);
+* per-detector share of OOT and test rows above the validation P95 with no
+  injected drift (the empirical null of the 15% drift alarm);
+* paired 95% CIs, exact sign and Wilcoxon tests, Holm-adjusted over the arms
+  (``src/evaluation/benchmark_stats.py``), against ``stacked_vae``, ``if_only``
+  and ``ecod``;
+* ``--seed-start`` so a default chosen on seeds 1..10 can be confirmed on fresh
+  seeds (e.g. ``--seed-start 101 --seeds 20``).
+
 Nothing here is imported by the pipeline.
 """
 from __future__ import annotations
@@ -54,7 +71,10 @@ from src.data.loader import load_or_generate_panel  # noqa: E402
 from src.data.synthetic import generate_synthetic_panel  # noqa: E402
 from src.evaluation.splits import chronological_split  # noqa: E402
 from src.models import IsolationForestDetector, VAEDetector, build_stacked_matrix  # noqa: E402
-from src.models.fusion import FUSION_RULES, ScoreCalibrator, fuse_scores, round_robin_order  # noqa: E402
+from src.evaluation.benchmark_stats import chance_recall, compare_family  # noqa: E402
+from src.evaluation.naive_baselines import ecod_scores, robust_z_max  # noqa: E402
+from src.models.fusion import (FUSION_RULES, ScoreCalibrator, fuse_scores, fuse_surprisals,  # noqa: E402
+                               round_robin_order, tail_exceedance)
 from src.preprocessing import fit_transform_panel, split_matrix_for_model  # noqa: E402
 
 
@@ -72,8 +92,53 @@ def _recall(queue_rows, types, oot, ents):
     for t in sorted(set(types[oot]) - {"none"}):
         e = {ents[i] for i in np.flatnonzero(oot & (types == t))}
         out[t] = len(e & qe) / len(e) if e else float("nan")
+    # Equal weight per type: "all_types" is weighted by how many entities each
+    # type happens to have in OOT, which changes with the seed (collective
+    # groups of 20-50 entities land in OOT on some seeds only).
+    out["macro_types"] = float(np.nanmean(list(out.values()))) if out else float("nan")
     anyt = {ents[i] for i in np.flatnonzero(oot & (types != "none"))}
     out["all_types"] = len(anyt & qe) / len(anyt) if anyt else float("nan")
+    return out
+
+
+def _entity_ap(scores, y, oot, ents):
+    """PR-AUC with one point per entity (its max OOT score): the unit the queue ranks."""
+    frame = pd.DataFrame({"e": ents[oot], "s": scores[oot], "y": y[oot]}).groupby("e").agg(s=("s", "max"), y=("y", "max"))
+    return float(average_precision_score(frame["y"], frame["s"]))
+
+
+def _population(types, oot, ents):
+    """Denominators that every metric must be read against."""
+    n_ent = len(set(ents[oot]))
+    per_type = {t: len({ents[i] for i in np.flatnonzero(oot & (types == t))}) for t in sorted(set(types[oot]) - {"none"})}
+    anyt = len({ents[i] for i in np.flatnonzero(oot & (types != "none"))})
+    return {"n_entities_oot": n_ent, "n_anomalous_entities": {**per_type, "all_types": anyt},
+            "row_prevalence_oot": float(np.mean(types[oot] != "none")), "entity_prevalence_oot": anyt / n_ent}
+
+
+def _exceedance(scores_by_model, val, blocks):
+    """Share of each block above each model's own validation P95 (no drift injected)."""
+    cal = ScoreCalibrator.fit({n: s[val] for n, s in scores_by_model.items()})
+    z = cal.transform_surprisal(scores_by_model)
+    return {b: {**tail_exceedance(z, m), "n_rows": int(m.sum())} for b, m in blocks.items()}
+
+
+IF_TRANSFORMS = ("robust", "quantile", "standard")
+
+
+def _if_transform_arms(df, schema, train, val, seed):
+    """IF on its own numeric transform (R-06): Yeo-Johnson pulls tails toward the bulk.
+
+    Same columns, same forest, only the numeric transform of the IF view changes.
+    ``quantile`` maps every value beyond the training range to the same cap, so
+    it is expected to lose global anomalies; it is here to show that, not to win.
+    """
+    out = {}
+    for name in IF_TRANSFORMS:
+        Xt, _k, nt = fit_transform_panel(df, schema, fit_mask=train, numeric_transform=name,
+                                         impute_numeric="zero", add_panel_features=False, random_state=seed)
+        Xt_if = np.asarray(split_matrix_for_model(np.asarray(Xt, dtype=np.float32), nt, "iforest")[0])
+        out[f"if_{name}"] = IsolationForestDetector(random_state=seed).fit(Xt_if[train | val]).score_samples(Xt_if)
     return out
 
 
@@ -85,8 +150,8 @@ def _vae(X, train, val, seed, workdir, tag):
     return det.score_samples(X)
 
 
-def _load_case(seed: int, n_individuals: int, workdir: str):
-    """Synthetic panel, its schema, per-row anomaly types and the chronological split."""
+def _load_seed(seed: int, n_individuals: int, workdir: str):
+    """Synthetic panel, its hidden labels aligned to panel rows, and the chronological split."""
     res = generate_synthetic_panel(n_individuals=n_individuals, n_periods=16,
                                    out_path=os.path.join(workdir, f"d{seed}.csv"),
                                    ground_truth_path=os.path.join(workdir, f"g{seed}.parquet"), seed=seed)
@@ -98,24 +163,34 @@ def _load_case(seed: int, n_individuals: int, workdir: str):
         on=["entity_id", "period"], how="left")
     types = gt["anomaly_type"].fillna("none").to_numpy(dtype=object)
     split = chronological_split(df, time_col=schema.time_col, n_val_periods=2, n_test_periods=3, n_oot_periods=3)
-    return df, schema, types, split
+    ents = df[schema.entity_col].astype(str).to_numpy()
+    return df, schema, types, split, ents
 
 
-def _round_robin_arm(s_if, s_vae_std, oot, ents, types):
-    """Each model's own entity queue, alternated, at the IF queue's capacity k."""
+def _round_robin(s_if, s_vae_std, types, oot, ents):
+    """Each model's own entity queue, alternated, same capacity k (recall is entity-level)."""
     k = _entity_queue_rows(s_if, oot, ents)[1]
     full_if, _ = _entity_queue_rows(s_if, oot, ents, 0.0)
     full_vae, _ = _entity_queue_rows(s_vae_std, oot, ents, 0.0)
     chosen = set(round_robin_order([ents[r] for r in full_if], [ents[r] for r in full_vae])[:k])
-    rr_rows = [r for r in full_if if ents[r] in chosen]  # one row per entity; recall is entity-level
-    return chosen, {**_recall(rr_rows, types, oot, ents), "oot_pr_auc": float("nan")}
+    rr_rows = [r for r in full_if if ents[r] in chosen]
+    metrics = {**_recall(rr_rows, types, oot, ents), "oot_pr_auc": float("nan"), "oot_entity_pr_auc": float("nan")}
+    return metrics, chosen
+
+
+def _arm_metrics(arms, types, oot, ents):
+    y = (types != "none")
+    out = {}
+    for name, s in arms.items():
+        q, _k = _entity_queue_rows(s, oot, ents)
+        out[name] = {**_recall(q, types, oot, ents), "oot_pr_auc": float(average_precision_score(y[oot], s[oot])),
+                     "oot_entity_pr_auc": _entity_ap(s, y, oot, ents)}
+    return out
 
 
 def run_once(seed: int, n_individuals: int, workdir: str) -> dict:
-    df, schema, types, split = _load_case(seed, n_individuals, workdir)
+    df, schema, types, split, ents = _load_seed(seed, n_individuals, workdir)
     train, val, oot = split.train_mask, split.val_mask, split.oot_mask
-    ents = df[schema.entity_col].astype(str).to_numpy()
-
     X, _keys, names = fit_transform_panel(df, schema, fit_mask=train, numeric_transform="yeo-johnson",
                                           impute_numeric="zero", add_panel_features=False, random_state=seed)
     X = np.asarray(X, dtype=np.float32)
@@ -142,45 +217,79 @@ def run_once(seed: int, n_individuals: int, workdir: str) -> dict:
     for rule in FUSION_RULES:
         arms[f"fusion_{rule}"] = fuse_scores(p, rule)
         arms[f"fusion_std_{rule}"] = fuse_scores(p_std, rule)
-    y = (types != "none")
-    out = {}
-    for name, s in arms.items():
-        q, k = _entity_queue_rows(s, oot, ents)
-        out[name] = {**_recall(q, types, oot, ents), "oot_pr_auc": float(average_precision_score(y[oot], s[oot]))}
+    s_if_train = stack_det.score_samples(X_if)          # forest fitted on train only
+    cal_oos = ScoreCalibrator.fit({"iforest": s_if_train[val], "vae": s_vae_std[val]})
+    arms["fusion_std_mean_if_train"] = fuse_surprisals(
+        cal_oos.transform_surprisal({"iforest": s_if_train, "vae": s_vae_std}), "mean")
+    arms["robust_z_max"] = robust_z_max(X, train)
+    arms["ecod"] = ecod_scores(X, train)
+    arms.update(_if_transform_arms(df, schema, train, val, seed))
+    out = _arm_metrics(arms, types, oot, ents)
+    out["round_robin"], chosen = _round_robin(s_if, s_vae_std, types, oot, ents)
     k = _entity_queue_rows(s_if, oot, ents)[1]
-    chosen, out["round_robin"] = _round_robin_arm(s_if, s_vae_std, oot, ents, types)
     if_entities = {ents[r] for r in _entity_queue_rows(s_if, oot, ents)[0]}
     queues = {n: {ents[r] for r in _entity_queue_rows(s, oot, ents)[0]} for n, s in arms.items()}
     queues["round_robin"] = chosen
     overlap = {n: len(q & if_entities) / k for n, q in queues.items()}
-    return {"seed": seed, "queue_capacity": k, "arms": out, "share_of_if_queue_kept": overlap}
+    pop = _population(types, oot, ents)
+    blocks = {"test": split.test_mask, "oot": oot}
+    drift_null = {"in_sample_if": _exceedance({"iforest": s_if, "vae": s_vae_std}, val, blocks),
+                  "train_only_if": _exceedance({"iforest": s_if_train, "vae": s_vae_std}, val, blocks)}
+    return {"seed": seed, "queue_capacity": k, "chance_recall": chance_recall(k, pop["n_entities_oot"]),
+            "population": pop, "arms": out, "share_of_if_queue_kept": overlap,
+            "exceedance_above_val_p95": drift_null}
+
+
+REFERENCES = ("stacked_vae", "if_only", "ecod")
+
+
+def _per_seed(runs, metric):
+    """Per-arm list over seeds; arms without the metric (round robin has no score) are left out."""
+    vals = {arm: [r["arms"][arm][metric] for r in runs] for arm in runs[0]["arms"]}
+    return {arm: v for arm, v in vals.items() if np.isfinite(v).any()}
+
+
+def summarise(runs) -> pd.DataFrame:
+    """Mean per arm and metric, with the chance level and prevalence beside them."""
+    rows = []
+    for arm in runs[0]["arms"]:
+        vals = pd.DataFrame([r["arms"][arm] for r in runs])
+        rows.append({"arm": arm, **{c: vals[c].mean() for c in vals.columns},
+                     "all_types_sd": vals["all_types"].std(ddof=1),
+                     "keeps_if_queue": float(np.mean([r["share_of_if_queue_kept"].get(arm, np.nan) for r in runs]))})
+    table = pd.DataFrame(rows)
+    table["chance_recall"] = float(np.mean([r["chance_recall"] for r in runs]))
+    table["row_prevalence"] = float(np.mean([r["population"]["row_prevalence_oot"] for r in runs]))
+    table["entity_prevalence"] = float(np.mean([r["population"]["entity_prevalence_oot"] for r in runs]))
+    return table
 
 
 def main(argv=None) -> None:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--seeds", type=int, default=3)
+    ap.add_argument("--seed-start", type=int, default=1,
+                    help="first seed; use seeds never used to choose a default for confirmation (e.g. 101)")
     ap.add_argument("--n-individuals", type=int, default=2000)
     ap.add_argument("--out", default=".")
     args = ap.parse_args(argv)
     with tempfile.TemporaryDirectory() as tmp:
-        runs = [run_once(s, args.n_individuals, tmp) for s in range(1, args.seeds + 1)]
-    paired = {arm: [r["arms"][arm]["all_types"] - r["arms"]["stacked_vae"]["all_types"] for r in runs]
-              for arm in runs[0]["arms"]}
-    rows = []
-    for arm in runs[0]["arms"]:
-        vals = pd.DataFrame([r["arms"][arm] for r in runs])
-        rows.append({"arm": arm, **{f"{c}": vals[c].mean() for c in vals.columns},
-                     "all_types_sd": vals["all_types"].std(ddof=1),
-                     "vs_stacked_mean": float(np.mean(paired[arm])),
-                     "vs_stacked_wins": f"{sum(d > 0 for d in paired[arm])}/{len(runs)}",
-                     "keeps_if_queue": float(np.mean([r["share_of_if_queue_kept"].get(arm, np.nan) for r in runs]))})
-    table = pd.DataFrame(rows)
-    pd.set_option("display.width", 220)
+        runs = [run_once(s, args.n_individuals, tmp) for s in range(args.seed_start, args.seed_start + args.seeds)]
+    table = summarise(runs)
+    tests = {ref: {metric: {a: c.as_dict() for a, c in compare_family(_per_seed(runs, metric), ref).items()}
+                   for metric in ("all_types", "macro_types", "oot_entity_pr_auc")}
+             for ref in REFERENCES}
+    pd.set_option("display.width", 240)
     print(table.round(3).to_string(index=False))
+    for ref in REFERENCES:
+        print(f"\nPaired vs {ref} (all_types recall; 95% CI; Wilcoxon p Holm-adjusted over {len(tests[ref]['all_types'])} arms)")
+        for arm, c in tests[ref]["all_types"].items():
+            print(f"  {arm:26s} {c['mean_diff']:+.3f} [{c['ci_low']:+.3f}, {c['ci_high']:+.3f}] "
+                  f"W/T/L {c['wins']}/{c['ties']}/{c['losses']}  p_holm={c['p_holm']:.3f}")
     os.makedirs(args.out, exist_ok=True)
-    with open(os.path.join(args.out, "score_fusion_benchmark.json"), "w", encoding="utf-8") as fh:
-        json.dump({"args": vars(args), "runs": runs, "summary": table.to_dict("records")}, fh, indent=2,
-                  default=float)
+    name = f"score_fusion_benchmark_seeds{args.seed_start}-{args.seed_start + args.seeds - 1}.json"
+    with open(os.path.join(args.out, name), "w", encoding="utf-8") as fh:
+        json.dump({"args": vars(args), "runs": runs, "summary": table.to_dict("records"), "paired_tests": tests},
+                  fh, indent=2, default=float)
 
 
 if __name__ == "__main__":

@@ -155,6 +155,8 @@ def test_cli_flags_reach_the_config():
 
     cfg = config_from_args(build_arg_parser().parse_args(["--quick", "--fusion-rule", "fisher"]))
     assert cfg.score_fusion is True and cfg.fusion_rule == "fisher"
+    cfg = config_from_args(build_arg_parser().parse_args(["--quick", "--fusion-rule", "cauchy"]))
+    assert cfg.fusion_rule == "cauchy"
     cfg = config_from_args(build_arg_parser().parse_args(["--quick", "--stack-iforest-into-vae"]))
     assert cfg.score_fusion is False and cfg.deliverable_models == ("vae",)
 
@@ -213,3 +215,32 @@ def test_drift_alarm_names_the_saturated_detector_and_stays_quiet_without_drift(
         assert shares["iforest"] == pytest.approx(0.05, abs=0.02)
         assert ("vae puts" in caplog.text) is expect_alarm
         assert (shares["vae"] > 0.15) is expect_alarm
+
+
+def _correlated_surprisals(rho, n=200_000, seed=3):
+    from scipy.stats import norm
+
+    g = np.random.default_rng(seed).multivariate_normal([0, 0], [[1, rho], [rho, 1]], n)
+    q = norm.sf(g)                                   # uniform tail p-values, correlated
+    return {"iforest": -np.log(q[:, 0]), "vae": -np.log(q[:, 1])}
+
+
+@pytest.mark.parametrize("rho", [0.0, 0.9])
+def test_only_the_cauchy_rule_keeps_its_tail_calibrated_when_detectors_are_correlated(rho):
+    """Null rows: the share above surprisal 4.6 should be 1%. Fisher assumes
+    independent detectors and overshoots (5.6% at rho 0, ~9.6% at 0.9);
+    Cauchy combination (Liu & Xie 2020) holds under any dependence."""
+    z = _correlated_surprisals(rho)
+    tail = {r: float(np.mean(fuse_surprisals(z, r) > np.log(100))) for r in ("cauchy", "fisher")}
+    assert 0.008 < tail["cauchy"] < 0.0125, tail
+    assert tail["fisher"] > 0.04, tail
+
+
+def test_cauchy_rule_orders_extreme_rows_and_is_continuous_at_its_log_switch():
+    far = fuse_surprisals({"iforest": np.array([700.0, 800.0, 5000.0]), "vae": np.ones(3)}, "cauchy")
+    assert np.isfinite(far).all() and far[0] < far[1] < far[2]
+    edge = np.array([30.0 - 1e-9, 30.0 + 1e-9])          # either side of the exact/log-space switch
+    both = fuse_surprisals({"iforest": edge, "vae": np.full(2, 2.0)}, "cauchy")
+    assert abs(both[1] - both[0]) < 1e-6
+    grid = np.linspace(0.01, 40, 4001)
+    assert np.all(np.diff(fuse_surprisals({"iforest": grid, "vae": np.full_like(grid, 3.0)}, "cauchy")) > 0)

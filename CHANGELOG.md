@@ -11,6 +11,28 @@ the later one says so, but earlier numbers are not deleted.
 
 ---
 
+## 2026-11-30 — Fusion red team: real-data benchmark, Cauchy rule, calibration claim, report layout
+
+* **Default rule is now `cauchy`** (the user's decision on the evidence table in
+  `docs/score_fusion.md`). **Every run re-checks the rule on its own data**
+  (`fusion_rule_review.{json,md}`): label-free diagnostics always, and with
+  reviewed labels authorised by gate 4.5 a paired entity-bootstrap comparison
+  of every rule and each single detector. It recommends `keep`, `switch_rule`
+  or `disable_fusion` with its numbers and never switches silently.
+
+* **Real public data.** `tools/public_dataset_benchmark.py` runs the repo's detectors
+  on 11 ADBench Classical datasets (including the Kaggle credit-card fraud set) × 3
+  seeds. The forest alone beats every fusion rule (PR-AUC 0.494 vs `mean` 0.349,
+  `cauchy` 0.410; Holm-adjusted Wilcoxon p ≤ 2e-5). Every rule beats the VAE
+  alone, and `mean` is the weakest rule. Details and caveats are in
+  `docs/score_fusion.md`. The default is unchanged pending a decision.
+* **Calibration claim corrected.** "Fused 4.6 = 1% tail" was false for mean/max/fisher
+  (0.02–9.6% depending on correlation). The new `--fusion-rule cauchy` (Liu & Xie 2020)
+  stays at 1.01–1.07% for correlations 0–0.99.
+* **Report.** Jump-nav links to chapters that did not render are dropped. Grids no
+  longer overflow a 390 px screen. `tools/live_page_check.cjs` walks any generated
+  page and fails on dead anchors, overflow, unlabeled buttons or page errors.
+
 ## 2026-11-30 — Analyst dashboard UX for fusion runs; review ledger and issue wiki
 
 * **Fusion runs showed no explanations.** In fusion mode only the fused

@@ -129,8 +129,13 @@ def _id_text(value) -> str:
 
 
 def sensitive_columns(df: pd.DataFrame, declared: Iterable[str]) -> list:
-    """Declared identifier columns present in ``df`` plus any column whose name looks like one."""
-    named = [c for c in df.columns if SENSITIVE_NAME.search(str(c))]
+    """Declared identifier columns present in ``df`` plus non-float columns named like one.
+
+    Float columns are left out of the name heuristic: ``account_balance`` is a measurement,
+    not an identifier, and hashing its values would only blur the report.
+    """
+    named = [c for c in df.columns
+             if SENSITIVE_NAME.search(str(c)) and not pd.api.types.is_float_dtype(df[c])]
     return list(dict.fromkeys([c for c in declared if c and c in df.columns] + named))
 
 

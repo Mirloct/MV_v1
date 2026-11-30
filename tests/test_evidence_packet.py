@@ -87,8 +87,9 @@ def test_short_numbers_are_not_identifiers():
 
 
 def test_sensitive_columns_adds_columns_named_like_identifiers():
-    df = pd.DataFrame(columns=["ent", "nombre_cliente", "monto", "email"])
-    assert ep.sensitive_columns(df, ["ent", "absent"]) == ["ent", "nombre_cliente", "email"]
+    df = pd.DataFrame({"ent": [1], "nombre_cliente": ["Ana"], "monto": [2.0], "email": ["a@b.pe"],
+                       "account_balance": [10.5], "dni": [12345678]})
+    assert ep.sensitive_columns(df, ["ent", "absent"]) == ["ent", "nombre_cliente", "email", "dni"]
 
 
 def test_build_copies_only_the_allowlist_and_leaves_no_identifier(tmp_path):

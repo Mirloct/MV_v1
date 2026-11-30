@@ -12,6 +12,11 @@ data:
   # no hace falta repetirla). Un nombre SOLO aquí queda fuera del modelo pero
   # NO se muestra en la tarjeta del dashboard. Nombre ausente del panel: solo avisa.
   identification_columns: [despuestocolaboradoragrupado, numedad, codmatricula]
+  # Llaves del panel. Vacío = se infieren por nombre (codmes/period/date/time y
+  # codclavepartycli/entity/id). Si dos columnas califican igual, la corrida se
+  # detiene y pide declararla aquí. Declarada y ausente del panel: se detiene.
+  # time_column: codmes
+  # entity_column: codclavepartycli
 
 diagnostic:
   # Corre el capítulo "Diagnóstico cruzado IF-VAE" (false lo omite).

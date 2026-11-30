@@ -218,6 +218,8 @@ CONFIG_KEYS: dict[str, tuple[str, Callable[[Any], Any]]] = {
     "dashboard.identity_columns": ("analyst_identity_columns", _strings),
     "dashboard.review_percentile": ("analyst_review_percentile", _percentile),
     "data.identification_columns": ("identification_columns", _strings),
+    "data.time_column": ("time_column", _text),
+    "data.entity_column": ("entity_column", _text),
     "output.oot_min_percentile": ("oot_min_percentile", _percentile),
     # -- Section 9 experiments (src/evaluation/ifvae_experiments.py) ------------
     "experiments.families": ("diagnostic_experiment_families", _families),

@@ -17,6 +17,7 @@ holds even when the pipeline stops.
 
 from __future__ import annotations
 
+import warnings
 from typing import Any, Optional
 
 import numpy as np
@@ -97,6 +98,111 @@ def _warn(name: str, category: str, definition: str, expected: str, observed: An
 # --------------------------------------------------------------------------- #
 # Panel-level gate: schema, data quality, temporal integrity, person overlap. #
 # --------------------------------------------------------------------------- #
+_PERIOD_FORMATS = (None, "%Y%m", "%Y%m%d")
+
+
+def unparseable_periods(series: pd.Series) -> tuple[int, list]:
+    """Values no single period format can parse, counted under the best format.
+
+    One malformed value used to make the whole column fall back to free inference,
+    so the stop reported every row as unparseable (240/240 for 3 bad values) and
+    gave no example; this counts and names only the values that are really bad.
+    """
+    if pd.api.types.is_datetime64_any_dtype(series):
+        return int(series.isna().sum()), ["NaT"] if series.isna().any() else []
+    text = series.astype("string").str.strip().str.replace(r"\.0$", "", regex=True)
+    best = None
+    for fmt in _PERIOD_FORMATS:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", UserWarning)
+            parsed = pd.to_datetime(text, format=fmt, errors="coerce")
+        bad = parsed.isna() & text.notna()
+        if best is None or bad.sum() < best.sum():
+            best = bad
+    bad = best | series.isna()
+    return int(bad.sum()), [str(v) for v in series[bad].astype(str).unique()[:3]]
+
+
+#: Parsed periods outside this window are almost certainly not calendar periods:
+#: a day count or amount read as epoch nanoseconds lands in 1970.
+_PLAUSIBLE_PERIOD_YEARS = (1980, 2100)
+
+
+def _check_null_keys(df: pd.DataFrame, entity_col: str, time_col: str) -> None:
+    nulls = {c: int(df[c].isna().sum()) for c in (entity_col, time_col)}
+    if any(nulls.values()):
+        raise SchemaAssumptionError(
+            f"Panel keys have missing values {nulls}. A row without an entity or a period "
+            f"cannot be placed in the chronological split or deduplicated per person. Fix "
+            f"the extract, or drop those rows upstream and record why.",
+            check="schema.no_null_keys", observed=nulls)
+
+
+def _check_time_key_is_calendar(df: pd.DataFrame, time_col: str) -> None:
+    parsed = pd.to_datetime(df[time_col], errors="coerce").dropna()
+    if parsed.empty:
+        return
+    low, high = _PLAUSIBLE_PERIOD_YEARS
+    years = (int(parsed.min().year), int(parsed.max().year))
+    if years[0] < low or years[1] > high:
+        raise SchemaAssumptionError(
+            f"Time key {time_col!r} parses to years {years[0]}-{years[1]}, outside "
+            f"{low}-{high}: it is probably a count or an amount, not a period (e.g. a new "
+            f"column whose name contains 'period'/'date'/'time'). Declare the real one as "
+            f"data.time_column in configs/pipeline.yaml.",
+            check="schema.time_key_is_calendar",
+            observed={"column": time_col, "min_year": years[0], "max_year": years[1]})
+
+
+def _check_entity_key_repeats(df: pd.DataFrame, entity_col: str, time_col: str) -> None:
+    n_periods = int(df[time_col].nunique())
+    if n_periods < 2:
+        return
+    periods_per_entity = df.groupby(entity_col, sort=False)[time_col].nunique()
+    median = float(periods_per_entity.median())
+    if median < 2:
+        raise SchemaAssumptionError(
+            f"Entity key {entity_col!r} looks like a per-row value, not a person: across "
+            f"{n_periods} periods, the median entity appears in {median:g} period(s). Panel "
+            f"history, lags and the per-person queue would all be wrong. Declare the real "
+            f"key as data.entity_column in configs/pipeline.yaml.",
+            check="schema.entity_key_repeats",
+            observed={"column": entity_col, "n_periods": n_periods,
+                      "median_periods_per_entity": median, "n_entities": int(len(periods_per_entity))})
+
+
+def _warn_period_gaps(df: pd.DataFrame, time_col: str) -> None:
+    parsed = pd.to_datetime(df[time_col], errors="coerce").dropna()
+    if parsed.empty or not (parsed.dt.day == 1).all():
+        return  # only monthly (first-of-month) panels have a known expected calendar
+    present = set(parsed.dt.to_period("M").unique())
+    expected = pd.period_range(min(present), max(present), freq="M")
+    missing = [str(p) for p in expected if p not in present]
+    if missing:
+        _warn("schema.no_period_gaps", "data",
+              "Months missing inside the panel's date range.",
+              "every month between the first and last period is present",
+              {"missing_months": missing},
+              action="A missing month shifts lags and the val/test/OOT month counts. Confirm "
+                     "the extract is complete before trusting the split.")
+    else:
+        _ok("schema.no_period_gaps", "data", "No month missing inside the date range.",
+            "every month present", {"n_months": len(expected)})
+
+
+def validate_key_plausibility(df: pd.DataFrame, entity_col: str, time_col: str) -> None:
+    """Stop when the resolved keys cannot be the panel's real keys (source drift guard).
+
+    Each check targets a silent failure measured on 2026-11-30 by injecting drift into
+    a valid panel: null keys reported as "duplicates", a day-count column taken as the
+    time key, a per-row amount taken as the entity key, and a missing month.
+    """
+    _check_null_keys(df, entity_col, time_col)
+    _check_time_key_is_calendar(df, time_col)
+    _check_entity_key_repeats(df, entity_col, time_col)
+    _warn_period_gaps(df, time_col)
+
+
 def validate_panel(
     df: pd.DataFrame,
     entity_col: Optional[str],
@@ -123,16 +229,18 @@ def validate_panel(
         )
 
     if time_col in df.columns:
-        n_nat = int(pd.isna(pd.to_datetime(df[time_col], errors="coerce")).sum())
+        n_nat, examples = unparseable_periods(df[time_col])
         if n_nat > 0:
             raise TemporalSplitAssumptionError(
                 f"Column {time_col!r} has {n_nat} value(s) that do not parse as a "
-                f"date/period out of {len(df)} rows. A chronological split cannot "
-                f"order rows it cannot parse.",
+                f"date/period out of {len(df)} rows (e.g. {examples}). A chronological "
+                f"split cannot order rows it cannot parse.",
                 check="temporal.parseable",
-                observed={"column": time_col, "n_unparseable": n_nat, "n_rows": len(df)},
+                observed={"column": time_col, "n_unparseable": n_nat, "n_rows": len(df),
+                          "examples": examples},
             )
 
+    validate_key_plausibility(df, entity_col, time_col)
     dup_mask = df.duplicated(subset=[entity_col, time_col], keep=False)
     n_dup = int(dup_mask.sum())
     if n_dup > 0:

@@ -31,6 +31,29 @@ cambios.
 
 ## 1. Presupuesto de tuneo: por qué IF y VAE no llevan el mismo número
 
+> **Corrección 2026-11-30 (verificada contra el código en `9b5274f`).** Partes de
+> §1.1–§1.3 describen un estado anterior. Lo vigente:
+>
+> * `epochs` **ya no es un hiperparámetro de búsqueda**: cada trial usa
+>   `epochs=max_epochs` y decide el *early stopping* por época
+>   (`tune_vae.objective`, `src/models/vae.py`). §1.3 explica la lógica histórica.
+> * `max_epochs` tiene tope duro **15** en todos los presets
+>   (`_enforce_model_training_contract`, `main.py`); `--full` ya no da 30.
+> * `kl_anneal_epochs = 3` y `early_stopping_patience = 3` (no 10):
+>   `_DEFAULT_KL_ANNEAL_EPOCHS`/`_DEFAULT_PATIENCE` en `vae.py` y el contrato de
+>   `main.py`. *Trade-off:* rampa KL corta (Bowman et al. 2016 usan rampas
+>   largas) compensada por el guard de colapso posterior (unidades activas,
+>   Burda et al. 2016) que excluye trials colapsados.
+> * El objetivo por defecto del VAE es la **−ELBO a beta=1 en los meses de
+>   validación** (no `recon_p50`, que sigue disponible pero no lo usa `main.py`).
+> * El refit final del VAE entrena **solo con train** (validación = early
+>   stopping); el del Isolation Forest usa **train+validación**. El umbral se
+>   calibra con validación en ambos: para el bosque esas filas son *in-sample*.
+>   Medido en el panel sintético (ψ=256…30 000): el sesgo resultante en la tasa
+>   de alertas de test es ≤0,15 pp y de signo inconsistente, mientras que la
+>   **deriva temporal** validación→test baja la tasa realizada a 0,6–0,8 % para
+>   un objetivo de 1 %. Ver `docs/modeling_review_2026-11-30.md` (R-08).
+
 ### 1.1 Los números que usa el proyecto
 
 Definidos en los presets de `main.py`:

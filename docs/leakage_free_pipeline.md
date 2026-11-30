@@ -148,6 +148,16 @@ distribution *shape* and share one matrix. See `CONTEXT.md`.
 
 ## Phase 4 — Optuna without random folds
 
+> **Correction 2026-11-30 (checked against the code at `9b5274f`).** The
+> Isolation Forest table below is historical. Current search: `max_samples` an
+> absolute integer in [1 024, 32 768] (log, capped at the fit rows) and
+> `max_features` in [0.5, 1.0], Sobol QMC with ψ anchors; `n_estimators` fixed
+> at 300, `bootstrap=False`, `contamination=0.005` fixed (operating point
+> only). Label-free objective: `tail_separation` (not `rank_agreement`), with
+> replicated 1-SE selection against the paper default ψ=256. VAE: the
+> objective is the β=1 negative ELBO on the validation months; `epochs` is not
+> searched (early stopping, patience 3, KL ramp 3, max 15 epochs).
+
 **Where:** `src/models/iforest.py::tune_iforest`, `src/models/vae.py::tune_vae`,
 both taking `valid_mask`.
 
@@ -230,8 +240,12 @@ PR-AUC are never pooled with trials scored on a separation proxy.
 
 ## Phase 5 — Final training
 
-Both `tune_*` functions refit the winning configuration on the full model-facing
-block (train + validation) before saving. The split exists to make model
+The Isolation Forest refits the winning configuration on the full model-facing
+block (train + validation) before saving. **The VAE does not** (correction
+2026-11-30): its refit trains on train only and uses the validation months for
+early stopping, so its validation scores are out-of-sample while the forest's are
+in-sample. The threshold-calibration consequence was measured and found
+negligible next to temporal drift — see `docs/modeling_review_2026-11-30.md` (R-08). The split exists to make model
 *selection* honest, not to throw away data once selected.
 
 ---

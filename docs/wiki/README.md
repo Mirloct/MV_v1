@@ -11,6 +11,9 @@ Este directorio es el log solicitado; no necesita una extensión `.wiki` especia
 - [Registro de discrepancias y soluciones](issue-log.md).
 - [Plan y punto de reanudación](../ai_triage_task_ledger.md).
 - [Evidencia de validación](../ai_triage_validation.md).
+- [Flujo ML → agentes y capítulo Copilot Studio](../execution_ml_agents_copilot.md).
+- [Inventario de 32 familias de estados](../state_machine_inventory.md).
+- [Revisión, rondas adversariales y reanudación](../state_machine_review_2026-11-29.md).
 - Historial general: `CHANGELOG.md`; contratos actuales: `CONTEXT.md` y `AGENTS.md`.
 
 Cada agente debe leer esos contratos, consultar el último ledger y declarar archivos

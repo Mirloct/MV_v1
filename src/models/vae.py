@@ -46,7 +46,7 @@ Data sources / inputs: preprocessed dense/CSR feature matrices, optional
 reviewed labels and temporal validation masks; writes PyTorch checkpoints,
 Optuna SQLite, YAML and detector artifacts under configured paths.
 Created: 2026-08-22
-Last modified: 2026-09-26
+Last modified: 2026-11-29
 Changelog:
 - 2026-09-25: Hashed complete training data/label masks, preserved early-stop
   resume state, ignored unknown labels, corrected label-free direction, and
@@ -54,6 +54,8 @@ Changelog:
 - 2026-09-26: Fixed the non-tunable training schedule (15-epoch cap, 3-epoch
   KL warmup, plateau patience 3 at 0.5% relative improvement), removed epochs
   from Optuna, and persisted the actual training outcome.
+- 2026-11-29: Bound latest/best checkpoint pairs to exact best-file bytes and
+  training provenance; quarantine legacy pairs and fail closed on invalid best.
 """
 
 from __future__ import annotations
@@ -638,6 +640,10 @@ class VAEDetector:
         ``fit``. If the checkpoint is already at/after ``epochs``, training is
         skipped and only the best weights are restored.
 
+        Latest checkpoints bind the exact best file by SHA-256. Legacy pairs
+        restart through quarantine; missing, corrupt or foreign best files
+        fail with a retraining remedy instead of returning unrelated weights.
+
         The internal ``torch.load`` calls pass ``weights_only=False`` on
         purpose: PyTorch >= 2.6 defaults ``weights_only=True``, which refuses to
         unpickle the config dict and numpy RNG state stored in these trusted
@@ -718,6 +724,7 @@ class VAEDetector:
         self.best_epoch_ = None
         self.epochs_trained_ = 0
         self.stopped_early_ = False
+        self.best_checkpoint_sha256_ = None
 
         # -- resume from a compatible checkpoint ---------------------------- #
         if resume and os.path.isfile(ckpt_path):
@@ -738,6 +745,7 @@ class VAEDetector:
                     self.best_val_elbo_ = float(ckpt.get("best_val_elbo", float("inf")))
                     self.history_ = list(ckpt.get("history", []))
                     self.best_epoch_ = ckpt.get("best_epoch")
+                    self.best_checkpoint_sha256_ = ckpt.get("best_checkpoint_sha256")
                     self.epochs_trained_ = len(self.history_)
                     epochs_without_improvement = int(ckpt.get("epochs_without_improvement", 0))
                     self._restore_rng_state(ckpt.get("rng_state"))
@@ -953,7 +961,11 @@ class VAEDetector:
         Checkpoints written before these keys existed lack them and therefore
         start fresh.
         """
-        cfg = ckpt.get("config", {})
+        if not isinstance(ckpt, dict) or ckpt.get("checkpoint_version") != 2:
+            return False
+        cfg = ckpt.get("config")
+        if not isinstance(cfg, dict):
+            return False
         keys = ["input_dim", "latent_dim", "hidden_dim", "n_layers", "hidden_dims",
                 "dropout", "activation", "beta", "lr", "optimizer", "batch_size",
                 "weight_decay", "score_kl_weight", "kl_anneal_epochs", "random_state",
@@ -967,6 +979,8 @@ class VAEDetector:
 
     def _save_state(self, path: str, epoch: int, optimizer: torch.optim.Optimizer) -> None:
         payload = {
+            "checkpoint_version": 2,
+            "best_checkpoint_sha256": self.best_checkpoint_sha256_,
             "epoch": int(epoch),
             "best_val_loss": float(self.best_val_loss_),
             "best_val_elbo": float(self.best_val_elbo_),
@@ -989,6 +1003,8 @@ class VAEDetector:
         tmp = path + ".tmp"
         torch.save(payload, tmp)
         atomic_replace(tmp, path)  # atomic swap, Windows-lock-safe
+        if os.path.basename(path) == "best_model.pth":
+            self.best_checkpoint_sha256_ = _checkpoint_sha256(path)
 
     @staticmethod
     def _restore_rng_state(rng_state: Optional[dict]) -> None:
@@ -1007,16 +1023,32 @@ class VAEDetector:
             pass
 
     def _restore_best(self, best_path: str, log) -> None:
-        if os.path.isfile(best_path):
-            try:
-                best = torch.load(best_path, map_location=self.device, weights_only=False)
-                self.model_.load_state_dict(best["model_state_dict"])
-                self.best_val_loss_ = float(best.get("best_val_loss", self.best_val_loss_))
-                self.best_val_elbo_ = float(best.get("best_val_elbo", self.best_val_elbo_))
-                log.info("Restored best VAE weights (val_loss=%.6f) from %s.",
-                         self.best_val_loss_, best_path)
-            except Exception as exc:  # pragma: no cover
-                log.warning("Could not restore best weights from %s (%s).", best_path, exc)
+        try:
+            best = self._verified_best_checkpoint(best_path)
+            with torch.random.fork_rng(devices=[]):
+                candidate = self._build_model(self.input_dim_)
+            candidate.load_state_dict(best["model_state_dict"])
+        except Exception as exc:
+            raise RuntimeError(
+                f"VAE best checkpoint recovery failed at {best_path}: {exc}. "
+                "Retrain with resume=False in a fresh checkpoint directory; "
+                "preserve the current pair for investigation."
+            ) from exc
+        self.model_ = candidate.eval()
+        log.info("Restored best VAE weights (val_loss=%.6f) from %s.",
+                 self.best_val_loss_, best_path)
+
+    def _verified_best_checkpoint(self, best_path: str) -> dict:
+        if _checkpoint_sha256(best_path) != self.best_checkpoint_sha256_:
+            raise ValueError("best-file SHA-256 does not match the latest training state")
+        best = torch.load(best_path, map_location=self.device, weights_only=False)
+        if not self._checkpoint_compatible(best):
+            raise ValueError("best-file config, matrix, split or architecture is incompatible")
+        recorded = (best.get("best_epoch"), best.get("best_val_loss"), best.get("best_val_elbo"))
+        expected = (self.best_epoch_, self.best_val_loss_, self.best_val_elbo_)
+        if recorded != expected or best.get("epoch") != self.best_epoch_ - 1:
+            raise ValueError("best-file epoch or objective differs from the latest training state")
+        return best
 
     def _evaluate(
         self, val_tensor: Optional[torch.Tensor]
@@ -1430,6 +1462,14 @@ class VAEDetector:
 # --------------------------------------------------------------------------- #
 # Optuna tuning helpers                                                        #
 # --------------------------------------------------------------------------- #
+def _checkpoint_sha256(path: str) -> str:
+    digest = hashlib.sha256()
+    with open(path, "rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
 def _quarantine(path: str, tag: str) -> Optional[str]:
     """Rename ``path`` to ``<path>.incompatible-<tag>`` (replacing an older one); ``None`` if absent."""
     if not os.path.isfile(path):

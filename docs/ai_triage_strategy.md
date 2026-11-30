@@ -219,6 +219,13 @@ una respuesta válida que selecciona cero produce una cola vacía válida, sin f
 Con cero candidatos,
 se acepta una respuesta vacía; con candidatos, una respuesta vacía falla.
 
+El destino operativo exige la corrida vigente en `agent_triage/active_run.json`,
+registrada por main sólo al finalizar satisfactoriamente. Replays históricos usan
+`--out` separado y no reemplazan la página actual; si falta el registro ejecutar
+main una vez. Un rechazo conocido de corrida vieja conserva la página actual.
+Para comandos completos y configuración especializada del tenant, consultar
+[flujo ML → agentes y Copilot Studio](execution_ml_agents_copilot.md).
+
 ## Estados, repetición y sincronización futura
 
 ```mermaid

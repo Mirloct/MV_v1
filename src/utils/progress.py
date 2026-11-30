@@ -19,6 +19,11 @@ that does both jobs:
 Instrumentation only: iterating a :class:`Bar` yields exactly the items given.
 The diagnostic suite has its own standalone twin (``ifvae_diag.progress``); it
 must not import from ``src/``, so the two are kept separate on purpose.
+
+Data sources / inputs: loop counters and terminal/observability progress observers.
+Created: 2026-09-23
+Last modified: 2026-11-29
+Changelog: 2026-11-29 — closed progress is terminal; late updates cannot reopen it.
 """
 
 from __future__ import annotations
@@ -107,6 +112,8 @@ class Bar:
 
     # -- tqdm-compatible surface --------------------------------------------- #
     def update(self, n: int = 1) -> None:
+        if self._closed:
+            return
         self.n += n
         if self._tqdm is not None:
             self._tqdm.update(n)
@@ -114,6 +121,8 @@ class Bar:
 
     def set_postfix_str(self, text: str) -> None:
         """Name what is in flight / the latest figure (shown after the bar)."""
+        if self._closed:
+            return
         self.current = text
         if self._tqdm is not None:
             self._tqdm.set_postfix_str(text)

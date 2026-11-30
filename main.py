@@ -20,6 +20,7 @@ reporting context under the project artifact tree.
 Created: 2026-08-22
 Last modified: 2026-11-29
 Changelog:
+- 2026-11-29: Bind publication to the successful current run; latent acceptance uses in-time evidence.
 - 2026-11-29: P95 agent packages; operational dashboard awaits validated selections.
 - 2026-11-26: Raised the Excel control default to P95; analyst queue stays P99.
 - 2026-11-25: Reconciled the report headline with the actual detector union
@@ -40,6 +41,7 @@ import time
 import warnings
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
+from functools import wraps
 from typing import Optional
 
 import numpy as np
@@ -757,7 +759,25 @@ def _model_metrics(supervised, labels, scores, oot_mask, X, label_types=None) ->
 # --------------------------------------------------------------------------- #
 # Pipeline                                                                    #
 # --------------------------------------------------------------------------- #
+def _finalize_failed_pipeline(function):
+    """Release this call's run on API and CLI failures while preserving parent contexts."""
+    @wraps(function)
+    def wrapped(config):
+        previous = observability.current_run()
+        try:
+            return function(config)
+        except BaseException as exc:
+            console_ui.stop_dashboard()
+            current = observability.current_run()
+            if current is not None and current is not previous:
+                status = "cancelled" if isinstance(exc, KeyboardInterrupt) else "failed"
+                _close_run_as(status, f"{type(exc).__name__}: {exc}", config.live_view)
+            raise
+    return wrapped
+
+
 @serialized_artifacts
+@_finalize_failed_pipeline
 def run_pipeline(config: PipelineConfig) -> dict:
     """Run the full anomaly-detection pipeline end to end.
 
@@ -815,7 +835,9 @@ def run_pipeline(config: PipelineConfig) -> dict:
     logger.info("Run ID: %s (config_hash=%s) -- structured events: %s",
                 ctx.run_id, ctx.config_hash, ctx.events_path)
     from src.reporting.triaged_dashboard import write_pending_dashboard
+    from src.reporting.publication_state import begin_publication_run, register_agent_package
 
+    begin_publication_run(ctx.run_id)
     write_pending_dashboard(os.path.join(REPORTS_DIR, "agent_triage", ctx.run_id, "cases.json"))
     observability.check(
         name="reproducibility.seed_recorded", category="reproducibility",
@@ -1720,8 +1742,9 @@ def run_pipeline(config: PipelineConfig) -> dict:
         # is flagged before its scores are used for the Excel deliverable.
         try:
             from src.models import collapse_verdict
+            from src.evaluation.model_acceptance import measure_training_health
 
-            latent_diag = vae_detector.latent_diagnostics(X_vae)
+            latent_diag = measure_training_health(vae_detector, X_vae, in_mask)
             verdict = collapse_verdict(latent_diag)
             model_latent_diagnostics["vae"] = {**latent_diag, **verdict}
             logger.info(
@@ -1751,11 +1774,12 @@ def run_pipeline(config: PipelineConfig) -> dict:
                                "trusting its OOT queue.",
                 evidence="src/models/vae.py::latent_diagnostics",
             )
-        except Exception as exc:  # noqa: BLE001 - a diagnostic must not break the run
-            logger.warning("VAE latent diagnostics failed (%s); continuing.", exc)
+        except Exception as exc:  # noqa: BLE001 - acceptance below rejects unknown health
+            verdict = {}
+            logger.warning("VAE latent acceptance diagnostics failed (%s); publication will be blocked.", exc)
 
-    from src.evaluation.model_acceptance import require_acceptable_health
-    require_acceptable_health(verdict)
+        from src.evaluation.model_acceptance import require_acceptable_health
+        require_acceptable_health(verdict)
     save_if_training(config.reuse_trained, reuse_path, reuse_fingerprint, reuse_models)
 
     # -- Phases 8-10 per model: evaluation, OOT export, interpretability ---- #
@@ -2690,6 +2714,7 @@ def run_pipeline(config: PipelineConfig) -> dict:
     summary = "\n".join(summary_lines)
     logger.info("Final summary:\n%s", summary)
     print(summary)
+    register_agent_package(agent_package["cases_json"])
     health_summary = observability.end_run(ctx, status="success")
     if health_summary["failed_checks"]:
         logger.warning(
@@ -3417,11 +3442,8 @@ def main(argv: Optional[list] = None) -> None:
         _close_run_as("cancelled", "KeyboardInterrupt: cancelled by user", config.live_view)
         raise SystemExit(130)  # 128 + SIGINT, the conventional shell exit code
     except Exception as exc:
-        # `run_pipeline` has no top-level try/except of its own (it is a long,
-        # already-tested linear sequence of phases; wrapping it would mean
-        # re-indenting the whole function for no behavioral gain). Catching
-        # here instead closes the run's structured event stream with
-        # status="failed" before re-raising.
+        # The API wrapper already closes its own run. Keep this defensive call
+        # for CLI setup failures; closure is idempotent and never reopens a run.
         console_ui.stop_dashboard()
         _close_run_as("failed", f"{type(exc).__name__}: {exc}", config.live_view)
         raise

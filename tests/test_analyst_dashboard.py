@@ -7,6 +7,7 @@ Changelog:
 - 2026-11-29: Explicitly opt into nonoperational legacy fixtures; default is pending.
 - 2026-11-22: Rebased the official review-union assertions from P95 to P99.
 - 2026-11-25: Exercise raw-score quantiles and executable browser case-state regressions.
+- 2026-11-29: Characterize operational browser replay, status search and responsive flows.
 """
 
 from __future__ import annotations
@@ -27,7 +28,7 @@ from src.reporting.analyst_dashboard import build_analyst_dashboard
 
 
 class AnalystDashboardTests(unittest.TestCase):
-    def _build(self, history_text=None) -> str:
+    def _build(self, history_text=None, agent_selection=None) -> str:
         schema = PanelSchema(time_col="period", entity_col="customer_id", target_col=None)
         if_table = pd.DataFrame({
             # Explanation input is intentionally broader than IF's own export:
@@ -69,6 +70,7 @@ class AnalystDashboardTests(unittest.TestCase):
                 {"only-vae": ["2026-09"], "both": ["2026-09"]},
                 n_total_oot=104,
                 technical_legacy=True,
+                agent_selection=agent_selection,
                 out_path=str(out),
                 model_tables={"iforest": if_table, "vae": vae_table},
                 months_present_by_model={
@@ -295,11 +297,12 @@ const elements = new Map(), frames = new Map(), listeners = {};
 let nextFrame = 0, stored = input.stored, downloaded = null;
 function element() {
   return {textContent:'', value:'', style:{}, dataset:{}, disabled:false,
-    classList:{toggle(){}, add(){}, remove(){}}, setAttribute(){},
+    classList:{toggle(){}, add(){}, remove(){}, contains(){return false;}}, setAttribute(){},
     appendChild(){}, click(){}, remove(){}};
 }
 function get(id) { if (!elements.has(id)) elements.set(id, element()); return elements.get(id); }
-const rows = input.rows.map(dataset => Object.assign(element(), {dataset, textContent:dataset.id}));
+const rows = input.rows.map(dataset => Object.assign(element(), {
+  dataset, textContent:dataset.id, cells:[Object.assign(element(),{textContent:dataset.id})]}));
 const document = {
   getElementById:get, addEventListener(){}, createElement:element, body:element(),
   querySelector(selector) {
@@ -486,6 +489,139 @@ class OfficialScoreSelectionTests(unittest.TestCase):
 
 
 class BrowserDownloadTests(unittest.TestCase):
+    def test_operational_replays_tabs_search_modal_and_responsive_layout(self):
+        selection = {
+            "status": "ready", "run_id": "browser-run", "policy_version": "policy-v1",
+            "ordered_entity_ids": ["both", "only-if", "only-vae"],
+            "if_candidate_ids": ["only-if", "both"],
+            "vae_candidate_ids": ["only-vae", "both"],
+            "decisions_by_entity": {
+                eid: {"priority": "high", "justification": "Synthetic retained evidence"}
+                for eid in ["both", "only-if", "only-vae"]},
+        }
+        browser_test = r"""
+const fs=require('fs'), assert=require('assert').strict;
+const {pathToFileURL}=require('url');
+const {chromium}=require(process.env.PLAYWRIGHT_MODULE || 'C:/Users/Marco/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright');
+const input=JSON.parse(fs.readFileSync(0,'utf8'));
+(async()=>{
+  const browser=await chromium.launch({headless:true,
+    executablePath:process.env.CHROME_PATH || (process.platform==='win32' ? 'C:/Program Files/Google/Chrome/Application/chrome.exe' : undefined)});
+  try {
+    const context=await browser.newContext({acceptDownloads:true});
+    const page=await context.newPage(), errors=[];
+    await context.route(/https:\/\/fonts\.(googleapis|gstatic)\.com\//,route=>route.abort());
+    page.on('pageerror',e=>errors.push(String(e)));
+    const url=pathToFileURL(input.path).href;
+    const visible=()=>page.locator('#priorityTableBody tr[data-profile]:visible');
+    const settle=()=>page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
+    async function tab(name) {
+      await page.locator(`[data-tab-target="${name}"]`).click();await settle();
+    }
+    async function tabs(expected) {
+      for(const name of ['if_only','vae_only','intersection','reviewed']) {
+        await tab(name);
+        assert.equal(await visible().count(),expected[name]);
+        assert.equal(await page.locator('#queueKpiValue').textContent(),String(expected[name]));
+        assert.equal(await page.locator(`[data-tab-target="${name}"]`).getAttribute('aria-selected'),'true');
+      }
+    }
+    async function search(value) {await page.locator('#tableSearch').fill(value);await settle();}
+    async function download(selector) {
+      const pending=page.waitForEvent('download');await page.locator(selector).click();
+      return fs.readFileSync(await (await pending).path(),'utf8');
+    }
+    await page.goto(url);
+    assert.equal(await page.locator('#exportCasesBtn').isDisabled(),true);
+    await tabs({if_only:1,vae_only:1,intersection:1,reviewed:0});
+    await tab('if_only');
+    for(const value of ['balance','Gerente','Synthetic retained evidence']) {
+      await search(value);assert.equal(await visible().count(),1);
+    }
+    await search('cerrado');
+    assert.equal(await visible().count(),0,'unselected status options must not match search');
+    await search('');await visible().click();
+    assert.equal(await page.locator('#mId').textContent(),'only-if');
+    assert.equal(await page.locator('#mAgentJustification').textContent(),'Synthetic retained evidence');
+    await page.locator('#mCaseStatus').selectOption('en_revision');
+    const history=await download('#downloadBtn');
+    assert.ok(history.startsWith('\ufeff'));assert.ok(history.includes('2026-07'));
+    assert.equal(history.split('\r\n').length,4);
+    await page.keyboard.press('Escape');
+    await tabs({if_only:1,vae_only:1,intersection:1,reviewed:1});
+    await search('cerrado');assert.equal(await visible().count(),0);
+    await search('en revisión');assert.equal(await visible().count(),1);
+    await search('');await visible().click();
+    await page.locator('#mCaseStatus').selectOption('cerrado');
+    await page.keyboard.press('Escape');
+    await search('en revisión');assert.equal(await visible().count(),0);
+    await search('cerrado');assert.equal(await visible().count(),1);
+    const reviewed=await download('#exportCasesBtn');
+    assert.ok(reviewed.includes('only-if'));assert.ok(reviewed.includes('Cerrado'));
+    assert.equal(reviewed.split('\r\n').length,2);
+    await page.reload(); // Weekly replay: state persists, tab and search reset.
+    assert.equal(await page.locator('#tableSearch').inputValue(),'');
+    await tabs({if_only:1,vae_only:1,intersection:1,reviewed:1});
+    const second=await context.newPage();await second.goto(url);
+    await visible().click();
+    await second.locator('[data-tab-target="if_only"]').click();
+    await second.locator('tr[data-id="only-if"] .case-select').selectOption('sin_revision');
+    await page.waitForFunction(()=>document.getElementById('mCaseStatus').value==='sin_revision');
+    await page.keyboard.press('Escape');await settle();
+    assert.equal(await visible().count(),0);
+    assert.equal(await page.locator('#exportCasesBtn').isDisabled(),true);
+    await second.locator('tr[data-id="only-if"] .case-select').selectOption('cerrado');
+    await page.waitForFunction(()=>document.getElementById('reviewedCount').textContent==='1');
+    // Monthly replay: replace the file at the same pathname with reordered profiles.
+    fs.writeFileSync(input.path,input.monthly);await page.reload();
+    const status=await page.evaluate(()=>caseFor(Object.keys(PROFILES).find(k=>PROFILES[k].id==='only-if')).status);
+    assert.equal(status,'cerrado');
+    for(const width of [390,768,1440]) {
+      await page.setViewportSize({width,height:900});
+      await tabs({if_only:1,vae_only:1,intersection:1,reviewed:1});
+      assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+      await tab('if_only');await visible().click();
+      assert.equal(await page.locator('#overlay').evaluate(e=>getComputedStyle(e).display),'flex');
+      await download('#downloadBtn');await page.keyboard.press('Escape');
+      assert.equal(await page.locator('.tablewrap').evaluate(e=>e.getBoundingClientRect().height>0),true);
+      const layout=await page.locator('.tablewrap').evaluate(e=>({
+        scroll:e.scrollWidth,client:e.clientWidth,overflow:getComputedStyle(e).overflowX}));
+      assert.equal(layout.scroll>layout.client && layout.overflow==='auto',width<980,JSON.stringify({width,...layout}));
+      if(width<980) {
+        await page.locator('.tablewrap').evaluate(e=>{e.scrollLeft=e.scrollWidth;});
+        assert.equal(await page.locator('.tablewrap').evaluate(e=>e.scrollLeft>0),true);
+      }
+    }
+    // Pending and valid empty results must not revive persisted reviewed cases.
+    for(const [state,document] of Object.entries(input.empty)) {
+      fs.writeFileSync(input.path,document);await page.reload();
+      await tabs({if_only:0,vae_only:0,intersection:0,reviewed:0});
+      assert.equal(await page.locator('#exportCasesBtn').isDisabled(),true);
+      assert.equal(await page.evaluate(()=>Object.keys(PROFILES).length),0);
+      assert.ok((await page.locator('#agentSelectionStatus').textContent()).includes(state));
+    }
+    assert.deepEqual(errors,[]);process.stdout.write('ok');
+  } finally {await browser.close();}
+})().catch(e=>{console.error(e);process.exitCode=1;});
+"""
+        document = AnalystDashboardTests()._build(agent_selection=selection)
+        selection["ordered_entity_ids"] = ["only-if", "both", "only-vae"]
+        monthly = AnalystDashboardTests()._build(agent_selection=selection)
+        selection["ordered_entity_ids"] = []
+        empty = {"resultado completo vacío": AnalystDashboardTests()._build(agent_selection=selection)}
+        selection["status"] = "pending"
+        empty["Pendiente"] = AnalystDashboardTests()._build(agent_selection=selection)
+        with tempfile.TemporaryDirectory() as tmp:
+            output = Path(tmp) / "dashboard.html"
+            output.write_text(document, encoding="utf-8")
+            result = subprocess.run(
+                [shutil.which("node"), "-e", browser_test],
+                input=json.dumps(dict(path=str(output), monthly=monthly, empty=empty)),
+                capture_output=True, text=True, encoding="utf-8", timeout=90,
+            )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, "ok")
+
     def test_real_browser_download_bytes_and_malicious_history(self):
         node=shutil.which('node')
         self.assertIsNotNone(node, 'Node.js is required for browser download verification')

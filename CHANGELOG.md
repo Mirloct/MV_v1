@@ -3332,3 +3332,22 @@ Dos scripts nuevos, mismo patrón de ~20 líneas que `suite_plus_sensitivity.py`
 - No external AI deployment, case-store migration or demonstrated fraud-yield gain.
 - Published in PR #2 (merge 2aa515c). Final CI: 620 tests passed on pandas3.1.1;
   null-ID conversion drift was fixed before merge. Both PR/push checks passed.
+
+## 2026-11-29 — State-machine review and execution runbook
+
+- Inventory 32 state families with Mermaid diagrams, stack locations, ownership,
+  failure/replay controls and bounded adversarial evidence.
+- Bind canonical publication to the current successful main run; preserve current
+  output on stale historical requests, invalidate corrupt current authority.
+- Make run/progress closure terminal and idempotent. Accept latent health only
+  on train+validation; unavailable measurement blocks operational publication.
+- Separate IF study identity by metric/seed even with explicit tags; bind VAE
+  checkpoint pairs by digest and provenance. Legacy epoch pairs require retraining.
+- Fix current-status search and mobile table scrolling; distinguish monitor
+  connection loss from confirmed terminal execution.
+- Document end-to-end ML → P95 package → external agent → validated selected-only
+  dashboard, including specialized Copilot Studio setup, batching, JSON output,
+  consolidation, retries and recovery. Tenant integration is not deployed.
+- Root integration: 658 tests and 92 subtests passed locally; integrated compatible
+  reuse pipeline completed. Final focused and remote CI evidence lives in
+  docs/state_machine_review_2026-11-29.md. No fraud-yield improvement claimed.

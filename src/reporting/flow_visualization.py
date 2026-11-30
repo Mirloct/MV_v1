@@ -1,5 +1,10 @@
 """n8n/Databricks-style flow visualization, built from real execution events.
 
+Data sources / inputs: artifacts/logs/run_events.jsonl; live /state HTTP responses.
+Created: 2026-08-22
+Last modified: 2026-11-29
+Changelog: 2026-11-29 — distinguish lost monitoring connection from run termination.
+
 Reads the JSON Lines stream `src.utils.observability` writes
 (`artifacts/logs/run_events.jsonl`) and renders one self-contained HTML file
 (inline CSS + vanilla JS, no CDN/network -- same offline-artifact convention
@@ -779,6 +784,9 @@ h1 { font-size: 19px; margin: 0 0 4px; font-weight: 650; display: flex; align-it
 .recent-row .fn-time { font-size: 12px; font-weight: 500; }
 .recent-row.failed .fn-name, .recent-row.failed .fn-time { color: var(--bad); }
 .live-empty { color: var(--muted); font-style: italic; font-size: 12.5px; }
+.connection-lost .spinner, .connection-lost .bar-fill.indeterminate { animation: none; }
+.connection-lost .spinner { border-color: var(--muted); }
+.node.st-unknown { border-left-color: var(--muted); }
 </style>
 </head>
 <body>
@@ -796,8 +804,8 @@ h1 { font-size: 19px; margin: 0 0 4px; font-weight: 650; display: flex; align-it
     <span><span class="now-label">Current phase</span><br><span id="now-phase">waiting…</span></span>
   </div>
   <div class="live-detail">
-    <div><h4>Function running <span class="meta" id="fn-note"></span></h4><div id="live-functions"><div class="live-empty">none</div></div></div>
-    <div><h4>Progress of running tests</h4><div id="live-bars"><div class="live-empty">no test with a progress bar is running</div></div></div>
+    <div><h4><span id="fn-heading">Function running</span> <span class="meta" id="fn-note"></span></h4><div id="live-functions"><div class="live-empty">none</div></div></div>
+    <div><h4 id="bars-heading">Progress of running tests</h4><div id="live-bars"><div class="live-empty">no test with a progress bar is running</div></div></div>
     <div><h4>Last finished functions</h4><div id="live-recent"><div class="live-empty">none yet</div></div></div>
   </div>
   <h3>Phase timeline (auto-refreshing)</h3>
@@ -856,9 +864,11 @@ function fmtClock(totalSeconds) {
 let liveState = null;
 let liveFetchedAt = 0;
 let stopped = false;
+let frozenDrift = 0;
 
 function sinceFetch() {
-  return (stopped || !liveState) ? 0 : (performance.now() - liveFetchedAt) / 1000;
+  if (!liveState) return 0;
+  return stopped ? frozenDrift : (performance.now() - liveFetchedAt) / 1000;
 }
 
 function paintLive() {
@@ -869,7 +879,7 @@ function paintLive() {
   /* Running functions: the phase, then the nested functions inside it. */
   const fnEl = document.getElementById("live-functions");
   const running = live.running_functions || [];
-  const topRunning = (liveState.nodes || []).filter(n => n.status === "running");
+  const topRunning = (liveState.nodes || []).filter(n => !sawTerminalStatus && n.status === "running");
   const rows = [];
   topRunning.forEach(n => rows.push({name: n.display_name + (n.model ? " [" + n.model + "]" : ""),
     elapsed: n.elapsed_s, kind: "outer"}));
@@ -924,6 +934,7 @@ const TERMINAL = ["success", "failed", "cancelled"];
 function render(data) {
   liveState = data;
   liveFetchedAt = performance.now();
+  const ended = TERMINAL.indexOf((data.run || {}).status) !== -1;
   const nodes = data.nodes || [];
   const flowEl = document.getElementById("flow");
   if (!nodes.length) {
@@ -940,11 +951,12 @@ function render(data) {
       const wrap = document.createElement("div");
       wrap.className = "node-wrap";
       const el = document.createElement("div");
-      el.className = "node st-" + n.status;
+      const status = ended && n.status === "running" ? "unknown" : n.status;
+      el.className = "node st-" + status;
       el.innerHTML =
         '<div class="node-title">' + esc(n.display_name) +
         (n.model ? '<span class="node-model">' + esc(n.model) + '</span>' : '') + '</div>' +
-        '<div class="node-status">' + statusDot(n.status) + n.status +
+        '<div class="node-status">' + statusDot(status) + status +
         (n.duration_s !== null ? ' &middot; ' + fmtDur(n.duration_s) : '') + '</div>' + miniBars(n);
       wrap.appendChild(el);
       flowEl.appendChild(wrap);
@@ -968,7 +980,10 @@ function render(data) {
   const running = nodes.find(n => n.status === "running");
   const nowEl = document.getElementById("now-running");
   const phaseEl = document.getElementById("now-phase");
-  if (running) {
+  if (ended) {
+    nowEl.classList.add("done");
+    phaseEl.textContent = "finished — " + run.status;
+  } else if (running) {
     nowEl.classList.remove("done");
     phaseEl.textContent = running.display_name + (running.model ? " [" + running.model + "]" : "");
   } else if (nodes.length) {
@@ -977,6 +992,9 @@ function render(data) {
     phaseEl.textContent = TERMINAL.indexOf(run.status) !== -1
       ? "finished — " + run.status
       : "between phases (last: " + last.display_name + ")";
+  } else {
+    nowEl.classList.remove("done");
+    phaseEl.textContent = "waiting for run events";
   }
 
   document.getElementById("run-sub").innerHTML =
@@ -987,7 +1005,7 @@ function render(data) {
   const statusBadge = run.status === "success" ? '<span class="badge ok">success</span>'
     : run.status === "failed" ? '<span class="badge bad">failed</span>'
     : run.status === "cancelled" ? '<span class="badge bad">cancelled</span>'
-    : '<span class="badge">running</span>';
+    : '<span class="badge">' + esc(run.status || "unknown") + '</span>';
   let summary = statusBadge + " &middot; " + nodes.length + " phase(s) logged so far";
   if (s.total_checks !== undefined) summary += " &middot; " + s.total_checks + " health check(s), " + (s.failed_checks || []).length + " failed";
   if (run.error) summary += "<br><span class=\\"mono\\">" + esc(run.error) + "</span>";
@@ -998,43 +1016,52 @@ function render(data) {
     stopped = true;
     document.getElementById("live-dot").classList.add("stopped");
   }
+  paintLive();
 }
 
-/* The pipeline process owns this server, so when the process ends (Ctrl+C,
-   a kill, or simply finishing) the socket drops. If that happens *before*
-   any terminal status was read, the run was interrupted: freeze the view and
-   say so, rather than leaving the last phase pulsing "running" forever --
-   which is exactly what a stale snapshot used to look like. */
-function markInterrupted() {
+/* A failed read proves only loss of monitoring, never process termination. */
+function markConnectionLost() {
+  frozenDrift = sinceFetch();
   stopped = true;
+  document.body.classList.add("connection-lost");
   document.getElementById("live-dot").classList.add("stopped");
   const nowEl = document.getElementById("now-running");
   if (nowEl) nowEl.classList.add("done");
   const phaseEl = document.getElementById("now-phase");
-  if (phaseEl) phaseEl.textContent = "interrupted before completing";
+  if (phaseEl) phaseEl.textContent = "connection lost — execution state unknown";
   document.querySelectorAll(".node.st-running").forEach(el => {
     el.classList.remove("st-running");
-    el.classList.add("st-failed");
+    el.classList.add("st-unknown");
     const st = el.querySelector(".node-status");
-    if (st) st.innerHTML = '<span class="dot dot-failed"></span>interrupted';
+    if (st) st.innerHTML = '<span class="dot"></span>unknown (last seen running)';
   });
+  document.getElementById("fn-heading").textContent = "Functions last observed (timers frozen)";
+  document.getElementById("bars-heading").textContent = "Progress last observed (timers frozen)";
+  document.getElementById("run-summary").innerHTML =
+    '<span class="badge">unknown</span> Execution state unconfirmed; last reported status: ' +
+    esc(liveState && liveState.run ? liveState.run.status || "unknown" : "unknown");
   document.getElementById("run-sub").innerHTML =
-    '<span class="badge bad">interrupted</span> The pipeline process ended before this phase completed ' +
-    '(cancelled from the terminal, or killed). Phases already marked completed above did finish.';
+    '<span class="badge">connection lost</span> Could not read /state (network, HTTP or JSON failure). ' +
+    'Execution state is unknown. Reload to check again; inspect artifacts/logs/run_events.jsonl ' +
+    'and the pipeline log for run_ended evidence. Displayed activity is the last observation; timers are frozen.';
+  paintLive();
 }
 
 async function poll() {
   try {
     const res = await fetch("/state", {cache: "no-store"});
+    if (!res.ok) throw new Error("State HTTP " + res.status);
     const data = await res.json();
-    failedPolls = 0;
+    if (!data || typeof data.run !== "object" || !Array.isArray(data.nodes)) {
+      throw new Error("Invalid state payload");
+    }
     render(data);
+    failedPolls = 0;
   } catch (e) {
     failedPolls += 1;
-    /* One miss can be a transient hiccup; two consecutive misses means the
-       server is really gone. */
+    /* Keep the bounded two-miss policy; endpoint failure is not a run event. */
     if (failedPolls >= 2) {
-      if (!sawTerminalStatus) markInterrupted();
+      if (!sawTerminalStatus) markConnectionLost();
       else { stopped = true; document.getElementById("live-dot").classList.add("stopped"); }
     }
   }

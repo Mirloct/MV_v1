@@ -181,6 +181,14 @@ Los no seleccionados permanecen auditables y su estado de expediente no cambia.
 
 ## Operación y reanudación
 
+Publicación operativa: `active_run.json` en la raíz de agent_triage debe registrar
+esta corrida como awaiting_agent tras finalizar main satisfactoriamente. Un paquete
+histórico íntegro no es automáticamente vigente. Para auditoría usar --out separado;
+no editar el registro. Si falta al actualizar, ejecutar main una vez. El flujo ML,
+los comandos y la configuración específica de Copilot Studio se documentan en
+`docs/execution_ml_agents_copilot.md`. Copilot aún requiere configuración del tenant;
+este repositorio no llama automáticamente al proveedor.
+
 Cargar manualmente `triage/AGENT.md`, este contexto, diccionario y política en el
 agente; los nombres de archivo no ejecutan instrucciones en Copilot. Conservar
 paquete, versiones y resultados por intento. Corregir y sustituir lotes inválidos,

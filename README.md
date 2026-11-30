@@ -6,6 +6,11 @@ Los ejes propuestos son desbalance patrimonial e interacciones con listas negati
 con diccionario integral obligatorio. Excel sigue P95. El dashboard sólo contiene
 la selección validada del agente con justificaciones; hasta importarla queda pendiente.
 No se envían datos automáticamente a un proveedor.
+El [manual ML → agentes y Copilot Studio](docs/execution_ml_agents_copilot.md)
+detalla comandos, configuración del tenant, lotes, validación y recuperación.
+El [inventario de estados](docs/state_machine_inventory.md) documenta arquitectura,
+stack y límites; la [evidencia de revisión](docs/state_machine_review_2026-11-29.md)
+conserva pruebas, decisiones y punto de reanudación.
 Ver [estrategia y ejecución Copilot](docs/ai_triage_strategy.md),
 [instrucciones del agente](triage/AGENT.md) y [wiki/log](docs/wiki/README.md).
 

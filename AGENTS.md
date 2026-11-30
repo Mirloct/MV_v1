@@ -74,6 +74,16 @@ scientifically correct. For every feature and every modelling decision:
 8. Before asking for review, red-team your own change as the reviewer would: list
    what a skeptical expert would check first, check it, and fix or state it. An
    external reviewer should only be left with genuinely rare misses.
+9. Default, then re-check on the real data. Ship the default that methodology and
+   the state of the art support, but treat it as a hypothesis about the data. Every
+   such decision (fusion rule, transforms, thresholds, key inference, exclusions)
+   has a diagnostic that runs on each real-data run and tests whether the choice
+   still holds for that data's structure and distribution (tails, ties, drift,
+   prevalence, scale). When it does not, the run recommends the change to the user,
+   in the report, with the actual results, the diagnostic that triggered it, the
+   context and the reason; it never switches silently. Record the default, the
+   check and its outcome per run, so a later reader can see why the choice stood
+   or changed.
 
 ## Statistical claims
 

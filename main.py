@@ -735,7 +735,9 @@ def _explain_detector_rows(name, detector, scores, X_model, names_model, row_mas
             return assign_idx, explain_rows_iforest(detector, X_model[assign_idx], feature_names=names_model)
     from src.interpretability import explain_rows_vae
 
-    categorical_columns = df.select_dtypes(include=["object", "category"]).columns.tolist()
+    from src.preprocessing.pipeline import CATEGORICAL_DTYPES
+
+    categorical_columns = df.select_dtypes(include=list(CATEGORICAL_DTYPES)).columns.tolist()
     # No budget/truncation risk for the VAE path (always exactly computable --
     # see `explain_rows_vae`'s docstring), so panel order is fine as-is here.
     assign_idx = np.flatnonzero(row_mask)
@@ -2768,8 +2770,10 @@ def run_pipeline(config: PipelineConfig) -> dict:
                     # high-cardinality categorical dominate the ranking by
                     # column count alone -- see CONTEXT.md "VAE feature
                     # attribution: categorical granularity".
+                    from src.preprocessing.pipeline import CATEGORICAL_DTYPES
+
                     categorical_columns = df.select_dtypes(
-                        include=["object", "category"]
+                        include=list(CATEGORICAL_DTYPES)
                     ).columns.tolist()
                     recon = reconstruction_error_by_feature(
                         detector, X_model, feature_names=names_model,
@@ -2795,8 +2799,10 @@ def run_pipeline(config: PipelineConfig) -> dict:
             from src.interpretability import export_attribution_workbook
 
             try:
+                from src.preprocessing.pipeline import CATEGORICAL_DTYPES
+
                 categorical_columns = df.select_dtypes(
-                    include=["object", "category"]
+                    include=list(CATEGORICAL_DTYPES)
                 ).columns.tolist()
                 attribution_path = export_attribution_workbook(
                     model_attributions, categorical_columns=categorical_columns,

@@ -81,7 +81,9 @@ def _fit_logit(Xtr: np.ndarray, ytr: np.ndarray, c: float):
     from sklearn.preprocessing import StandardScaler
 
     scaler = StandardScaler().fit(Xtr)
-    model = LogisticRegression(penalty="l2", C=c, solver="lbfgs", max_iter=2000).fit(scaler.transform(Xtr), ytr)
+    # L2 is the default penalty in every supported sklearn; passing `penalty=`
+    # is deprecated in 1.8 and removed in 1.10.
+    model = LogisticRegression(C=c, solver="lbfgs", max_iter=2000).fit(scaler.transform(Xtr), ytr)
     return scaler, model
 
 

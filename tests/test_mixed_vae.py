@@ -537,8 +537,10 @@ class TestQualityValidatorRegressions(Base):
                            "td": pd.to_timedelta([1, 2, 3], unit="D"), "n": [1.0, 2.0, 3.0], "b": [True, False, True],
                            "e": ["k", "k", "k"], "t": pd.to_datetime(["2024-01-01"] * 3)})
         schema = mock.Mock(entity_col="e", time_col="t", target_col=None, identification_columns=())
-        expected = list(make_column_selector(dtype_include=["object", "category"])(df.drop(columns=["e", "t"])))
+        from src.preprocessing.pipeline import CATEGORICAL_DTYPES
+        expected = list(make_column_selector(dtype_include=list(CATEGORICAL_DTYPES))(df.drop(columns=["e", "t"])))
         self.assertEqual(categorical_sources(df, schema), expected)
+        self.assertEqual(sorted(expected), ["c", "o", "s"])   # StringDtype "s" is categorical, not dropped
         self.assertNotIn("td", expected)
 
     def test_switching_architecture_never_overwrites_the_other_checkpoint(self):

@@ -132,7 +132,7 @@ def build_experiment_context(
     n_val_periods: int, derived_features: Sequence[str], prep_kwargs: dict,
     fitted_preprocessor: Any = None, x_onehot_all: Any = None,
     onehot_feature_names: Optional[Sequence[str]] = None, vae_builder: Any = None,
-    mixed_config: Any = None, stack_scaler: Any = None,
+    mixed_config: Any = None, stack_scaler: Any = None, iforest_numeric_view: str = "shared",
 ) -> dict:
     """The arrays and fitted objects the experiment families need (single source for
     ``main.py`` and the tests): full matrices, row indices, the raw panel and the exact
@@ -166,6 +166,8 @@ def build_experiment_context(
         "derived_features": list(derived_features),
         "ratio_names": [n for _, _, n in getattr(engineer, "ratio_specs_", [])],
         "cat_sources": cat_sources, "prep_kwargs": dict(prep_kwargs),
+        # Each backtest origin rebuilds the SAME IF numeric view the production forest used.
+        "iforest_numeric_view": iforest_numeric_view,
         # Both VAE representations: the production one is `x_vae_all` / `vae_detector`; the one-hot
         # matrix, the builder of the mixed view and the stacking scaler let the experiments retrain
         # the control representation and rebuild the view at every backtest origin.
@@ -656,7 +658,8 @@ def _ablation(ctx: dict, fam_if: dict[str, str], fam_vae: dict[str, str], budget
 def _backtest(ctx: dict, budget: _Budget, prod_if_high: np.ndarray, prod_vae_high: np.ndarray,
               settings: dict) -> tuple[list[dict], dict]:
     from ifvae_diag.scoring import anomaly_percentile
-    from src.preprocessing import fit_transform_panel, split_matrix_for_model
+    from src.preprocessing import fit_transform_panel
+    from src.preprocessing.iforest_view import IForestView
 
     label = FAMILY_LABELS["backtest"]
     period_idx, entity = ctx["period_idx"], ctx["entity_ids"]
@@ -679,9 +682,11 @@ def _backtest(ctx: dict, budget: _Budget, prod_if_high: np.ndarray, prod_vae_hig
         name = f"{label} (IF): origen periodo {t + 1}/{n_periods}"
         try:
             with _step(f"ifvae_experiments.backtest[origen {t + 1}]", "Backtest: preprocesar y reajustar al origen"):
-                X, _, names = fit_transform_panel(
-                    ctx["df"], ctx["schema"], _QUIET, fit_mask=fit_mask, **ctx["prep_kwargs"])[:3]
-                x_if_o, _ = split_matrix_for_model(X, names, "iforest")
+                X, _, names, pipe = fit_transform_panel(
+                    ctx["df"], ctx["schema"], _QUIET, fit_mask=fit_mask, return_pipeline=True,
+                    **ctx["prep_kwargs"])
+                x_if_o = IForestView(ctx.get("iforest_numeric_view", "shared")).fit(
+                    pipe, names).transform(ctx["df"], X)
                 x_if_o = _dense(x_if_o)
                 fit_idx, ev_idx = np.flatnonzero(fit_mask), np.flatnonzero(eval_mask)
                 if len(fit_idx) < _MIN_FIT_ROWS or len(ev_idx) == 0:

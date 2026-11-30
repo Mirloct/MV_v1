@@ -151,6 +151,11 @@ class PipelineConfig:
     skip_dependency_check: bool = False
     auto_install_deps: bool = True
     numeric_transform: str = "yeo-johnson"
+    # The Isolation Forest's numeric scale (src/preprocessing/iforest_view.py).
+    # "untransformed": imputed source values (IF is affine-invariant and splits
+    # on gaps, which a Gaussianising transform compresses); "shared": the VAE's
+    # `numeric_transform` output, the behaviour before 2026-11-30.
+    iforest_numeric_view: str = "untransformed"
     categorical_encoding: str = "onehot"
     # Categories below this fraction of rows collapse into one "infrequent"
     # bucket before encoding (`fit_transform_panel`'s own default, previously
@@ -1068,6 +1073,78 @@ def _finalize_failed_pipeline(function):
     return wrapped
 
 
+def _iforest_view_phase(config, df, X, feature_names, preprocessor, train_mask, logger):
+    """Build the IF matrix and record the per-run evidence for its numeric scale.
+
+    Pablo's standing rule: a methodological default follows the evidence, and
+    every real-data run re-checks it. The diagnostic below says, for THIS
+    panel, how much the shared transform compresses the upper tails the forest
+    isolates on; a median ratio near 1 means the choice barely matters here.
+    """
+    from src.preprocessing.iforest_view import IForestView, view_diagnostics
+
+    view = IForestView(config.iforest_numeric_view).fit(preprocessor, feature_names)
+    X_if = view.transform(df, X)
+    # Both candidate views over the FULL panel (panel features need history),
+    # compared on the fit rows only.
+    X_shared = IForestView("shared").fit(preprocessor, feature_names).transform(df, X)
+    X_untransformed = IForestView("untransformed").fit(preprocessor, feature_names).transform(df, X)
+    fit_rows = np.asarray(train_mask, dtype=bool)
+    diag = view_diagnostics(X_shared[fit_rows], X_untransformed[fit_rows], view.feature_names_)
+    ratio = diag["median_compression_ratio"]
+    logger.info("IF numeric view=%s; shared transform keeps %.2f of the untransformed upper-tail "
+                "stretch (median over %d numeric columns, fit rows; <1 = tails compressed).",
+                config.iforest_numeric_view, ratio, diag["n_numeric"])
+    observability.check(
+        name="preprocessing.iforest_numeric_view", category="data",
+        definition="Median (shared / untransformed) upper-tail stretch, (max-p99)/(p99-p50), on fit rows.",
+        expected="the configured IF view matches this panel: 'untransformed' when tails are "
+                 "compressed (ratio well below 1); either is fine near 1",
+        severity="info", passed=True,
+        observed={"view": config.iforest_numeric_view, "median_compression_ratio": ratio,
+                  "n_numeric": diag["n_numeric"]},
+        failure_action="If the ratio is near 1 on real data, the shared view costs nothing; if it "
+                       "is far below 1 and the run used 'shared', switch to 'untransformed'.",
+        evidence="src/preprocessing/iforest_view.py::view_diagnostics",
+    )
+    return X_if, view.feature_names_, view
+
+
+def _detector_comparison_phase(models, train_mask, val_mask, oot_mask, keys, schema, labels, logger):
+    """Fit ECOD on the IF matrix (train rows) and compare it with the VAE and IF.
+
+    Writes ``detector_comparison.{json,md}`` next to the report. Diagnostic only:
+    a failure is logged loudly and recorded as a failed check, the run goes on.
+    """
+    from src.evaluation.detector_comparison import compare_detectors, write_comparison
+    from src.models.ecod import ECODDetector
+
+    with log_phase("Phase 7c: VAE vs ECOD comparison"):
+        try:
+            X_if = models["iforest"][3]
+            ecod = ECODDetector().fit(X_if[np.asarray(train_mask, bool)])
+            scores = {"iforest": models["iforest"][1], "vae": models["vae"][1],
+                      "ecod": ecod.score_samples(X_if)}
+            entity_ids = keys[schema.entity_col or "entity_id"].to_numpy()
+            result = compare_detectors(scores, val_mask, oot_mask, entity_ids, labels)
+            json_path, md_path = write_comparison(result, REPORTS_DIR)
+            rec = result["recommendation"]
+            logger.info("VAE vs ECOD: recommend %s (%s). %s Details: %s",
+                        rec["choice"].upper(), rec["basis"], rec["why"], md_path)
+            ok, observed = True, {"recommendation": rec, "detectors": result["detectors"]}
+        except Exception as exc:  # noqa: BLE001 - diagnostic must not sink the run, but must be loud
+            logger.error("VAE vs ECOD comparison failed: %s: %s", type(exc).__name__, exc)
+            ok, observed, json_path = False, {"error": f"{type(exc).__name__}: {exc}"}, None
+        observability.check(
+            name="evaluation.vae_vs_ecod", category="training",
+            definition="ECOD (parameter-free) fitted on train rows of the IF matrix and compared with the VAE.",
+            expected="comparison written; recommendation stated with its basis",
+            severity="warning", passed=ok, observed=observed,
+            failure_action="Read the error above; the queue is unaffected (comparison only).",
+            evidence=json_path or "src/evaluation/detector_comparison.py",
+        )
+
+
 @serialized_artifacts
 @_finalize_failed_pipeline
 def run_pipeline(config: PipelineConfig) -> dict:
@@ -1445,7 +1522,7 @@ def run_pipeline(config: PipelineConfig) -> dict:
         reuse_path = IFOREST_MODEL + ".inputs.json"
         reuse_fingerprint = input_fingerprint(
             X[train_mask | val_mask], feature_names,
-            (fitted_preprocessor, config.seed, config.stack_iforest_into_vae,
+            (fitted_preprocessor, config.seed, config.stack_iforest_into_vae, config.iforest_numeric_view,
              config.vae_categorical_representation, config.vae_standardize_input),
         )
         validate_if_reusing(config.reuse_trained, reuse_path, reuse_fingerprint, reuse_models)
@@ -1461,9 +1538,10 @@ def run_pipeline(config: PipelineConfig) -> dict:
         # no code change here. The Isolation Forest is fitted on the numeric
         # view only; the VAE keeps the full matrix -- see
         # `split_matrix_for_model` for the reasoning behind the asymmetry.
-        from src.preprocessing import categorical_feature_mask, split_matrix_for_model
+        from src.preprocessing import categorical_feature_mask
 
-        X_if, names_if = split_matrix_for_model(X, feature_names, "iforest")
+        X_if, names_if, iforest_view = _iforest_view_phase(config, df, X, feature_names,
+                                                           fitted_preprocessor, train_mask, logger)
         n_cat = int(categorical_feature_mask(feature_names).sum())
         logger.info(
             "Feature routing by dtype: %d categorical-derived column(s) -> "
@@ -2100,6 +2178,8 @@ def run_pipeline(config: PipelineConfig) -> dict:
     }
     # Score fusion (default): a third, shipped "model" built from the two scores.
     models.update(_fusion_entry(config, models, val_mask, logger, oot_mask))
+    # VAE vs ECOD side by side on every run (user's choice, 2026-11-30); never changes the queue.
+    _detector_comparison_phase(models, train_mask, val_mask, oot_mask, keys, schema, labels, logger)
     _fusion_rule_review(config, models, {"val": val_mask, "test": test_mask, "oot": oot_mask},
                         event_prepared, logger)
     # Headline "flagged for review" count for the report's hero figure --
@@ -2579,6 +2659,7 @@ def run_pipeline(config: PipelineConfig) -> dict:
                     x_onehot_all=X, onehot_feature_names=feature_names,
                     vae_builder=vae_builder, mixed_config=vae_mixed_cfg,
                     stack_scaler=_stack_scaler if config.stack_iforest_into_vae else None,
+                    iforest_numeric_view=config.iforest_numeric_view,
                     prep_kwargs={
                         "numeric_transform": config.numeric_transform,
                         "categorical_encoding": config.categorical_encoding,
@@ -2703,6 +2784,8 @@ def run_pipeline(config: PipelineConfig) -> dict:
                             **_input_scaler_context(_vae_input_scaler),
                             # Mixed VAE view: perturbed frames are re-encoded with the SAME vocabularies
                             # (nulls -> MISSING, unseen levels -> UNKNOWN); only the score column is scaled.
+                            # IF re-derives its own numeric view from the perturbed frame.
+                            "iforest_view": iforest_view,
                             **({"vae_view": vae_builder, "score_only_scaler": True}
                                if vae_builder is not None else {}),
                         } or None
@@ -2946,6 +3029,7 @@ def run_pipeline(config: PipelineConfig) -> dict:
             "row_filter": zero_filter_stats,
             "preprocessing": {
                 "numeric_transform": config.numeric_transform,
+                "iforest_numeric_view": config.iforest_numeric_view,
                 "categorical_encoding": config.categorical_encoding,
                 "panel_features": config.panel_features,
                 "tuning": config.tune,
@@ -3135,6 +3219,11 @@ def build_arg_parser() -> argparse.ArgumentParser:
                         help="Master seed for reproducibility (default 42).")
     parser.add_argument("--numeric-transform", default="yeo-johnson",
                         help="Numeric transform for preprocessing (default 'yeo-johnson').")
+    parser.add_argument("--iforest-numeric-view", default="untransformed",
+                        choices=("untransformed", "shared"),
+                        help="Isolation Forest numeric scale: 'untransformed' (default; imputed "
+                             "source values) or 'shared' (the VAE's --numeric-transform output). "
+                             "Each run logs a tail-compression diagnostic to re-check this choice.")
     parser.add_argument("--categorical-encoding", default="onehot",
                         help="Categorical encoding for preprocessing (default 'onehot').")
     parser.add_argument("--rare-min-frequency", type=float, default=0.001,
@@ -3566,6 +3655,7 @@ def config_from_args(args: argparse.Namespace) -> PipelineConfig:
         n_periods=resolve("n_periods"),
         seed=args.seed,
         numeric_transform=args.numeric_transform,
+        iforest_numeric_view=args.iforest_numeric_view,
         categorical_encoding=args.categorical_encoding,
         rare_min_frequency=args.rare_min_frequency,
         impute_numeric=("median" if args.no_zero_impute else "zero"),

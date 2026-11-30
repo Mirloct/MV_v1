@@ -97,14 +97,37 @@ _METRIC_META = {
     "precision_at_10pct": ("Precisión@10%", (0.30, 0.10)),
     "recall_at_10pct": ("Recall@10%", (0.50, 0.25)),
     "lift_at_10pct": ("Lift@10%", (3.0, 1.5)),
-    "silhouette": ("Silueta", (0.40, 0.15)),
-    "calinski_harabasz": ("Calinski-Harabasz", (50.0, 10.0)),
-    "rank_stability": ("Estabilidad de ranking", (0.90, 0.70)),
+    # Shape diagnostics: no badge bins on purpose. A detector can rank the
+    # true anomalies first without its alerts forming a compact cluster, so a
+    # green/red verdict on these would claim a validity they do not measure
+    # (review R-05).
+    "silhouette": ("Silueta", None),
+    "calinski_harabasz": ("Calinski-Harabasz", None),
+    "rank_stability": ("Estabilidad de ranking ante ruido", None),
     "n_flagged": ("Filas en el 5% superior (todas las particiones)", None),
+    "refit_topk_jaccard": ("Jaccard top-k entre reajustes", None),
+    "planted_macro_recall": ("Recall de anomalías plantadas (P95)", None),
 }
 # Headline tiles shown at the top of each model card, in order, per mode.
+# Supervised tiles read the TEST block (`test_*`); unsupervised tiles read the
+# model's `validity` block (refit stability + planted-anomaly recall). The
+# shape diagnostics below are shown apart and labelled as not validity
+# measures (review R-05).
 _HEADLINE_SUPERVISED = ["roc_auc", "pr_auc", "best_f1", "lift_at_10pct"]
-_HEADLINE_UNSUPERVISED = ["silhouette", "calinski_harabasz", "rank_stability", "n_flagged"]
+_HEADLINE_UNSUPERVISED = ["refit_topk_jaccard", "planted_macro_recall"]
+_SHAPE_DIAGNOSTICS = ["silhouette", "calinski_harabasz", "rank_stability"]
+_SHAPE_DIAGNOSTICS_NOTE = (
+    "No son medidas de validez: silueta y Calinski-Harabasz miden si las "
+    "alertas forman un grupo compacto y separado, y un detector puede ordenar "
+    "bien las anomalías sin que formen un grupo; la estabilidad ante ruido "
+    "mide robustez a perturbaciones pequeñas, no a reajustar el modelo."
+)
+_NO_VALIDITY_NOTE = (
+    "Esta corrida no produjo una medida de validez sin etiquetas para este "
+    "modelo (estabilidad top-k entre reajustes o recall de anomalías "
+    "plantadas): la suite de diagnóstico o la re-verificación de defaults "
+    "estaban apagadas o fallaron."
+)
 
 # Fixed categorical accent per model -- assigned in order, never cycled, so a
 # given model always reads the same color across a run (palette slots 1 & 2).
@@ -125,7 +148,8 @@ _MODEL_TITLES = {
 
 # Nested per-anomaly-type breakdowns. They are dicts-of-dicts, so they get
 # their own table rather than being flattened into the key/value metric lists.
-_BY_TYPE_KEYS: tuple[str, ...] = ("oot_by_type", "by_type")
+# ``oot_by_type`` is the pre-R-03 name of ``test_by_type``, read for old runs.
+_BY_TYPE_KEYS: tuple[str, ...] = ("test_by_type", "oot_by_type", "by_type")
 _BY_TYPE_COLUMNS: tuple[tuple[str, str], ...] = (
     ("n_positive", "Positivos"),
     ("recall_at_1pct", "Recall@1%"),
@@ -143,13 +167,15 @@ def _flat_metrics(metrics: Optional[dict]) -> dict:
 def _by_type_rows(metrics: Optional[dict]) -> tuple[str, list[tuple[str, ...]]]:
     """``(scope label, rows)`` for the per-anomaly-type recall table.
 
-    Prefers the OOT breakdown -- that is the period the headline deliverable
-    reports on -- and falls back to the overall one.
+    Prefers the test-block breakdown (held out from fitting and threshold
+    calibration) and falls back to the all-rows one, which includes training
+    rows and is labelled in-sample.
     """
     for key in _BY_TYPE_KEYS:
         block = (metrics or {}).get(key)
         if isinstance(block, dict) and block:
-            scope = "fuera de tiempo" if key.startswith("oot") else "todos los períodos"
+            scope = ("bloque de test" if key != "by_type"
+                     else "todas las filas, dentro de muestra (incluye entrenamiento)")
             names = sorted(k for k in block if k != "__overall__")
             if "__overall__" in block:
                 names.append("__overall__")
@@ -164,21 +190,69 @@ def _by_type_rows(metrics: Optional[dict]) -> tuple[str, list[tuple[str, ...]]]:
     return "", []
 
 
+# Metric-key prefixes -> report group. ``oot_`` / ``overall_`` are the
+# pre-R-03 names of ``test_`` / ``in_sample_`` (the "oot" metrics were always
+# computed on the test block), still read so an older run's context renders.
+_METRIC_PREFIXES: tuple[tuple[str, str], ...] = (
+    ("test_", "test"), ("in_sample_", "in_sample"), ("unsup_", "unsup"),
+    ("oot_", "test"), ("overall_", "in_sample"),
+)
+# Unprefixed keys that merely start with a prefix word.
+_UNPREFIXED_KEYS = frozenset({"test_alert_count", "test_alert_rate"})
+
+
+def _metric_group(key: str) -> tuple[str, str]:
+    """``(group, base name)`` of one flat metric key; ``('other', key)`` if unprefixed."""
+    if key not in _UNPREFIXED_KEYS:
+        for prefix, group in _METRIC_PREFIXES:
+            if key.startswith(prefix):
+                return group, key[len(prefix):]
+    return "other", key
+
+
 def _metric_prefix_split(metrics: Optional[dict]) -> dict:
-    """Split a flat ``{'oot_roc_auc': .., 'overall_pr_auc': .., 'unsup_x': ..}``
-    metrics dict into groups keyed by prefix (``oot``, ``overall``, ``unsup``),
-    each holding the metric with its prefix stripped. Unprefixed keys land in
-    ``other``. Nested per-type breakdowns are excluded.
+    """Split a flat ``{'test_roc_auc': .., 'in_sample_pr_auc': .., 'unsup_x': ..}``
+    metrics dict into groups (``test``, ``in_sample``, ``unsup``), each holding
+    the metric with its prefix stripped. Unprefixed keys land in ``other``.
+    Nested per-type breakdowns are excluded.
     """
-    groups: dict = {"oot": {}, "overall": {}, "unsup": {}, "other": {}}
+    groups: dict = {"test": {}, "in_sample": {}, "unsup": {}, "other": {}}
     for k, v in _flat_metrics(metrics).items():
-        for prefix in ("oot_", "overall_", "unsup_"):
-            if k.startswith(prefix):
-                groups[prefix[:-1]][k[len(prefix):]] = v
-                break
-        else:
-            groups["other"][k] = v
+        group, base = _metric_group(k)
+        groups[group][base] = v
     return groups
+
+
+def _is_supervised(groups: dict) -> bool:
+    return any(k in groups["test"] for k in _HEADLINE_SUPERVISED)
+
+
+def _headline_items(spec: Optional[dict]) -> list[tuple[str, object, str]]:
+    """``(metric base, value, context line)`` for a model's headline tiles.
+
+    Supervised: the test-block metrics. Unsupervised: the ``validity`` block
+    (multi-seed top-k Jaccard and planted-anomaly recall); never the shape
+    diagnostics, which are not validity measures (review R-05).
+    """
+    groups = _metric_prefix_split((spec or {}).get("metrics"))
+    if _is_supervised(groups):
+        return [(k, groups["test"][k], "bloque de test") for k in _HEADLINE_SUPERVISED
+                if k in groups["test"]]
+    v = (spec or {}).get("validity") or {}
+    items = []
+    if v.get("refit_topk_jaccard") is not None:
+        items.append(("refit_topk_jaccard", v["refit_topk_jaccard"],
+                      f"k={v.get('refit_top_k')}, {v.get('refit_n')} semillas; 1 = misma cola"))
+    if v.get("planted_macro_recall") is not None:
+        items.append(("planted_macro_recall", v["planted_macro_recall"],
+                      f"azar ≈ {_fmt_value(v.get('planted_chance_recall'))}; "
+                      f"{v.get('planted_n')} plantaciones en validación"))
+    return items
+
+
+def _shape_diagnostic_rows(metrics: Optional[dict]) -> list[tuple[str, str]]:
+    unsup = _metric_prefix_split(metrics)["unsup"]
+    return [(_metric_label(k), _fmt_value(unsup[k])) for k in _SHAPE_DIAGNOSTICS if k in unsup]
 
 
 def _badge_for(metric_base: str, value) -> Optional[str]:
@@ -314,6 +388,18 @@ def _md_kv_table(rows: list[tuple[str, str]], headers=("Clave", "Valor")) -> str
     for k, v in rows:
         out.append(f"| {k} | {v} |")
     return "\n".join(out) + "\n"
+
+
+def _detector_evidence_md(ev) -> str:
+    from src.evaluation.detector_evidence import to_markdown
+
+    return to_markdown(ev)
+
+
+def _detector_evidence_html(ev) -> str:
+    from src.evaluation.detector_evidence import to_html
+
+    return to_html(ev)
 
 
 def _diagnostic_suite_section_md(context: dict) -> str:
@@ -519,6 +605,27 @@ def _md_table(headers: Sequence[str], rows: list[tuple[str, ...]]) -> str:
     return "\n".join(out) + "\n"
 
 
+_NOT_REPORTABLE = ("Corrida NO reportable: no se pudo escribir model_card.md "
+                   "(ver execution.log, chequeo artifact.model_card_written).")
+
+
+def _model_card_section_md(context: dict) -> str:
+    path = context.get("model_card")
+    if not path:
+        return f"## Model card\n\n**{_NOT_REPORTABLE}**\n"
+    return (f"## Model card\n\nUso previsto, usos fuera de alcance, métricas frente al azar, puntos "
+            f"ciegos, deriva y procedencia de etiquetas: [{os.path.basename(path)}]({os.path.basename(path)}).\n")
+
+
+def _model_card_section_html(context: dict) -> str:
+    path = context.get("model_card")
+    if not path:
+        return f"<h2>Model card</h2><div class='note'><strong>{html.escape(_NOT_REPORTABLE)}</strong></div>"
+    name = html.escape(os.path.basename(path))
+    return ("<h2>Model card</h2><div class='note'>Uso previsto, usos fuera de alcance, métricas frente "
+            f"al azar, puntos ciegos, deriva y procedencia de etiquetas: <a href='{name}'>{name}</a>.</div>")
+
+
 def _build_markdown(context: dict, out_dir: str) -> str:
     title = context.get("title", "Reporte de Detección de Anomalías")
     generated_at = context.get("generated_at", "")
@@ -556,16 +663,20 @@ def _build_markdown(context: dict, out_dir: str) -> str:
             parts.append(f"### {title}\n")
             if subtitle:
                 parts.append(f"_{subtitle}_\n")
-            groups = _metric_prefix_split((spec or {}).get("metrics"))
-            headline_keys = _HEADLINE_SUPERVISED if groups["oot"] else _HEADLINE_UNSUPERVISED
-            headline_group = groups["oot"] if groups["oot"] else groups["unsup"]
             headline_rows = [
-                (_metric_label(k), _fmt_value(headline_group.get(k)))
-                for k in headline_keys if k in headline_group
+                (f"{_metric_label(k)} ({ctx})", _fmt_value(v))
+                for k, v, ctx in _headline_items(spec)
             ]
             if headline_rows:
                 parts.append("**Métricas principales**\n")
                 parts.append(_md_kv_table(headline_rows, headers=("Métrica", "Valor")))
+            elif not _is_supervised(_metric_prefix_split((spec or {}).get("metrics"))):
+                parts.append(f"_{_NO_VALIDITY_NOTE}_\n")
+            shape_rows = _shape_diagnostic_rows((spec or {}).get("metrics"))
+            if shape_rows:
+                parts.append("**Diagnósticos de forma (no son medidas de validez)**\n")
+                parts.append(f"{_SHAPE_DIAGNOSTICS_NOTE}\n")
+                parts.append(_md_kv_table(shape_rows, headers=("Diagnóstico", "Valor")))
             best_params = (spec or {}).get("best_params")
             parts.append("**Mejores parámetros**\n")
             parts.append(_md_kv_table(_kv_rows(best_params),
@@ -591,6 +702,7 @@ def _build_markdown(context: dict, out_dir: str) -> str:
                                       headers=("Métrica", "Valor")))
 
     # -- IF-VAE diagnostic suite (optional, external cross-validation) ------- #
+    parts.append(_detector_evidence_md(context.get("detector_evidence")))
     parts.append(_diagnostic_suite_section_md(context))
     parts.append(_interpretation_section_md(context))
     parts.append(_sensitivity_section_md(context, out_dir))
@@ -630,6 +742,7 @@ def _build_markdown(context: dict, out_dir: str) -> str:
 
     parts.append(_row_filter_section_md(context))
     parts.append(_incidents_section_md(context))
+    parts.append(_model_card_section_md(context))
 
     notes = context.get("notes")
     if notes:
@@ -1332,20 +1445,23 @@ def _sensitivity_section_html(context: dict, out_dir: str) -> str:
     )
 
 
-def _model_headline_tiles_html(metrics: Optional[dict]) -> str:
-    groups = _metric_prefix_split(metrics)
-    headline_keys = _HEADLINE_SUPERVISED if groups["oot"] else _HEADLINE_UNSUPERVISED
-    source = groups["oot"] if groups["oot"] else groups["unsup"]
-    tiles = []
-    for key in headline_keys:
-        if key not in source:
-            continue
-        val = source[key]
-        badge = _badge_for(key, val)
-        tiles.append(_stat_tile_html(_metric_label(key), _fmt_value(val), badge))
-    if not tiles:
+def _model_headline_tiles_html(spec: Optional[dict]) -> str:
+    tiles = [_stat_tile_html(_metric_label(k), _fmt_value(v), _badge_for(k, v), sub=ctx)
+             for k, v, ctx in _headline_items(spec)]
+    if tiles:
+        return f"<div class='tile-row'>{''.join(tiles)}</div>"
+    if _is_supervised(_metric_prefix_split((spec or {}).get("metrics"))):
         return ""
-    return f"<div class='tile-row'>{''.join(tiles)}</div>"
+    return f"<p class='subtitle'>{html.escape(_NO_VALIDITY_NOTE)}</p>"
+
+
+def _shape_diagnostics_html(metrics: Optional[dict]) -> str:
+    rows = _shape_diagnostic_rows(metrics)
+    if not rows:
+        return ""
+    return ("<p><strong>Diagnósticos de forma (no son medidas de validez)</strong></p>"
+            f"<p class='subtitle'>{html.escape(_SHAPE_DIAGNOSTICS_NOTE)}</p>"
+            + _html_kv_table(rows, headers=("Diagnóstico", "Valor")))
 
 
 def _latent_health_html(health: Optional[dict]) -> str:
@@ -1391,7 +1507,8 @@ def _model_card_html(name: str, spec: dict) -> str:
     out.append(f"<h3 class='model-name'>{html.escape(title)}</h3>")
     if subtitle:
         out.append(f"<p class='subtitle'>{html.escape(subtitle)}</p>")
-    out.append(_model_headline_tiles_html(metrics))
+    out.append(_model_headline_tiles_html(spec))
+    out.append(_shape_diagnostics_html(metrics))
 
     scope, by_type_rows = _by_type_rows(metrics)
     if by_type_rows:
@@ -1633,12 +1750,7 @@ def _metric_glossary_html(models: dict) -> str:
     produced: set[str] = set()
     for spec in (models or {}).values():
         for key in _flat_metrics((spec or {}).get("metrics")):
-            for prefix in ("oot_", "overall_", "unsup_"):
-                if key.startswith(prefix):
-                    produced.add(key[len(prefix):])
-                    break
-            else:
-                produced.add(key)
+            produced.add(_metric_group(key)[1])
     rows = []
     for key, (what, how) in METRIC_GLOSSARY.items():
         if key not in produced:
@@ -1945,6 +2057,7 @@ def _build_html(context: dict, log, out_dir: str = paths.REPORTS_DIR) -> str:
     parts.append(_iforest_splits_section_html(context))
 
     # -- IF-VAE diagnostic suite (optional, external cross-validation) -------- #
+    parts.append(_detector_evidence_html(context.get("detector_evidence")))
     parts.append(_diagnostic_suite_section_html(context))
     parts.append(_interpretation_section_html(context))
     parts.append(_sensitivity_section_html(context, out_dir))
@@ -1999,6 +2112,7 @@ def _build_html(context: dict, log, out_dir: str = paths.REPORTS_DIR) -> str:
 
     parts.append(_row_filter_section_html(context))
     parts.append(_incidents_section_html(context))
+    parts.append(_model_card_section_html(context))
 
     notes = context.get("notes")
     if notes:

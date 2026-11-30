@@ -250,7 +250,8 @@ class TestAntiCollapseGuard(Base):
         # ordinary) ELBO is even looked at -- so trial 1 wins on every unsupervised run
         # regardless of which trial's real metric would have been numerically better.
         with patch.object(VAEDetector, "latent_diagnostics",
-                          side_effect=[self._COLLAPSED, self._HEALTHY]):
+                          # third call: the default-VAE gate's own collapse check (R-04)
+                          side_effect=[self._COLLAPSED, self._HEALTHY, self._HEALTHY]):
             study, payload = self._tune(X, valid, name="guard")
         self.assertEqual([t.user_attrs["posterior_collapse"] for t in study.trials], [True, False])
         self.assertEqual(study.direction.name, "MINIMIZE")           # default unsupervised objective

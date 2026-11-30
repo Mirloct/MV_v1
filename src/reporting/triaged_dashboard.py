@@ -2,8 +2,9 @@
 
 Inputs: immutable local agent package, full response, approved review policy.
 Created: 2026-11-29
-Last modified: 2026-11-29
+Last modified: 2026-11-30
 Changelog: 2026-11-29 — gated second execution stage, no percentile fallback.
+2026-11-30 — pass package creation time so re-selected managed cases are flagged.
 2026-11-29 — reject stale canonical replays before mutating the current page.
 """
 from __future__ import annotations
@@ -103,7 +104,8 @@ def _render(cases: dict, manifest: dict, response: dict, policy: dict, output: s
         entity_records=history, identity_columns=(manifest.get("identity_columns", [])
                                                  if identity_columns is None else identity_columns),
         review_percentile=95,
-        agent_selection=_selection(cases, response, policy))
+        agent_selection=_selection(cases, response, policy),
+        selection_created_at=manifest.get("created"))
 
 
 def _output_path(cases_path: str, response_path: str, policy_path: str, out_path) -> Path:

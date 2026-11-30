@@ -2,8 +2,9 @@
 
 Inputs: synthetic cases and checked-in decision schema; no real personal data.
 Created: 2026-11-29
-Last modified: 2026-11-29
+Last modified: 2026-11-30
 Changelog: 2026-11-29 — coverage, drift, strict JSON and evidence-path checks.
+2026-11-30 — approved review requires a verified non-draft dictionary.
 """
 import copy
 import json
@@ -229,3 +230,24 @@ def test_reject_manifest_drift(package, mutation):
     Path(package["manifest"]).write_text(json.dumps(manifest), encoding="utf-8")
     with pytest.raises(ValueError, match="manifest"):
         verified_package(package["cases_json"])
+
+
+@pytest.mark.parametrize("dictionary", [None, {}, {"dictionary_version": "v1", "verified_complete": False},
+                                        {"dictionary_version": "DRAFT_REPLACE_WITH_APPROVED_VERSION",
+                                         "verified_complete": True},
+                                        {"dictionary_version": "  ", "verified_complete": True},
+                                        {"dictionary_version": "v1", "verified_complete": "true"}])
+def test_approved_review_requires_verified_dictionary(contract, dictionary):
+    contract["policy"]["mode"] = "review"
+    if dictionary is not None:
+        contract["policy"]["variable_dictionary"] = dictionary
+    with pytest.raises(ValueError, match="variable_dictionary"):
+        validate_decisions(**contract)
+
+
+def test_approved_review_with_verified_dictionary_validates_and_shadow_does_not_need_it(contract):
+    shadow = validate_decisions(**copy.deepcopy(contract))
+    assert shadow["status"] == "validated_shadow"
+    contract["policy"]["mode"] = "review"
+    contract["policy"]["variable_dictionary"] = {"dictionary_version": "dict-2026-11", "verified_complete": True}
+    assert validate_decisions(**contract)["status"] == "validated_review"

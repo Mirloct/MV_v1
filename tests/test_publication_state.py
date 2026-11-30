@@ -35,7 +35,7 @@ def old_run(tmp_path, monkeypatch):
     envelope = json.loads(Path(package["cases_json"]).read_text(encoding="utf-8"))
     policy = {"mode": "review", "status": "approved", "policy_version": "test-policy",
               "approved_by": "synthetic-owner", "approved_at": "2026-11-29T12:00:00Z",
-              "decision_cutoff": "2026-11-28T23:59:59Z"}
+              "decision_cutoff": "2026-11-28T23:59:59Z", "variable_dictionary": {"dictionary_version": "synthetic-dict-1", "verified_complete": True}}
     response = {"run_id": "old_run", "policy_version": "test-policy", "decisions": [
         {"case_id": envelope["cases"][0]["case_id"], "priority": "high", "selected_for_review": True,
          "justification": "Synthetic monthly evidence", "reason_codes": ["test"],

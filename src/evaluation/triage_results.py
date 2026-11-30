@@ -5,6 +5,7 @@ Created: 2026-11-29
 Last modified: 2026-11-30
 Changelog: 2026-11-29 — strict parsing, exact coverage and evidence references.
 2026-11-30 — require the versioned instruction bundle in every agent package.
+2026-11-30 — approved review policies must carry a verified, non-draft field dictionary.
 """
 from __future__ import annotations
 
@@ -125,11 +126,24 @@ def _approved_policy(policy: dict) -> None:
             raise ValueError(f"policy {key} requires an explicit timezone")
 
 
+def _verified_dictionary(policy: dict) -> None:
+    """Operational review needs the approved field dictionary the agent reasoned with."""
+    dictionary = policy.get("variable_dictionary")
+    version = dictionary.get("dictionary_version") if isinstance(dictionary, dict) else None
+    if not (isinstance(dictionary, dict) and dictionary.get("verified_complete") is True
+            and isinstance(version, str) and version.strip()
+            and not version.strip().upper().startswith("DRAFT")):
+        raise ValueError("approved review policy requires variable_dictionary.verified_complete=true "
+                         "and a non-draft dictionary_version; attach the approved dictionary")
+
+
 def _policy_gate(policy: dict, decisions: list) -> None:
     if policy.get("mode") not in {"shadow", "review"} or policy.get("status") not in {"draft", "approved"}:
         raise ValueError("policy requires explicit shadow/review mode and draft/approved status")
     if policy["status"] == "approved":
         _approved_policy(policy)
+        if policy["mode"] == "review":
+            _verified_dictionary(policy)
         return
     _draft_policy(policy, decisions)
 

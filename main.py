@@ -588,14 +588,15 @@ def _validate_segment_column(config: "PipelineConfig", df, logger) -> None:
     logger.warning("%s La sección 8 por segmento quedará NOT_APPLICABLE.", msg)
 
 
-def _resolve_identification_columns(config: "PipelineConfig", df, logger) -> tuple:
+def _resolve_identification_columns(config: "PipelineConfig", df, logger, *, synthetic: bool = False) -> tuple:
     """The columns no modelling phase may see: ``identification_columns`` plus every
     field in ``analyst_identity_columns`` (folded in automatically -- an identity
     column is by definition "for identification, not for the model", so none of them
     needs to be listed twice). A configured name absent from this panel only warns:
     unlike the segment column, nothing downstream breaks if it is a no-op here, and
     the same config file is meant to run against panels that do not all carry the
-    same optional columns.
+    same optional columns. On a generated (synthetic) panel the real-data identity
+    fields cannot exist, so the check records them but does not fail the run.
     """
     requested = tuple(dict.fromkeys(  # de-dup, keep order
         [c for c in config.identification_columns if c]
@@ -609,16 +610,23 @@ def _resolve_identification_columns(config: "PipelineConfig", df, logger) -> tup
             missing, ", ".join(map(str, df.columns)),
         )
     resolved = tuple(c for c in requested if c in df.columns)
+    _record_identification_check(requested, resolved, missing, synthetic)
+    return resolved
+
+
+def _record_identification_check(requested, resolved, missing, synthetic: bool) -> None:
+    """Health check for configured identity fields; a generated panel cannot carry them."""
     observability.check(
         name="config.identification_columns_present", category="data",
         definition="Every configured identification column exists in the panel and is "
                    "excluded from every modelling phase (features, VAE categorical "
                    "sources, exact-zero-row filter, transform diagnostics, sensitivity).",
-        expected="requested ⊆ panel columns", severity="warning", passed=not missing,
-        observed={"requested": list(requested), "resolved": list(resolved), "missing": missing},
+        expected="requested ⊆ panel columns (not applicable to a synthetic panel)",
+        severity="warning", passed=not missing or synthetic,
+        observed={"requested": list(requested), "resolved": list(resolved), "missing": missing,
+                  "synthetic_panel": synthetic},
         evidence="configs/pipeline.yaml (data.identification_columns, dashboard.identity_columns)",
     )
-    return resolved
 
 
 def _existing_identity_columns(identity_columns: tuple, resolved_identification_columns: tuple) -> tuple:
@@ -760,6 +768,20 @@ def _model_metrics(supervised, labels, scores, oot_mask, X, label_types=None) ->
 # --------------------------------------------------------------------------- #
 # Pipeline                                                                    #
 # --------------------------------------------------------------------------- #
+def _report_headline_counts(queue_status, review_count, review_rate, n_pos, anomaly_rate) -> dict:
+    """Dataset-table headline fields for the report, or none while no queue exists.
+
+    With the agent package pending (or unavailable) there is no operational
+    queue yet; a literal 0 would read as "no anomalies", so the fields are left
+    out and the report shows the pending hero instead.
+    """
+    if queue_status in {"pending_agent", "package_unavailable"}:
+        return {}
+    if review_count is not None:
+        return {"anomaly_rate": review_rate, "n_anomalies": review_count}
+    return {"anomaly_rate": anomaly_rate, "n_anomalies": n_pos}
+
+
 def _finalize_failed_pipeline(function):
     """Release this call's run on API and CLI failures while preserving parent contexts."""
     @wraps(function)
@@ -929,7 +951,8 @@ def run_pipeline(config: PipelineConfig) -> dict:
         # filter below, transform diagnostics, post-training sensitivity) calls
         # `src.data.loader.key_columns(schema)` instead of keeping its own column list,
         # so this is the only place identification columns need to be resolved.
-        schema.identification_columns = _resolve_identification_columns(config, df, logger)
+        schema.identification_columns = _resolve_identification_columns(
+            config, df, logger, synthetic=bool(schema.is_synthetic))
         # Trim the dashboard display list to fields that actually exist in this
         # panel, before `build_analyst_dashboard` sees it -- an absent field is
         # dropped silently, never a permanent "No disponible" row.
@@ -2056,8 +2079,9 @@ def run_pipeline(config: PipelineConfig) -> dict:
                 # directly off the exported table's own `percentil` column
                 # rather than recomputed independently, so the number on the
                 # report always matches what a reviewer gets by opening this
-                # exact control file. The operational dashboard is P99, so
-                # only the p99 band of this P95+ control workbook is official.
+                # exact control file. Informational only: the operational
+                # dashboard is the validated agent selection over the P95
+                # union, so this P99-band count is reset in Phase 9b.
                 # Deliberately NOT the calibrated
                 # `threshold`/`alert` count above: that can degenerate to
                 # zero on real data with no floor, which is the exact bug
@@ -2069,8 +2093,8 @@ def run_pipeline(config: PipelineConfig) -> dict:
                     if true_oot_entity_scores else None
                 )
                 logger.info(
-                    "[%s] flagged for review (score >= P%.2f, from %s): %d of %d "
-                    "unique OOT individuals.",
+                    "[%s] control workbook P%.2f band (informational, not the operational queue; from %s): "
+                    "%d of %d unique OOT individuals.",
                     name, float(config.analyst_review_percentile), out_path,
                     oot_review_count, len(true_oot_entity_scores),
                 )
@@ -2603,8 +2627,9 @@ def run_pipeline(config: PipelineConfig) -> dict:
         # read directly off the deliverable's own P95/P99 band) is what a
         # reviewer would actually work from, so it takes priority; falling
         # back to the ground-truth count only if no deliverable ran at all.
-        hero_n_anomalies = oot_review_count if oot_review_count is not None else n_pos
-        hero_anomaly_rate = oot_review_rate if oot_review_count is not None else anomaly_rate
+        headline_counts = _report_headline_counts(
+            analyst_queue_status, oot_review_count, oot_review_rate, n_pos, anomaly_rate,
+        )
         context = {
             "title": "Reporte de Detección de Anomalías del Panel Bancario",
             "generated_at": generated_at,
@@ -2616,8 +2641,7 @@ def run_pipeline(config: PipelineConfig) -> dict:
                 "periods": n_periods,
                 "features": n_features,
                 "oot_period": oot_period_str,
-                "anomaly_rate": hero_anomaly_rate,
-                "n_anomalies": hero_n_anomalies,
+                **headline_counts,
                 "evaluation_mode": "supervised" if supervised else "unsupervised",
                 "in_time_rows": int(in_mask.sum()),
                 "oot_rows": int(oot_mask.sum()),

@@ -74,9 +74,10 @@ _KL_TEXT = (
 )
 
 _OOT_EXPLANATION = (
-    "El entregable fuera de tiempo (OOT) clasifica a los individuos del último "
-    "período del panel (reservado para evaluación) por puntaje de anomalía "
-    "descendente y exporta el decil superior en el formato de tabla "
+    "El entregable fuera de tiempo (OOT) clasifica a los individuos de los "
+    "períodos OOT reservados (posteriores a test, nunca usados para ajustar) "
+    "por puntaje de anomalía descendente, una vez por persona, y exporta los "
+    "que alcanzan el percentil 95 o más (con empates) en el formato de tabla "
     "ID - SCORE - VARIABLES (el identificador de la entidad, su puntaje de "
     "anomalía y los valores de los features subyacentes que lo produjeron)."
 )
@@ -98,7 +99,7 @@ _METRIC_META = {
     "silhouette": ("Silueta", (0.40, 0.15)),
     "calinski_harabasz": ("Calinski-Harabasz", (50.0, 10.0)),
     "rank_stability": ("Estabilidad de ranking", (0.90, 0.70)),
-    "n_flagged": ("Marcados (n)", None),
+    "n_flagged": ("Filas en el 5% superior (todas las particiones)", None),
 }
 # Headline tiles shown at the top of each model card, in order, per mode.
 _HEADLINE_SUPERVISED = ["roc_auc", "pr_auc", "best_f1", "lift_at_10pct"]

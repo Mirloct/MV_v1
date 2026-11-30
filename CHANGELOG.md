@@ -3363,3 +3363,25 @@ Dos scripts nuevos, mismo patrón de ~20 líneas que `suite_plus_sensitivity.py`
 - Add `package_unavailable` publication state. It cannot authorize the analyst
   dashboard and has no historical/P95 fallback; a successful current package still
   moves to `awaiting_agent` and later requires a validated approved selection.
+
+## 2026-11-30 — User-flow walk and cross-surface consistency
+
+Walked first-time setup, first quick run, agent import/publication, analyst use,
+same-data reuse rerun, failed monthly reuse and monthly retrain on a 14-month
+panel (synthetic). Details and evidence: docs/user_flow_review_2026-11-30.md.
+
+- Report cards and markdown said "El dashboard utiliza únicamente P99"; the
+  dashboard is the validated agent selection over the P95 union. Text corrected.
+- Report "Marcados (n)" was the top-5% row count over all partitions (always
+  ~5% of rows, equal for both detectors) but was glossed as the calibrated alert
+  count. Relabelled and glossary corrected; metric validity left to modeling review.
+- OOT explanation said "último período" and "decil superior": now OOT block, P95+.
+- Dataset table showed anomaly_rate/n_anomalies = 0 while the queue was pending;
+  the fields are omitted until a queue exists (`_report_headline_counts`).
+- `approved/review` policies now require a verified non-draft field dictionary.
+- Nullable boolean inputs (`pd.NA`) crashed preprocessing transform with
+  TypeError; they are now scored as missing (VAE binary neutral, IF NaN routing).
+- `config.identification_columns_present` no longer fails every synthetic run.
+- Managed cases re-selected by a later publication are flagged in the dashboard.
+- Browser test honours CHROME_PATH like the other browser tests.
+- run_pipeline complexity ratcheted 196 -> 194.

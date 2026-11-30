@@ -148,6 +148,19 @@ class QualityGateTests(unittest.TestCase):
         result = self.run_gate(source, filename="test_ok.py")
         self.assertEqual(result.returncode, 0, result.stdout)
 
+    def test_warnings_as_errors_counts_as_a_check(self):
+        # The code under test fails the test by emitting the warning (PR #11 idiom).
+        source = ("import warnings, pytest\n"
+                  "def test_filter():\n    with warnings.catch_warnings():\n"
+                  "        warnings.simplefilter('error', FutureWarning)\n        compute()\n"
+                  "@pytest.mark.filterwarnings('error::DeprecationWarning')\n"
+                  "def test_mark():\n    compute()\n")
+        self.assertEqual(self.run_gate(source, filename="test_ok.py").returncode, 0)
+        ignored = ("import warnings\ndef test_ignore():\n"
+                   "    warnings.simplefilter('ignore')\n    compute()\n")
+        result = self.run_gate(ignored, filename="test_bad.py")
+        self.assertIn("assertion-free test test_ignore cannot fail", result.stdout)
+
     def test_tools_are_scanned_and_build_dirs_are_not(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

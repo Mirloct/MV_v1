@@ -202,9 +202,18 @@ _CHECK_PREFIXES = ("assert", "fail")
 _CHECK_CONTEXTS = frozenset({"raises", "warns", "deprecated_call"})
 
 
+def _warnings_as_errors(node: ast.AST) -> bool:
+    """`warnings.simplefilter("error", ...)` / `filterwarnings("error::...")`, also as a
+    pytest mark: a matching warning raised by the code under test fails the test."""
+    if _call_name(node) not in {"simplefilter", "filterwarnings"} or not node.args:
+        return False
+    first = node.args[0]
+    return isinstance(first, ast.Constant) and str(first.value).startswith("error")
+
+
 def _direct_check(node: ast.AST) -> bool:
     """A statement or call that can make a test fail on wrong behaviour."""
-    if isinstance(node, (ast.Assert, ast.Raise)):
+    if isinstance(node, (ast.Assert, ast.Raise)) or _warnings_as_errors(node):
         return True
     name = _call_name(node)
     return name.lstrip("_").startswith(_CHECK_PREFIXES) or name in _CHECK_CONTEXTS

@@ -1199,16 +1199,24 @@ def _default_check_phase(config, ctx, logger):
     if not config.run_default_check:
         logger.info("Default re-check (ledger 9.8) skipped: --no-default-check.")
         return
-    from src.evaluation.default_check import run_check, write_check
+    from src.evaluation.default_check import run_check, with_fusion_arms, write_check
+    from src.models.fusion import FUSION_RULES
 
     with log_phase("Phase 7d: re-check defaults with planted anomalies"):
         try:
             panel, score_frame = _default_check_arms(config, ctx)
+            if_arm = f"iforest_{config.iforest_numeric_view}"
             decisions = {
-                "iforest_numeric_view": (f"iforest_{config.iforest_numeric_view}",
-                                         ["iforest_untransformed", "iforest_shared"]),
+                "iforest_numeric_view": (if_arm, ["iforest_untransformed", "iforest_shared"]),
                 "second_detector": ("vae", ["vae", "ecod"]),
             }
+            if config.score_fusion:
+                # Audit §6: the fusion rule and fusion-vs-single-detector are re-checked on this
+                # panel too, fusing the same members the run ships (IF view in use + VAE).
+                score_frame = with_fusion_arms(panel, score_frame, [if_arm, "vae"], FUSION_RULES)
+                fused = f"fusion_{config.fusion_rule}"
+                decisions["fusion_rule"] = (fused, [f"fusion_{r}" for r in FUSION_RULES])
+                decisions["fusion_vs_single_detector"] = (fused, [fused, if_arm, "vae", "ecod"])
             result = run_check(panel, score_frame, decisions, n_plantings=config.default_check_plantings)
             json_path, md_path = write_check(result, REPORTS_DIR)
             for name, d in result["decisions"].items():

@@ -25,10 +25,11 @@ anomalía (`global`, `local`, `contextual`, `collective`), cuyas etiquetas viven
 un archivo de ground truth **separado**, de modo que los detectores nunca las ven
 al entrenar.
 
-El pipeline es **ejecutable de punta a punta**: `python main.py` va desde la
-generación de datos hasta la cola de revisión priorizada por riesgo (Excel OOT),
-un dashboard para el analista, un diagnóstico cruzado IF–VAE y un reporte
-HTML/MD. Está construido sobre un diseño estrictamente cronológico y
+El pipeline es **ejecutable de punta a punta**: `python main.py` prepara datos,
+ajusta/evalúa modelos y genera Excel de control OOT, paquete P95, diagnóstico
+cruzado IF–VAE y reporte HTML/MD. Deja el dashboard pendiente; la segunda etapa
+publica exclusivamente la selección validada del agente con sus motivos.
+Está construido sobre un diseño estrictamente cronológico y
 libre de fugas — ver [`docs/leakage_free_pipeline.md`](docs/leakage_free_pipeline.md)
 para la derivación de 7 fases y el checklist anti-fugas.
 

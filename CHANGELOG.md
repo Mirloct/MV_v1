@@ -3348,6 +3348,7 @@ Dos scripts nuevos, mismo patrón de ~20 líneas que `suite_plus_sensitivity.py`
 - Document end-to-end ML → P95 package → external agent → validated selected-only
   dashboard, including specialized Copilot Studio setup, batching, JSON output,
   consolidation, retries and recovery. Tenant integration is not deployed.
+- Remote code CI: 676 tests passed (121 warnings); complexity gate passed.
 - Root integration: 658 tests and 92 subtests passed locally; integrated compatible
   reuse pipeline completed. Final focused and remote CI evidence lives in
   docs/state_machine_review_2026-11-29.md. No fraud-yield improvement claimed.

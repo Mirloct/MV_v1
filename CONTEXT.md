@@ -56,7 +56,9 @@ of results, metrics, and interpretability artifacts.
 **Source at the root, every generated file under `artifacts/`.** The split is
 the organising principle: the root holds only things a human writes, and the
 whole generated state can be inspected — or deleted — in one place.
-`python main.py` rebuilds `artifacts/` from scratch.
+`python main.py` regenerates run outputs while retaining compatible tuning and
+checkpoint history. Removing `artifacts/` resets generated state; it is not done
+automatically at every invocation.
 
 ```
 Modelo-v0.1/

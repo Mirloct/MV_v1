@@ -2,7 +2,7 @@
 
 Fuentes: código, configs/pipeline.yaml, artefactos locales, CI/PR y documentación primaria.
 Creado: 2026-11-29. Modificado: 2026-11-29.
-Estado: implementación y validación local completas; publicación/CI en curso.
+Estado: revisión y validación de código cerradas; release y checks consultables en PR #3.
 
 | Trabajo | Responsable | Estado | Evidencia/cierre |
 |---|---|---|---|
@@ -12,7 +12,7 @@ Estado: implementación y validación local completas; publicación/CI en curso.
 | Diagramas e inventario completo del stack | Lead + workers | Completado | 32 familias; stack y diagramas |
 | Investigación primaria y alternativas | Lead | Completado | Fuentes en inventario/runbook; sin DB/outbox ficticios |
 | Cuatro rondas adversariales | QA/Lead + Cicero | Validado local | Cuatro rondas abajo y evidencia especializada |
-| Validación y publicación | Lead | Pendiente | Checks, revisión, PR, CI y merge |
+| Validación y publicación | Lead | Código validado en CI | Release controlado por PR #3; ver enlaces al cierre |
 
 Inventario inicial: checkout main limpio, sin PRs abiertas. CI del merge anterior
 pasó (620 tests). Los fallos de ramas antiguas ya corregidos no son fallos actuales.
@@ -24,7 +24,7 @@ Hipótesis local a refutar primero: la validez interna de un paquete no establec
 que sea la corrida actualmente activa; un replay autorizado debe distinguirse de
 la publicación operativa por defecto. No cambiar el contrato P95/selección del agente.
 
-Reanudación: finalizar PR/CI y registrar enlaces y resultado remoto antes del merge. No publicar datos individuales/modelos en GitHub.
+Reanudación funcional: configurar tenant/diccionario/política y evaluar shadow; consultar PR #3 para el estado de release. No publicar datos individuales/modelos en GitHub.
 
 ## Caracterización y elección previa
 
@@ -112,8 +112,8 @@ fetch pendiente permanece sin límite y pérdida de conexión requiere recarga.
 Checkpoint legacy requiere reentrenar; callback arbitrario exige identidad
 explícita del operador; sólo hay reemplazos atómicos individuales.
 
-Pendiente de release: registrar prueba final de recuperación, revisión y CI/PR,
-merge con checks passing y sincronizar main. No quedan workers editando código.
+Revisión de código cerrada y recuperación comprobada abajo. No quedan workers
+editando código. Release controlado por PR #3; no se fusiona con checks fallidos.
 
 
 Cierre local de recuperación: `py -m pytest tests/test_publication_state.py tests/test_run_lifecycle.py -q --tb=short`
@@ -122,3 +122,27 @@ RuntimeError/KeyboardInterrupt y preservación de contexto previo. Un test de
 eliminación esperaba ValueError incorrectamente; la API emite FileNotFoundError.
 Se precisó el oráculo por causa y se conservaron las aserciones de ausencia de
 casos y página pendiente. No se debilitó la conducta exigida ni el baseline.
+
+
+## Evidencia remota y cierre documental
+
+Código revisado: 1ad19ce. [PR #3](https://github.com/Mirloct/MV_v1/pull/3).
+Ambos CI de código pasaron:
+[push](https://github.com/Mirloct/MV_v1/actions/runs/46347783795) y
+[pull request](https://github.com/Mirloct/MV_v1/actions/runs/46347818137).
+Push: **676 passed, 121 warnings, 186.85s**, Python3.13.18/Linux; complexity gate
+passed. Las advertencias registran migraciones futuras de pandas/sklearn/SciPy,
+correlación de fixture constante y dependencias; no se ocultaron ni se declaran
+resueltas. Compatibilidad con pandas4/SciPy1.19 queda sin certificar.
+
+Chequeo documental independiente: fuentes existentes, anchors HTML, JSON de ejemplo
+validado contra decision.schema.json y fences balanceados, passed. Chromium real
+renderizó **20/20 diagramas**, cero errores de página/parse y sección Copilot presente;
+screenshot local en artifacts/logs/state_review_documentation.png. Primer intento
+sin executablePath falló por navegador Playwright no instalado para esa revisión;
+se usó Chrome instalado explícitamente como los tests existentes. Ningún skip.
+
+El cierre posterior es sólo documentación y HTML generado; el estado final de
+checks/merge está en PR #3. La integración conserva CI para todos los commits.
+Siguiente trabajo de producto: diccionario y criterios/capacidad aprobados, tenant
+Copilot y evaluación prospectiva a capacidad fija; no son features desplegadas.

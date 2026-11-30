@@ -1,0 +1,50 @@
+# Second modelling pass -- copy to configs/second_pass.yaml, edit, then run:
+#   python second_pass.py --spec configs/second_pass.yaml
+#
+# When to use it: Phase 8d reported the first pass's OOT queue as DOMINATED by
+# one pattern (artifacts/reports/pattern_dominance_<model>.md). This pass
+# re-models WITHOUT that pattern so the queue's capacity goes to what it hid.
+# The first pass is untouched; outputs go to artifacts/passes/<run_label>/.
+#
+# Rules enforced before anything runs (the run stops naming the problem):
+#   * every exclusion needs a written reason (>= 15 chars, no <placeholders>);
+#   * decided_by is required; unknown keys are errors;
+#   * column names must exist in the panel (closest matches are suggested);
+#   * row rules may not remove more than max_excluded_row_share of the panel
+#     nor empty a period.
+# Each applied spec is appended to artifacts/modeling_decisions.jsonl/.md.
+#
+# Choosing the route (measured in tools/second_pass_route_benchmark.py on the
+# synthetic panel with an injected "ruleteo" pattern; see docs/second_pass.md):
+#   * exclude_variables  -> best recovery of other patterns, but the models go
+#     BLIND to those variables: anomalies of other kinds on them are lost.
+#   * exclude_rows/signature -> keeps the variables; removes rows whose
+#     unusualness is explained by them (>99% of the pattern, ~50% precision).
+#   * The non-destructive option needs no spec: Phase 8d already writes
+#     pattern_dominance_<model>_diversified_queue.csv (same capacity, every
+#     pattern gets a turn).
+
+version: 1
+run_label: sin_ruleteo                 # folder name under artifacts/passes/
+decided_by: "Nombre Apellido"          # who takes responsibility
+based_on_run: primera_pasada           # free text: which run motivated this
+max_excluded_row_share: 0.5            # safety cap on rows removed
+notes: ""
+
+exclude_variables: []
+#  - name: monthly_transactions_amount
+#    reason: "Firma del patrón ruleteo; ya investigado en la primera pasada."
+
+exclude_rows:
+  - signature:
+      variables: [monthly_transactions_amount, withdrawal_amount]
+      min_share: 0.5    # these variables explain >= 50% of the row's deviation
+      min_z: 3.0        # and at least one is >= 3 robust SDs from the train median
+    expand_to_entity: false
+    scope: fit_and_queue
+    reason: "Filas cuyo desvío lo explica el patrón ruleteo (ya derivado a investigación en la primera pasada)."
+#  - all_of:
+#      - {column: monthly_transactions_count, op: ">", value: 120}
+#    reason: "..."
+#  - entities_file: artifacts/reports/entidades_ruleteo.csv   # CSV with an entity_id column
+#    reason: "..."

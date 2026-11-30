@@ -2,7 +2,7 @@
 
 Fuentes/inputs: main.py, configs/pipeline.yaml, paquetes de artifacts/reports/agent_triage,
 triage/*.md/json, resultados externos y documentación Microsoft enlazada.
-Creado/modificado: 2026-11-29. Estado: ML/exportación/validación/publicación locales;
+Creado: 2026-11-29. Modificado: 2026-11-30. Estado: ML/exportación/validación/publicación locales;
 integración del tenant Copilot descrita para configurar, no desplegada.
 
 ## 1. Responsabilidades y orden completo
@@ -23,8 +23,13 @@ flowchart TD
     G --> H[Evaluar test y puntuar OOT]
     H --> I[Excel control P95 y tarjetas P95/P97/P99]
     H --> J[Unión P95 con historia y scores mensuales]
-    J --> K[JSON, JSONL, lotes y manifiesto]
-    K --> L[Finalizar main y registrar corrida actual]
+    J --> K[JSON, JSONL, lotes, instrucciones y manifiesto]
+    K -->|disponible| L[Registrar awaiting_agent]
+    K -->|fallo explícito| U[Registrar package_unavailable]
+    H --> T[Suite, sensibilidad e interpretabilidad]
+    K --> T
+    U --> T
+    T --> V[Reportes HTML/MD y resumen final]
     L --> M[Copilot: instrucciones, diccionario y política]
     M --> N[Decidir todos los casos por lotes]
     N --> O[Consolidar decisiones y justificaciones]
@@ -36,8 +41,10 @@ flowchart TD
 
 Main invalida la vista anterior al iniciar una corrida bajo lock. El registro
 `artifacts/reports/agent_triage/active_run.json` permanece `preparing` hasta el
-cierre satisfactorio; después pasa a `awaiting_agent`. No declara que Copilot
-haya respondido. La página sólo pasa a selección lista tras el segundo comando.
+cierre satisfactorio; después pasa a `awaiting_agent` si existe el paquete o a
+`package_unavailable` si la Fase 9a falló. En ambos casos, suite, sensibilidad,
+interpretabilidad y reportes ya continuaron. No declara que Copilot haya respondido.
+La página sólo pasa a selección lista tras el segundo comando.
 Un paquete anterior puede ser íntegro y aun así no ser el vigente: el destino
 operativo rechaza ese replay, sin reemplazar la página actual.
 
@@ -71,7 +78,11 @@ preprocesamiento o hashes puede exigir reentrenar: no borrar el guard para forza
 
 Al finalizar, tomar la ruta `P95 agent evidence` del resumen. En
 `artifacts/reports/agent_triage/RUN_ID/` están `cases.json`, `cases.jsonl`,
-`schema.json`, `manifest.json` y `batches/batch_00001.json`, etc.
+`schema.json`, `instructions.json`, `manifest.json` y `batches/batch_00001.json`, etc.
+
+`instructions.json` conserva una copia versionada de las instrucciones del agente,
+el contexto operativo, las plantillas de diccionario/política y el esquema de
+respuesta. Debe entregarse junto con cada lote; su presencia no ejecuta Copilot.
 
 - P95 es la unión de cortes numéricos de ambos detectores sobre máximos por
   persona del OOT completo, incluyendo empates. No recalcular percentiles por lote.
@@ -89,6 +100,11 @@ P95 limita la cobertura: el agente no ve candidatos fuera de ese universo. El
 reporte ML y sus tarjetas son descriptivos, no el número de casos que seleccionó
 el agente. El reporte se genera antes de su intervención; el dashboard final es
 la salida operativa posterior.
+
+La Fase 9a es un handoff asíncrono. Si no puede escribir el paquete, registra el
+error y `package_unavailable`, mantiene la página operativa sin casos y continúa
+con las Fases 9c–11. El reporte explica la degradación. Se debe reparar la causa y
+repetir la exportación antes de enviar datos al agente; nunca usar una corrida vieja.
 
 ## 4. Apartado especializado: Copilot Studio
 

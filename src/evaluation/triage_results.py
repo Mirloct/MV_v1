@@ -2,8 +2,9 @@
 
 Inputs: local P95 cases, external JSON decisions, versioned policy and schema.
 Created: 2026-11-29
-Last modified: 2026-11-29
+Last modified: 2026-11-30
 Changelog: 2026-11-29 — strict parsing, exact coverage and evidence references.
+2026-11-30 — require the versioned instruction bundle in every agent package.
 """
 from __future__ import annotations
 
@@ -59,7 +60,9 @@ def _required_files(manifest: dict) -> set:
     expected_count = (manifest["case_count"] + size - 1) // size
     if len(batches) != expected_count or len(set(batches)) != expected_count or manifest["batch_count"] != expected_count:
         raise ValueError("manifest batch coverage/count mismatch; restore the original package")
-    return {"cases.json", "schema.json", "cases.jsonl", *batches}
+    if manifest.get("instructions") != "instructions.json":
+        raise ValueError("manifest instruction bundle is missing; restore the original package")
+    return {"cases.json", "schema.json", "cases.jsonl", "instructions.json", *batches}
 
 
 def verified_package(cases_path: str | Path) -> dict:

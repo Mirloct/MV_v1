@@ -3,9 +3,10 @@
 Data sources / inputs: full IF/VAE OOT entity-score maps, representative
 explanation tables, supplied retained panel history, panel schema and OOT periods.
 Created: 2026-11-29
-Last modified: 2026-11-29
+Last modified: 2026-11-30
 Changelog: 2026-11-29 — added strict JSON evidence, bounded batches, hashes and
 atomic run-scoped publication with explicit evidence availability.
+2026-11-30 — package versioned agent instructions and response contracts locally.
 """
 from __future__ import annotations
 
@@ -28,6 +29,7 @@ from src.evaluation.review_policy import review_ids
 
 SCHEMA_VERSION = "2.0"
 METADATA_DATE = "2026-11-29"
+TRIAGE_ROOT = Path(__file__).resolve().parents[2] / "triage"
 
 
 def _records(frame: pd.DataFrame) -> list[dict]:
@@ -167,6 +169,30 @@ def _write_json(path: Path, value) -> None:
                                separators=(",", ":")) + "\n", encoding="utf-8")
 
 
+def _instruction_bundle(run_id: str) -> dict:
+    """Freeze the repository-controlled instructions used with every exported batch."""
+    return {
+        "schema_version": SCHEMA_VERSION,
+        "run_id": run_id,
+        "execution_contract": {
+            "agent_response_blocks_pipeline": False,
+            "operational_dashboard_requires_validated_selection": True,
+            "unfiltered_candidate_fallback": False,
+        },
+        "agent_instructions": (TRIAGE_ROOT / "AGENT.md").read_text(encoding="utf-8"),
+        "operational_context": (TRIAGE_ROOT / "CONTEXT.md").read_text(encoding="utf-8"),
+        "dictionary_template": json.loads(
+            (TRIAGE_ROOT / "dictionary.template.json").read_text(encoding="utf-8")
+        ),
+        "policy_template": json.loads(
+            (TRIAGE_ROOT / "policy.template.json").read_text(encoding="utf-8")
+        ),
+        "decision_schema": json.loads(
+            (TRIAGE_ROOT / "decision.schema.json").read_text(encoding="utf-8")
+        ),
+    }
+
+
 def _write_package(stage: Path, envelope: dict, batch_size: int, columns: list, panel_schema: dict, population: int,
                    identity_columns) -> list[str]:
     cases = envelope["cases"]
@@ -175,6 +201,7 @@ def _write_package(stage: Path, envelope: dict, batch_size: int, columns: list, 
         for case in cases:
             stream.write(json.dumps(case, ensure_ascii=False, allow_nan=False, sort_keys=True) + "\n")
     _write_json(stage / "schema.json", _envelope_schema())
+    _write_json(stage / "instructions.json", _instruction_bundle(envelope["run_id"]))
     (stage / "batches").mkdir()
     batches = []
     for start in range(0, len(cases), batch_size):
@@ -196,6 +223,7 @@ def _write_package(stage: Path, envelope: dict, batch_size: int, columns: list, 
         "ordered_case_ids": [c["case_id"] for c in cases], "source_columns": columns,
         "panel_schema": panel_schema, "oot_population_count": population,
         "identity_columns": list(identity_columns),
+        "instructions": "instructions.json",
         "history_scope": "retained_panel", "workflow_state": "unavailable",
         "hash_algorithm": "SHA256", "files": files,
     })
@@ -261,5 +289,6 @@ def export_agent_package(*, entity_records: pd.DataFrame, schema: PanelSchema,
         raise RuntimeError(f"agent export publication: {error}; retry with a new run_id or out_dir") from error
     return {"package_dir": str(target), "cases_json": str(target / "cases.json"),
             "cases_jsonl": str(target / "cases.jsonl"), "schema": str(target / "schema.json"),
+            "instructions": str(target / "instructions.json"),
             "manifest": str(target / "manifest.json"),
             "batches": [str(target / name) for name in batches]}

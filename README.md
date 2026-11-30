@@ -1,7 +1,10 @@
 # Modelo — Framework de Detección de Anomalías Bancarias
 
-**Priorización investigativa IA (2026-11-29):** se exporta la unión P95 a JSON,
+**Priorización investigativa IA (actualizada 2026-11-30):** se exporta la unión P95 a JSON,
 JSONL y lotes con manifiesto en `artifacts/reports/agent_triage/<run_id>/`.
+El paquete incluye `instructions.json` con instrucciones, contexto y contratos
+versionados. Su generación y la respuesta posterior del agente son asíncronas:
+la suite, la interpretabilidad y los reportes continúan sin esperarlas.
 Los ejes propuestos son desbalance patrimonial e interacciones con listas negativas,
 con diccionario integral obligatorio. Excel sigue P95. El dashboard sólo contiene
 la selección validada del agente con justificaciones; hasta importarla queda pendiente.
@@ -26,7 +29,7 @@ un archivo de ground truth **separado**, de modo que los detectores nunca las ve
 al entrenar.
 
 El pipeline es **ejecutable de punta a punta**: `python main.py` prepara datos,
-ajusta/evalúa modelos y genera Excel de control OOT, paquete P95, diagnóstico
+ajusta/evalúa modelos y genera Excel de control OOT, intenta el paquete P95, diagnóstico
 cruzado IF–VAE y reporte HTML/MD. Deja el dashboard pendiente; la segunda etapa
 publica exclusivamente la selección validada del agente con sus motivos.
 Está construido sobre un diseño estrictamente cronológico y

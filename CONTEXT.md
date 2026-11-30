@@ -13,7 +13,10 @@ State review (2026-11-29): see `docs/state_machine_inventory.md` (32 families),
 `docs/execution_ml_agents_copilot.md` (ML commands through external agents;
 specialized Copilot Studio setup, batching, consolidation and publication).
 Canonical publication requires `agent_triage/active_run.json` ownership:
-main starts preparing and registers awaiting_agent only on successful completion.
+main starts preparing and registers awaiting_agent only when the package exists;
+an export failure records package_unavailable after the ML/report run completes.
+Agent package generation and response are non-blocking for the diagnostic suite,
+interpretability, attribution workbook and ML reports. Failures remain explicit.
 Old packages require explicit separate --out; unknown/corrupt current authority
 invalidates the operational page to pending. No candidate fallback.
 VAE acceptance uses train+validation only; missing health blocks release.
@@ -27,7 +30,9 @@ There is no tenant integration, cloud site or shared case database deployed here
 
 Current investigative extension (2026-11-29): every pipeline run also exports the
 full numeric P95 detector union to local `artifacts/reports/agent_triage/<run_id>/`
-as JSON, JSONL, batches, schema and hashed manifest. It preserves all retained panel
+as JSON, JSONL, batches, schema, `instructions.json` and hashed manifest. The
+instruction bundle freezes `triage/AGENT.md`, operational context, dictionary/policy
+templates and response schema for that package. It preserves all retained panel
 periods and available explanation rows; it cannot recover previously removed rows.
 Excel stays P95. Main publishes a pending data-free analyst page; only
 `scripts/build_triaged_dashboard.py` may publish validated selected_for_review cases

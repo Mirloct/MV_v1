@@ -146,3 +146,21 @@ El cierre posterior es sólo documentación y HTML generado; el estado final de
 checks/merge está en PR #3. La integración conserva CI para todos los commits.
 Siguiente trabajo de producto: diccionario y criterios/capacidad aprobados, tenant
 Copilot y evaluación prospectiva a capacidad fija; no son features desplegadas.
+
+## Addendum 2026-11-30 — handoff no bloqueante
+
+La Fase 9a ahora produce `instructions.json` dentro del paquete y no controla la
+ejecución de la suite, interpretabilidad o reportes. Un fallo se registra como
+`package_unavailable`; la página del analista permanece sin casos y no existe
+fallback. Pruebas focalizadas cubren exportación, hashes, contratos, registro y
+render de estado degradado. El diagrama vigente está en
+`docs/execution_ml_agents_copilot.md`.
+
+Evidencia local final: suite raíz **681 passed, 92 subtests, 11 warnings** en
+525.65s; gate de complejidad passed sin ampliar las 93 excepciones legacy.
+Una corrida `--reuse-trained --quick` con `export_agent_package` forzado a
+`OSError` terminó con exit0: Fase 9c 162.16s, Fase 9d 76.78s, interpretabilidad
+IF/VAE, workbook y Fase 11 completadas. El registro quedó `package_unavailable`
+y el reporte mostró la degradación sin candidatos. Una corrida posterior
+`--best-params --quick` restauró `awaiting_agent`, verificó 43 casos, manifiesto,
+hashes e `instructions.json` ligados al run_id; dashboard pendiente sin `data-id`.

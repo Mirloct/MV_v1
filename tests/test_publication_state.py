@@ -1,9 +1,10 @@
 """Independent run-freshness characterization and operational replay regressions.
 
-Inputs: synthetic package/response/policy and canonical dashboard in a temp workspace.
+Data sources / inputs: synthetic package/response/policy and canonical dashboard in a temp workspace.
 Created: 2026-11-29
-Last modified: 2026-11-29
+Last modified: 2026-11-30
 Changelog: 2026-11-29 — detect old-run publication replacing a newer pending page.
+2026-11-30 — verify package-unavailable blocks operational publication.
 """
 import json
 from pathlib import Path
@@ -14,7 +15,11 @@ import pytest
 from src.data.loader import PanelSchema
 from src.evaluation.agent_export import export_agent_package
 from src.reporting.triaged_dashboard import build_triaged_dashboard, write_pending_dashboard
-from src.reporting.publication_state import begin_publication_run, register_agent_package
+from src.reporting.publication_state import (
+    begin_publication_run,
+    register_agent_package,
+    register_agent_package_unavailable,
+)
 
 
 @pytest.fixture
@@ -129,3 +134,17 @@ def test_invalid_registry_does_not_leave_a_ready_page_looking_current(old_run):
     with pytest.raises(ValueError, match="active run"):
         build_triaged_dashboard(**old_run)
     assert "OLD_CASE" not in Path("artifacts/reports/analyst_dashboard.html").read_text(encoding="utf-8")
+
+
+def test_successful_pipeline_can_register_package_unavailable_without_authorizing_dashboard(old_run):
+    begin_publication_run("new_run")
+    write_pending_dashboard("artifacts/reports/agent_triage/new_run/cases.json")
+    register_agent_package_unavailable()
+    state = json.loads(Path("artifacts/reports/agent_triage/active_run.json").read_text())
+    assert state["status"] == "package_unavailable"
+    assert state["cases_path"] is None
+    with pytest.raises(ValueError, match="unavailable"):
+        build_triaged_dashboard(**old_run)
+    page = Path("artifacts/reports/analyst_dashboard.html").read_text(encoding="utf-8")
+    assert "Pendiente" in page
+    assert "OLD_CASE" not in page

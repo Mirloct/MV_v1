@@ -2,8 +2,9 @@
 
 Data sources / inputs: artifacts/reports/agent_triage/active_run.json and cases.json.
 Created: 2026-11-29
-Last modified: 2026-11-29
+Last modified: 2026-11-30
 Changelog: 2026-11-29 — atomic current-run ownership, explicit historical replay.
+2026-11-30 — record unavailable agent packages without blocking independent reports.
 """
 from __future__ import annotations
 
@@ -54,7 +55,7 @@ def _active_state() -> dict:
         raise ValueError("No valid active run registered; execute main.py or use a separate --out for historical replay") from error
     if not isinstance(state, dict) or state.get("schema_version") != 1:
         raise ValueError("active run registry is invalid; execute main.py to rebuild it")
-    if state.get("status") not in {"preparing", "awaiting_agent"}:
+    if state.get("status") not in {"preparing", "awaiting_agent", "package_unavailable"}:
         raise ValueError("active run registry has unknown status; execute main.py to rebuild it")
     if not isinstance(state.get("run_id"), str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}", state["run_id"]):
         raise ValueError("active run registry has invalid identity; execute main.py to rebuild it")
@@ -70,11 +71,21 @@ def register_agent_package(cases_path: str) -> None:
     _write_state({**state, "status": "awaiting_agent", "cases_path": str(Path(cases_path).resolve())})
 
 
+def register_agent_package_unavailable() -> None:
+    """Close successful ML/report work while keeping analyst publication disabled."""
+    state = _active_state()
+    _write_state({**state, "status": "package_unavailable", "cases_path": None})
+
+
 def require_current_package(cases_path: str, destination: Path) -> str | None:
     """Guard only canonical publication; explicit isolated outputs support historical replay."""
     if destination.resolve() != Path(paths.ANALYST_DASHBOARD_DEFAULT).resolve():
         return
     state = _active_state()
+    if state["status"] == "package_unavailable":
+        raise StalePublicationError(
+            "active run agent package is unavailable; inspect Phase 9a and rerun main.py"
+        )
     if state["status"] != "awaiting_agent":
         raise StalePublicationError("active run is still preparing; wait for main.py to finish its agent package")
     if state.get("cases_path") != str(Path(cases_path).resolve()):

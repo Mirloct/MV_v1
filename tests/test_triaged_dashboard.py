@@ -36,7 +36,7 @@ def flow(tmp_path):
     cases = json.loads(Path(package["cases_json"]).read_text(encoding="utf-8"))
     policy = {"policy_version": "synthetic-reviewed", "mode": "review", "status": "approved",
               "approved_by": "synthetic-owner", "approved_at": "2026-11-29T12:00:00Z",
-              "decision_cutoff": "2026-11-28T23:59:59Z"}
+              "decision_cutoff": "2026-11-28T23:59:59Z", "variable_dictionary": {"dictionary_version": "synthetic-dict-1", "verified_complete": True}}
     decisions = [{"case_id": c["case_id"], "priority": "high", "selected_for_review": c["entity_id"] == "PERSON_095",
                   "justification": "Revisar abonos según política sintética", "reason_codes": ["abonos"],
                   "evidence_paths": ["/history/0/abonos"], "uncertainties": [],
@@ -166,7 +166,7 @@ def test_missing_detector_score_is_unavailable_not_zero_or_crash(tmp_path):
                                    oot_periods=["2026-11"], run_id="missing_detector", out_dir=str(tmp_path))
     case = json.loads(Path(package["cases_json"]).read_text(encoding="utf-8"))["cases"][0]
     policy = {"mode": "review", "status": "approved", "policy_version": "test", "approved_by": "test-owner",
-              "approved_at": "2026-11-29T12:00:00Z", "decision_cutoff": "2026-11-28T23:59:59Z"}
+              "approved_at": "2026-11-29T12:00:00Z", "decision_cutoff": "2026-11-28T23:59:59Z", "variable_dictionary": {"dictionary_version": "synthetic-dict-1", "verified_complete": True}}
     response = {"run_id": "missing_detector", "policy_version": "test", "decisions": [
         {"case_id": case["case_id"], "priority": "high", "selected_for_review": True,
          "justification": "Revisar abonos observados", "reason_codes": ["abonos"],
@@ -200,7 +200,7 @@ const {pathToFileURL} = require('node:url');
 const {chromium} = require(process.env.PLAYWRIGHT_MODULE || 'C:/Users/Marco/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright');
 (async()=>{
   const browser = await chromium.launch({headless:true,
-    ...(process.platform==='win32' ? {executablePath:'C:/Program Files/Google/Chrome/Application/chrome.exe'} : {})});
+    executablePath:process.env.CHROME_PATH || (process.platform==='win32' ? 'C:/Program Files/Google/Chrome/Application/chrome.exe' : undefined)});
   try {
     for (const width of [1365,390]) {
       const page = await browser.newPage({viewport:{width,height:900}});
@@ -222,6 +222,57 @@ const {chromium} = require(process.env.PLAYWRIGHT_MODULE || 'C:/Users/Marco/.cac
       assert.deepEqual(errors,[]);
       await page.close();
     }
+  } finally { await browser.close(); }
+})().catch(error=>{console.error(error);process.exit(1);});
+"""
+    result = subprocess.run(["node", "-e", browser_script, flow["out_path"]],
+                            capture_output=True, text=True, encoding="utf-8", timeout=60)
+    assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.parametrize("status", ["pending_agent", "package_unavailable"])
+def test_report_dataset_table_omits_zero_queue_while_agent_is_pending(status):
+    import main
+    assert main._report_headline_counts(status, 0, 0.0, 0, 0.0) == {}
+    assert main._report_headline_counts("validated_review", 8, 0.016, 0, 0.0) == {
+        "anomaly_rate": 0.016, "n_anomalies": 8}
+    assert main._report_headline_counts("validated_review", None, None, 3, 0.1) == {
+        "anomaly_rate": 0.1, "n_anomalies": 3}
+
+
+def test_report_cards_state_the_agent_selected_p95_dashboard_contract():
+    from src.reporting.percentile_cards import percentile_cards_html, percentile_cards_markdown
+    scores = {f"P{i}": float(i) for i in range(100)}
+    context = {"chart_data": {"models": {"iforest": {"true_oot_entity_scores": scores},
+                                         "vae": {"true_oot_entity_scores": scores}}}}
+    for text in (percentile_cards_html(context), percentile_cards_markdown(context)):
+        assert "únicamente P99" not in text
+        assert "seleccionados por el agente" in text
+
+
+def test_case_closed_before_this_publication_is_flagged_as_a_new_alert(flow):
+    build_triaged_dashboard(**flow)
+    browser_script = r"""
+const assert = require('node:assert/strict');
+const {pathToFileURL} = require('node:url');
+const {chromium} = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
+(async()=>{
+  const browser = await chromium.launch({headless:true,
+    executablePath:process.env.CHROME_PATH || (process.platform==='win32' ? 'C:/Program Files/Google/Chrome/Application/chrome.exe' : undefined)});
+  try {
+    const url = pathToFileURL(process.argv[1]);
+    const page = await browser.newPage();
+    await page.addInitScript(([key])=>{ if(!sessionStorage.getItem('seeded')){ sessionStorage.setItem('seeded','1');
+      localStorage.setItem(key, JSON.stringify({PERSON_095:{status:'cerrado',changed_at:'2020-01-01T00:00:00Z'}})); } },
+      ['analyst-case-status:v1:' + url.pathname]);
+    await page.goto(url.href);
+    const row = page.locator('tr[data-id="PERSON_095"]');
+    assert.equal(await row.getAttribute('data-case-status'), 'cerrado');   // state kept
+    assert.equal(await row.getAttribute('data-realert'), '1');
+    assert.match(await row.locator('.case-date').innerText(), /alerta nueva/);
+    await row.locator('select').selectOption('en_revision');                // managed now -> not a re-alert
+    assert.equal(await row.getAttribute('data-realert'), '0');
+    assert.doesNotMatch(await row.locator('.case-date').innerText(), /alerta nueva/);
   } finally { await browser.close(); }
 })().catch(error=>{console.error(error);process.exit(1);});
 """

@@ -199,8 +199,30 @@ def _normalize_name(name: str) -> str:
 
 
 def _to_float32(X):
-    """Picklable helper: cast an array-like to float32 (used for booleans)."""
+    """Picklable helper: cast an array-like to float32 (used for booleans).
+
+    A nullable pandas boolean (``boolean`` dtype, e.g. from parquet) carries
+    ``pd.NA``, which numpy cannot cast; it becomes ``NaN`` like any other null
+    so the downstream contracts (VAE binary block -> neutral 0, IF missing
+    routing) apply instead of a ``TypeError`` during OOT scoring.
+    """
+    if isinstance(X, (pd.DataFrame, pd.Series)):
+        X = X.astype(object).where(X.notna(), np.nan)
     return np.asarray(X, dtype=np.float32)
+
+
+def _passthrough_array(s: pd.Series) -> np.ndarray:
+    """One raw column as the numpy array PanelFeatureEngineer passes through."""
+    if pd.api.types.is_bool_dtype(s) and not s.isna().any():
+        return s.to_numpy(dtype=bool)
+    if pd.api.types.is_bool_dtype(s):
+        # Nullable ``boolean`` with pd.NA: keep True/False and a plain NaN
+        # (numpy bool has no missing value); _to_float32 scores it as missing.
+        return s.astype(object).where(s.notna(), np.nan).to_numpy()
+    if pd.api.types.is_numeric_dtype(s):
+        # Covers nullable Int64 (-> float64 with NaN) and plain floats.
+        return pd.to_numeric(s, errors="coerce").astype("float64").to_numpy()
+    return s.astype(object).to_numpy()
 
 
 # --------------------------------------------------------------------------- #
@@ -462,14 +484,7 @@ class PanelFeatureEngineer(BaseEstimator, TransformerMixin):
 
         data = {}
         for col in self.kept_columns_:
-            s = df[col]
-            if pd.api.types.is_bool_dtype(s):
-                data[col] = s.to_numpy(dtype=bool)
-            elif pd.api.types.is_numeric_dtype(s):
-                # Covers nullable Int64 (-> float64 with NaN) and plain floats.
-                data[col] = pd.to_numeric(s, errors="coerce").astype("float64").to_numpy()
-            else:
-                data[col] = s.astype(object).to_numpy()
+            data[col] = _passthrough_array(df[col])
         res = pd.DataFrame(data, index=df.index)
 
         for num, den, name in getattr(self, "ratio_specs_", []):

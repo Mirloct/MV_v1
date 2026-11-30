@@ -943,6 +943,10 @@ P95 checkpoint, stacking, or the VAE deliverable.
 After external processing, `scripts/build_triaged_dashboard.py` validates the
 entire P95 response and publishes selected cases only. Publication is required
 and fails closed; a failure leaves the page pending, not an older unfiltered queue.
+An `approved/review` policy must declare a verified, non-draft
+`variable_dictionary`. Case state persists per entity and page path across
+publications; a managed case re-selected by a later publication is marked
+"alerta nueva en esta publicación" without changing its state.
 
 **Candidate selection is the numeric P95 union; operational selection belongs
 to the agent.** Phase 8 computes maximum OOT scores per entity. The package

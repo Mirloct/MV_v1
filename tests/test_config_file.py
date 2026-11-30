@@ -277,6 +277,22 @@ class TestResolveIdentificationColumns(unittest.TestCase):
         self.assertEqual(resolved, ("area", "puesto"))                 # missing one silently dropped
         self.assertIn("no_existe", " ".join(captured.output))
 
+    def test_missing_columns_fail_the_health_check_only_on_a_real_panel(self):
+        cfg = main.PipelineConfig(identification_columns=("area", "no_existe"))
+        captured = []
+        original = main.observability.check
+        main.observability.check = lambda **kw: captured.append(kw)
+        try:
+            with self.assertLogs(self.log, level="WARNING"):
+                main._resolve_identification_columns(cfg, self.df, self.log)
+                main._resolve_identification_columns(cfg, self.df, self.log, synthetic=True)
+        finally:
+            main.observability.check = original
+        real, synthetic = captured
+        self.assertFalse(real["passed"])
+        self.assertTrue(synthetic["passed"])
+        self.assertEqual(synthetic["observed"]["missing"], ["no_existe"])   # still recorded
+
     def test_disabling_identity_columns_leaves_only_the_explicit_list(self):
         cfg = main.PipelineConfig(identification_columns=("area",), analyst_identity_columns=())
         self.assertEqual(main._resolve_identification_columns(cfg, self.df, self.log), ("area",))

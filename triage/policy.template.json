@@ -174,7 +174,7 @@
     "pipeline_sequence": [
       "main exports full P95 package and leaves dashboard pending",
       "operator obtains and validates complete agent response",
-      "standalone builder publishes selected cases and justifications; command forthcoming"
+      "standalone builder publishes selected cases and justifications: scripts/build_triaged_dashboard.py"
     ]
   }
 }

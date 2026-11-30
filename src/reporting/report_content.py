@@ -176,12 +176,14 @@ METRIC_GLOSSARY: dict[str, tuple[str, str]] = {
         "de confiabilidad del modelo, no una medida de si acierta.",
     ),
     "n_flagged": (
-        "En palabras simples: cuántos casos, en total, terminaron generando "
-        "una alerta en esta corrida. En términos técnicos, es la cantidad de "
-        "filas por encima del umbral de alerta calibrado.",
-        "Volumen operativo, no calidad: indica cuánto trabajo genera la "
-        "cola de revisión, y debe leerse contra la capacidad de revisión "
-        "disponible.",
+        "En palabras simples: cuántas filas persona-mes quedan en el 5% de "
+        "puntajes más altos al juntar train, validación, test y OOT. En "
+        "términos técnicos, es el tamaño del grupo 'anómalo' inducido por el "
+        "cuantil 95 que usan la silueta y Calinski-Harabasz.",
+        "Es casi siempre el 5% del total de filas por construcción, por lo "
+        "que no mide calidad ni carga operativa. La cola operativa es la "
+        "selección validada del agente sobre la unión P95 OOT; el umbral "
+        "calibrado en validación se reporta aparte.",
     ),
     "threshold_value": (
         "En palabras simples: el puntaje de sospecha a partir del cual un "

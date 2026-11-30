@@ -24,7 +24,7 @@ Data sources / inputs: explicit agent selections and justifications, detector OO
 scores/percentiles, exported explanation tables, retained entity history, and the
 legacy technical review percentile.
 Created: 2026-08-30
-Last modified: 2026-11-29
+Last modified: 2026-11-30
 Changelog:
 - 2026-11-22: Made the review universe, labels, recurrence, and logs use the
   configured official percentile (P99 by default).
@@ -33,6 +33,7 @@ Changelog:
 - 2026-11-29: Search current case status rather than every dropdown option label.
 - 2026-11-29: Bound the mobile table column so horizontal scrolling remains reachable.
 - 2026-11-29: Clarify default pending, explicit technical legacy and retained-history contracts.
+- 2026-11-30: Mark managed cases re-selected by a later publication of the same page.
 """
 
 from __future__ import annotations
@@ -111,6 +112,7 @@ def build_analyst_dashboard(
     identity_columns: Sequence[str] = ("puesto",),
     review_percentile: float = 99.0,
     *, agent_selection: Optional[dict] = None, technical_legacy: bool = False,
+    selection_created_at: Optional[str] = None,
 ) -> str:
     """Render the single, unified analyst review-queue dashboard.
 
@@ -166,6 +168,9 @@ def build_analyst_dashboard(
             for membership when an agent selection is supplied.
         technical_legacy: Explicit nonoperational regression/technical view only.
             Default False leaves a data-free pending queue without agent selection.
+        selection_created_at: ISO time the selected package was created. A case
+            managed before it and selected again is flagged as a new alert;
+            replaying the same package never re-flags. None disables the flag.
         agent_selection: Explicit ready/pending selection, ordered entity IDs,
             decisions with justifications, run/policy versions and detector P95
             candidate memberships. Pending selections contain no selected IDs.
@@ -513,6 +518,7 @@ var N_TOTAL_OOT = {n_total_oot};
 var COUNTS = {_script_json(counts)};
 var RECURRENT_COUNTS = {_script_json(recurrent_counts)};
 var RECORD_COLUMNS = {_script_json(record_columns)};
+var PUBLISHED_AT = {_script_json(selection_created_at)};
 var ACTIVE_TAB = "intersection";
 var ACTIVE_PROFILE = null;
 var TAB_LABELS = {{if_only:"Solo IF", vae_only:"Solo IF+VAE", intersection:"Intersección", reviewed:"Casos revisados"}};
@@ -577,10 +583,19 @@ function syncCaseUI(profileKey){{
   if(select){{select.value=c.status;select.className="case-select status-"+c.status;}}
   var date=document.querySelector('[data-case-date="'+profileKey+'"]');
   if(date) date.textContent=c.changed_at ? formatChanged(c.changed_at) : "—";
+  var realert=predatesPublication(c);
+  if(row) row.dataset.realert=realert ? "1" : "0";
+  if(date && realert) date.textContent+=" · alerta nueva en esta publicación";
   if(ACTIVE_PROFILE===PROFILES[profileKey]){{
     document.getElementById("mCaseStatus").value=c.status;
     document.getElementById("mCaseChanged").textContent=c.changed_at ? "Último cambio: "+formatChanged(c.changed_at) : "Sin cambios registrados";
   }}
+}}
+// A case managed under an earlier publication of this same page that the
+// current run selected again: keep the analyst's state (case state is
+// independent of the model) but make the new alert visible instead of silent.
+function predatesPublication(c){{
+  return !!PUBLISHED_AT && c.status!=="sin_revision" && !!c.changed_at && Date.parse(c.changed_at) < Date.parse(PUBLISHED_AT);
 }}
 function refreshCaseSummary(){{
   var reviewed=Object.keys(PROFILES).filter(function(k){{return caseFor(k).status!=="sin_revision";}}).length;
@@ -987,6 +1002,7 @@ tbody td{padding:9px 10px;border-bottom:1px solid var(--border);font-size:12.5px
   background:var(--surface);color:var(--ink);font-size:11px;font-weight:700}
 .case-select.status-en_revision{border-color:var(--warn);background:var(--warn-soft);color:var(--warn)}
 .case-select.status-cerrado{border-color:var(--good);background:var(--good-soft);color:var(--good)}
+tr[data-realert="1"] .case-date{color:var(--crit)}
 .case-date{display:block;margin-top:4px;color:var(--ink-mute);font-family:"IBM Plex Mono",monospace;font-size:9px}
 
 .bottom{display:flex;align-items:center;justify-content:space-between;padding:12px 28px;

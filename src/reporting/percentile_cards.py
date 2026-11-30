@@ -2,8 +2,9 @@
 
 Data sources / inputs: chart_data.models.<detector>.true_oot_entity_scores.
 Created: 2026-11-26
-Last modified: 2026-11-26
+Last modified: 2026-11-30
 Changelog: 2026-11-26 — report P95/P97/P99 union and detector breakdown.
+2026-11-30 — card text matched the agent-selected P95 dashboard contract (was "P99 only").
 """
 from __future__ import annotations
 
@@ -50,7 +51,7 @@ def percentile_cards_html(context: dict) -> str:
         "<section id='oot-percentile-counts'><h2>Personas por percentil OOT</h2>"
         "<p>Conteos acumulados: unión de ambos detectores, sin duplicar personas. "
         "Cortes calculados sobre el bloque OOT completo; incluyen empates. "
-        "El dashboard de analista utiliza únicamente P99.</p>"
+        "El dashboard operativo publica sólo los casos de la unión P95 seleccionados por el agente y validados; nunca un corte P99.</p>"
         "<div class='tile-row'>" + "".join(cards) + "</div></section>"
     )
 
@@ -61,7 +62,7 @@ def percentile_cards_markdown(context: dict) -> str:
         return ""
     parts = ["## Personas por percentil OOT\n",
              "Conteos acumulados de personas únicas en la unión de detectores; "
-             "incluyen empates. El dashboard utiliza únicamente P99.\n",
+             "incluyen empates. El dashboard operativo publica sólo los casos de la unión P95 seleccionados por el agente y validados; nunca un corte P99.\n",
              "| Corte | Personas (unión) | IF | IF+VAE | Ambos | Población OOT |",
              "|---|---:|---:|---:|---:|---:|"]
     for row in rows:

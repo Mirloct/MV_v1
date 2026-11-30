@@ -8,6 +8,23 @@ file stays short enough to read in full before touching code.
 
 ## Purpose
 
+State review (2026-11-29): see `docs/state_machine_inventory.md` (32 families),
+`docs/state_machine_review_2026-11-29.md` (evidence/resume) and
+`docs/execution_ml_agents_copilot.md` (ML commands through external agents;
+specialized Copilot Studio setup, batching, consolidation and publication).
+Canonical publication requires `agent_triage/active_run.json` ownership:
+main starts preparing and registers awaiting_agent only on successful completion.
+Old packages require explicit separate --out; unknown/corrupt current authority
+invalidates the operational page to pending. No candidate fallback.
+VAE acceptance uses train+validation only; missing health blocks release.
+IF study identity includes objective and seed; study_tag labels never bypass it.
+VAE epoch checkpoint format2 binds the best-file digest and provenance; legacy
+resume pairs are quarantined and retrained, deployed model reuse is unaffected.
+Run closure is immutable/idempotent; late progress/events do not reopen a run.
+Dashboard search uses current status only and mobile tables scroll completely.
+Monitor transport loss means unknown execution state, not confirmed interruption.
+There is no tenant integration, cloud site or shared case database deployed here.
+
 Current investigative extension (2026-11-29): every pipeline run also exports the
 full numeric P95 detector union to local `artifacts/reports/agent_triage/<run_id>/`
 as JSON, JSONL, batches, schema and hashed manifest. It preserves all retained panel
@@ -39,7 +56,9 @@ of results, metrics, and interpretability artifacts.
 **Source at the root, every generated file under `artifacts/`.** The split is
 the organising principle: the root holds only things a human writes, and the
 whole generated state can be inspected — or deleted — in one place.
-`python main.py` rebuilds `artifacts/` from scratch.
+`python main.py` regenerates run outputs while retaining compatible tuning and
+checkpoint history. Removing `artifacts/` resets generated state; it is not done
+automatically at every invocation.
 
 ```
 Modelo-v0.1/

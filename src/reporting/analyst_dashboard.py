@@ -1,28 +1,25 @@
 """Analyst-facing "Cola de Revisión" dashboard.
 
-Ports, verbatim in layout/CSS/JS, the mockup design reviewed and approved
-across three rounds (2026-08-30, see `CHANGELOG.md`) -- same shell, header,
-two KPI tiles, single priority table, profile modal, footer legend. Only the
-data source changed: every value here comes from this project's own real
-OOT output, never mock data.
+Uses the shell, KPI tiles, priority table and profile modal derived from the
+reviewed 2026-08-30 mockup (see `CHANGELOG.md`). Values come from caller-supplied
+agent selections, detector outputs and retained panel history. Synthetic runs
+and test fixtures do not establish operational investigative quality.
 
-Fed by exactly two things this project already produces from the OOT
-block: the table :func:`src.evaluation.oot_report.export_oot_top_anomalies`
-writes to the OOT Excel deliverable (identity, band, `top_5_variables`, row
-order), and each detector's own de-duplicated OOT scores
-(`true_oot_entity_scores`, `main.py` Phase 8) plus the per-month recurrence
-view derived from the same OOT block
-(:func:`src.evaluation.oot_report.months_present_by_entity`). No business
-categorization is invented over `top_5_variables`.
+Detector explanation tables supply `top_5_variables`; de-duplicated OOT scores
+and monthly recurrence supply model context. No business categorization is
+invented over `top_5_variables`.
 
 Operational callers supply an explicit agent selection, including a pending
 empty selection before results arrive. That selection alone controls queue
 membership and order; supplied P95 candidate memberships define detector tabs.
-The None selection API retains legacy quantiles for nonoperational technical use.
-Three tabs make agreement explicit: only IF, only IF+VAE, and their intersection. The detail view embeds
-the selected individual's complete raw history (every available source row
-and column) for an offline CSV download. Case-review state is maintained in
-the browser so this self-contained HTML can be used without a backend.
+None defaults to an empty pending queue. Legacy quantile selection requires
+technical_legacy=True explicitly and is nonoperational; its P99 default does
+not control the operational agent-selected queue. Three detector tabs show
+only IF, only IF+VAE and their intersection; a fourth shows managed cases.
+The detail view embeds all supplied retained history rows and columns for the
+selected individual for an offline CSV download, without recovering removed
+source rows. Case-review state is independent of classification and maintained
+in browser localStorage; there is no shared case backend.
 Data sources / inputs: explicit agent selections and justifications, detector OOT
 scores/percentiles, exported explanation tables, retained entity history, and the
 legacy technical review percentile.
@@ -33,6 +30,9 @@ Changelog:
   configured official percentile (P99 by default).
 - 2026-11-25: Use shared raw-score review selection and validate browser case state.
 - 2026-11-29: Explicit agent selections control the queue; None is legacy technical use only.
+- 2026-11-29: Search current case status rather than every dropdown option label.
+- 2026-11-29: Bound the mobile table column so horizontal scrolling remains reachable.
+- 2026-11-29: Clarify default pending, explicit technical legacy and retained-history contracts.
 """
 
 from __future__ import annotations
@@ -148,9 +148,10 @@ def build_analyst_dashboard(
             the legacy ``months_present`` map is assigned to the base model.
         oot_records: Deprecated backwards-compatible alias for
             ``entity_records``.
-        entity_records: Complete raw panel. Every available row and source
-            column for entities in the configured-percentile review union is embedded so the
-            profile download covers full history, not only OOT.
+        entity_records: Retained panel history. All supplied rows and columns
+            for selected entities are embedded, so profile downloads cover all
+            retained periods, not only OOT. Operational membership comes from
+            agent_selection; explicit technical legacy mode uses its review union.
         identity_columns: Source column(s) displayed below the entity ID in the
             profile, one row per field, in this order. Defaults to a single
             field, the configured business default ``"puesto"``. For each
@@ -160,8 +161,9 @@ def build_analyst_dashboard(
             silently masking an earlier real value.
         out_path: Destination ``.html``. Defaults to
             ``artifacts/reports/analyst_dashboard.html``.
-        review_percentile: Nonoperational legacy percentile when agent_selection
-            is None; ignored for selection when an agent selection is supplied.
+        review_percentile: Nonoperational legacy percentile, default P99, used
+            only when agent_selection is None and technical_legacy=True. Ignored
+            for membership when an agent selection is supplied.
         technical_legacy: Explicit nonoperational regression/technical view only.
             Default False leaves a data-free pending queue without agent selection.
         agent_selection: Explicit ready/pending selection, ordered entity IDs,
@@ -618,6 +620,13 @@ window.addEventListener("storage",function(event){{
 // a band. Debounced with requestAnimationFrame so typing stays smooth even
 // with a few thousand rows.
 var _filterPending = null;
+function rowSearchText(row){{
+  var text=Array.from(row.cells).filter(function(cell){{
+    return !cell.classList.contains("casecell");
+  }}).map(function(cell){{return cell.textContent;}}).join(" ");
+  var date=document.querySelector('[data-case-date="'+row.dataset.profile+'"]');
+  return (text+" "+STATUS_LABELS[row.dataset.caseStatus]+" "+(date ? date.textContent : "")).toLowerCase();
+}}
 function filterTable(query){{
   if (_filterPending) cancelAnimationFrame(_filterPending);
   _filterPending = requestAnimationFrame(function(){{
@@ -628,7 +637,7 @@ function filterTable(query){{
       var inTab = ACTIVE_TAB === "reviewed"
         ? row.dataset.caseStatus !== "sin_revision"
         : row.dataset.tab === ACTIVE_TAB;
-      var match = inTab && (!needle || row.textContent.toLowerCase().indexOf(needle) !== -1);
+      var match = inTab && (!needle || rowSearchText(row).indexOf(needle) !== -1);
       row.hidden = !match;
       if (match) shown++;
     }});
@@ -1049,7 +1058,7 @@ tbody td{padding:9px 10px;border-bottom:1px solid var(--border);font-size:12.5px
   horizontal scrollbar instead of bleeding into .shell's overflow:hidden. */
   .shell{height:auto;max-height:none}
   .main{flex:none;overflow:visible}
-  .col-table{flex:none;overflow:visible}
+  .col-table{flex:none;width:100%;overflow:visible}
   .tablewrap{flex:none;overflow-x:auto;overflow-y:visible}
   .kpis{flex-direction:column}
   .kpi{border-left:0;border-top:1px solid var(--border)}

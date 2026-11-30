@@ -43,12 +43,14 @@ Data sources / inputs: preprocessed dense/CSR feature matrices, optional
 reviewed labels and temporal validation masks; writes Optuna SQLite, YAML and
 joblib artifacts under the configured paths.
 Created: 2026-08-22
-Last modified: 2026-09-26
+Last modified: 2026-11-29
 Changelog:
 - 2026-09-25: Bound resumed studies to complete matrix/label contents and made
   a study with no completed trials fail explicitly instead of exposing stale outputs.
 - 2026-09-26: Fixed the production operating point at contamination 0.005;
   tuning remains restricted to max_samples and max_features.
+- 2026-11-29: Isolated resumed studies by objective metric and seed, including
+  tagged studies, so historical objective values cannot satisfy another contract.
 """
 
 from __future__ import annotations
@@ -781,7 +783,7 @@ def tune_iforest(
             affect selection).
         holdout_frac: Held-out fraction when neither mask nor groups define it.
         feature_names: Feature list folded into the study fingerprint.
-        study_tag: Explicit study-name suffix, overriding the fingerprint.
+        study_tag: Optional study-name label; configuration fingerprint still applies.
         early_stopping_patience, early_stopping_min_delta, early_stopping_min_trials:
             Trial-level early stopping, see
             :class:`src.models._tuning_stop.TrialPatienceStopper`.
@@ -944,10 +946,11 @@ def tune_iforest(
         label_hash = "-"
     fingerprint_extra = (
         f"ne={n_estimators}|psi={psi_lo}-{psi_hi}|mf={mf_lo}-{mf_hi}|boot={bootstrap}|"
-        f"split={split_hash}|labels={label_hash}|obj={objective_name}|tails={tuple(tail_fracs)}"
+        f"split={split_hash}|labels={label_hash}|obj={objective_name}|tails={tuple(tail_fracs)}|"
+        f"identity=v2|metric={metric_name}|seed={random_state}"
     )
-    suffix = study_tag or _study_fingerprint(X, feature_names, mode, direction, fingerprint_extra)
-    study_name = f"{study_name}_{suffix}"
+    suffix = _study_fingerprint(X, feature_names, mode, direction, fingerprint_extra)
+    study_name = f"{study_name}_{study_tag or 'auto'}_{suffix}"
 
     from src.models._optuna_storage import resolve_storage
 

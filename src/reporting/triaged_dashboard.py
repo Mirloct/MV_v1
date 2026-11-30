@@ -4,6 +4,7 @@ Inputs: immutable local agent package, full response, approved review policy.
 Created: 2026-11-29
 Last modified: 2026-11-29
 Changelog: 2026-11-29 — gated second execution stage, no percentile fallback.
+2026-11-29 — reject stale canonical replays before mutating the current page.
 """
 from __future__ import annotations
 
@@ -19,6 +20,7 @@ from src.evaluation.triage_results import read_strict_json, validate_decisions, 
 from src.utils import paths
 from src.utils.atomic_io import atomic_replace
 from src.utils.run_lock import artifact_lock
+from src.reporting.publication_state import require_current_package, StalePublicationError
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -114,12 +116,25 @@ def _output_path(cases_path: str, response_path: str, policy_path: str, out_path
     return destination
 
 
+def _publication_owner(cases_path: str, destination: Path) -> str | None:
+    try:
+        return require_current_package(cases_path, destination)
+    except StalePublicationError:
+        raise
+    except ValueError:
+        write_pending_dashboard("unknown_run/cases.json", str(destination))
+        raise
+
+
 def _build_triaged_dashboard(*, cases_path: str, response_path: str, policy_path: str,
                             out_path: str | None = None, identity_columns=None) -> dict:
     destination = _output_path(cases_path, response_path, policy_path, out_path)
+    owner = _publication_owner(cases_path, destination)
     # Invalidate first: malformed or incomplete responses must never leave a stale queue.
     write_pending_dashboard(cases_path, str(destination))
     cases = verified_package(cases_path)
+    if owner is not None and cases["run_id"] != owner:
+        raise ValueError("package run_id differs from the registered active run; restore the package")
     policy = read_strict_json(policy_path)
     response = read_strict_json(response_path)
     schema = read_strict_json(ROOT / "triage/decision.schema.json")

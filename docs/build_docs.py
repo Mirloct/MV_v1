@@ -39,6 +39,12 @@ OUTPUT_PATH = PROJECT_ROOT / "docs" / "documentation.html"
 # here is the order the sections and the table of contents are rendered in.
 DOCS: list[tuple[str, str, str]] = [
     ("README.md", "readme", "README.md"),
+    ("docs/execution_ml_agents_copilot.md", "execution-agents", "Ejecución ML → agentes y Copilot Studio"),
+    ("docs/state_machine_inventory.md", "state-inventory", "Inventario de máquinas de estado"),
+    ("docs/state_machine_review_2026-11-29.md", "state-review", "Revisión de estados y evidencia"),
+    ("docs/state_machines_training.md", "state-training", "Estados de entrenamiento y procedencia"),
+    ("docs/state_machines_dashboard.md", "state-dashboard", "Estados y flujos del dashboard"),
+    ("docs/state_machines_monitor.md", "state-monitor", "Estados del monitor y conexión"),
     ("CONTEXT.md", "context", "CONTEXT.md"),
     ("CHANGELOG.md", "changelog", "CHANGELOG.md"),
     ("docs/ai_triage_strategy.md", "ai-triage", "Priorización investigativa IA"),

@@ -20,11 +20,17 @@ never rewritten) over a single JSON array: the pipeline can crash mid-run
 (that is one of the things being observed) and a truncated JSONL file still
 parses every complete line that was written before the crash; a truncated
 single JSON array does not parse at all.
+
+Data sources / inputs: run context and artifacts/logs/run_events.jsonl lifecycle events.
+Created: 2026-08-22
+Last modified: 2026-11-29
+Changelog: 2026-11-29 — immutable terminal states and idempotent context-safe closure.
 """
 
 from __future__ import annotations
 
 import contextvars
+import copy
 import dataclasses
 import hashlib
 import json
@@ -213,15 +219,23 @@ class RunContext:
     events_path: str
     dataset: Optional[DatasetFingerprint] = None
     health_checks: list = field(default_factory=list)
+    terminal_status: Optional[str] = None
+    terminal_summary: Optional[dict] = None
 
     def record_health(self, check: HealthCheck) -> HealthCheck:
+        self._require_open()
         self.health_checks.append(check)
         emit(self, "health_check", **check.to_dict())
         return check
 
     def set_dataset(self, fingerprint: DatasetFingerprint) -> None:
+        self._require_open()
         self.dataset = fingerprint
         emit(self, "dataset_fingerprint", **fingerprint.to_dict())
+
+    def _require_open(self) -> None:
+        if self.terminal_status is not None:
+            raise ValueError(f"run {self.run_id} already ended; metadata is frozen")
 
     def summary(self) -> dict:
         by_severity = {s: 0 for s in SEVERITIES}
@@ -251,6 +265,8 @@ def start_run(
     `logging_config.py`) can emit phase-lifecycle events without every call
     site having to thread a context object through.
     """
+    if current_run() is not None:
+        raise RuntimeError("An active run already exists in this context; close it before starting another run")
     parent = os.path.dirname(events_path)
     if parent:
         os.makedirs(parent, exist_ok=True)
@@ -297,12 +313,22 @@ def peak_memory_mb() -> Optional[float]:
 
 
 def end_run(ctx: RunContext, status: str, **extra: Any) -> dict:
-    """Close a run. `status`: 'success' | 'failed' | 'stopped_early' | 'skipped'."""
+    """Close once, detach active context, and preserve the original terminal verdict."""
+    if status not in {"success", "failed", "cancelled", "stopped_early", "skipped"}:
+        raise ValueError(f"Unknown terminal status {status!r}")
+    if ctx.terminal_status is not None:
+        if ctx.terminal_status != status:
+            raise ValueError(f"run {ctx.run_id} already ended as {ctx.terminal_status}; cannot change to {status}")
+        return copy.deepcopy(ctx.terminal_summary)
     summary = ctx.summary()
     summary["peak_python_memory_mb"] = peak_memory_mb()
     emit(ctx, "run_ended", status=status, summary=summary, **extra)
-    if tracemalloc.is_tracing():
-        tracemalloc.stop()
+    ctx.terminal_status = status
+    ctx.terminal_summary = copy.deepcopy(summary)
+    if current_run() is ctx:
+        _ACTIVE_RUN.set(None)
+        if tracemalloc.is_tracing():
+            tracemalloc.stop()
     return summary
 
 
@@ -313,7 +339,7 @@ def emit(ctx: Optional[RunContext], event: str, **fields: Any) -> None:
     must never take down the pipeline it is only supposed to be observing --
     that would invert the point of an observability layer.
     """
-    if ctx is None:
+    if ctx is None or ctx.terminal_status is not None:
         return
     # `ts` is whole seconds (kept: it is what humans and older readers see);
     # `t` is the same instant as epoch seconds to the millisecond, so a live

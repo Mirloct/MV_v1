@@ -21,3 +21,18 @@ Creado/actualizado: 2026-11-29. Dueño: lead; evidencia enlazada, sin datos pers
 Para reproducir y ver resultados: `docs/ai_triage_validation.md`. Para continuar:
 `docs/ai_triage_task_ledger.md`. Las pruebas de contrato no resuelven los pendientes
 de efectividad investigativa, integración externa ni capacidad de revisión.
+
+## Revisión de estados 2026-11-29
+
+| ID | Causa observada | Arreglo y oráculo independiente |
+|---|---|---|
+| STATE-001 | Lock e integridad no prueban vigencia; replay viejo pisaba cola nueva | Registro current-run; comparación de bytes preserva página actual ante replay |
+| STATE-002 | Cierre de corrida/progreso permitía eventos posteriores y terminales contradictorios | Cierre inmutable, idempotente y contexto liberado; secuencia real JSONL |
+| STATE-003 | Salud latente con futuro podía rescatar representación in-time constante | Aceptación sólo train+val; contraejemplo de varianza futura y gate requerido |
+| STATE-004 | Estudio IF mezclaba objetivos/seed y tag ignoraba huella | Identidad semántica versionada; AP/ROC independientes y SQLite real |
+| STATE-005 | Restore cargaba mejores pesos ajenos con igual forma | Digest/procedencia del par VAE; tensores reales, corrupción y replay |
+| STATE-006 | Búsqueda incluía opciones de estados no seleccionados; flex móvil recortaba tabla | Texto del estado actual y ancho acotado; navegador en tres anchos |
+| STATE-007 | Dos fallos HTTP se presentaban como pipeline terminado | Conexión perdida/ejecución desconocida; terminal sólo con run_ended confirmado |
+
+Responsables, comandos, resultados, límites, recuperación y release:
+[ledger de revisión](../state_machine_review_2026-11-29.md).

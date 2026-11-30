@@ -126,3 +126,19 @@ def test_pipeline_hook_documents_the_shipped_deliverable(tmp_path, fusion, expec
     with mock.patch.object(main, "REPORTS_DIR", str(tmp_path)):
         path = main._model_card_phase(CONTEXT, config, "r2", True, logging.getLogger("t"))
     assert f"modelo `{expected}`" in open(path, encoding="utf-8").read()
+
+
+def test_new_arms_and_decisions_render_without_code_changes(tmp_path):
+    # PR #15 adds fusion_<rule> arms and two decisions; the card must list them as data.
+    check = json.loads(json.dumps(DEFAULT_CHECK))
+    check["summary"]["fusion_cauchy"] = {"recall_global": 0.4, "chance_recall": 0.05, "recall_local": 0.2,
+                                         "recall_dependency": 0.06, "recall_clustered": 0.3,
+                                         "entity_pr_auc": 0.12}
+    check["decisions"]["fusion_vs_single_detector"] = {"verdict": "switch", "reference": "fusion_cauchy",
+                                                       "why": "Fused beats both."}
+    _write(tmp_path, "real_data_default_check.json", check)
+    text = mc.render_model_card(CONTEXT, mc.collect_evidence(str(tmp_path), "fusion"),
+                                deliverable="fusion", run_id="r", synthetic=False)
+    assert "| fusion_cauchy | 0.050 | 0.400 | 0.200 | 0.060 | 0.300 | 0.120 |" in text
+    assert "- `fusion_cauchy`: dependency" in text
+    assert "- `fusion_vs_single_detector`: switch (referencia `fusion_cauchy`). Fused beats both." in text

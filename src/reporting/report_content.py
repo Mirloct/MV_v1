@@ -196,11 +196,11 @@ METRIC_GLOSSARY: dict[str, tuple[str, str]] = {
         "método de estimación.",
     ),
     "test_alert_rate": (
-        "En palabras simples: de los casos del período más reciente (fuera "
-        "de tiempo, nunca usado para entrenar ni calibrar), qué porcentaje "
-        "terminó generando una alerta con el umbral ya fijado. En términos "
-        "técnicos, es la fracción de filas fuera de tiempo (OOT) que el "
-        "umbral calibrado marca.",
+        "En palabras simples: de los casos del bloque de test (posterior a "
+        "validación y anterior al OOT, nunca usado para entrenar ni "
+        "calibrar), qué porcentaje terminó generando una alerta con el "
+        "umbral ya fijado. En términos técnicos, es la fracción de filas "
+        "del bloque de test que el umbral calibrado marca.",
         "Debería situarse cerca de la tasa de falsas alarmas objetivo para "
         "la que se calibró el umbral. Una brecha grande indica que la "
         "distribución del puntaje cambió entre validación y test -- una "
@@ -215,7 +215,7 @@ METRIC_GLOSSARY: dict[str, tuple[str, str]] = {
 FIGURE_NOTES: dict[str, str] = {
     "score_distribution": (
         "Cómo se distribuyen los puntajes de este detector en el bloque "
-        "fuera de tiempo (OOT), con el umbral de alerta calibrado dibujado "
+        "de test (posterior a validación, anterior al OOT), con el umbral de alerta calibrado dibujado "
         "encima. La forma esperada es una masa normal densa con una cola "
         "derecha delgada: el umbral debe ubicarse en esa cola, y la masa a "
         "su derecha mide la selección de ese umbral estadístico; el volumen "
@@ -247,7 +247,7 @@ FIGURE_NOTES: dict[str, str] = {
     ),
     "roc_pr": (
         "Ambos modelos en los mismos ejes, evaluados solo sobre el bloque "
-        "fuera de tiempo (OOT). El panel PR es el que hay que confiar en "
+        "de test (posterior a validación, anterior al OOT). El panel PR es el que hay que confiar en "
         "estos datos: su línea base punteada es la propia tasa de "
         "anomalías del panel, así que la distancia por encima de esa línea "
         "es la señal real. El panel ROC se incluye por ser la vista "
@@ -984,7 +984,7 @@ def build_plotly_figures(chart_data: dict, log=None) -> list[dict]:
                     annotation_position="top right", annotation_font_size=10,
                 )
             fig.update_layout(_base_layout(
-                go, f"{m}: distribución de puntajes (bloque fuera de tiempo)", height=330,
+                go, f"{m}: distribución de puntajes (bloque de test)", height=330,
                 barmode="overlay", bargap=0.02,
             ))
             fig.update_xaxes(title_text="puntaje de anomalía (mayor = más anómalo)")
@@ -1180,12 +1180,12 @@ def build_plotly_figures(chart_data: dict, log=None) -> list[dict]:
                     text=f"tasa base {base_rate:.1%}", showarrow=False,
                     font=dict(size=10), yshift=10, xanchor="right",
                 )
-            fig.update_layout(_base_layout(go, "Calidad de la clasificación en el bloque fuera de tiempo", height=380))
+            fig.update_layout(_base_layout(go, "Calidad de la clasificación en el bloque de test", height=380))
             fig.update_xaxes(title_text="Tasa de falsos positivos", row=1, col=1, range=[0, 1])
             fig.update_yaxes(title_text="Tasa de verdaderos positivos", row=1, col=1, range=[0, 1])
             fig.update_xaxes(title_text="Recall", row=1, col=2, range=[0, 1])
             fig.update_yaxes(title_text="Precisión", row=1, col=2, range=[0, 1])
-            emit(fig, "fig-roc-pr", "Calidad de la clasificación (OOT)", FIGURE_NOTES["roc_pr"], series)
+            emit(fig, "fig-roc-pr", "Calidad de la clasificación (test)", FIGURE_NOTES["roc_pr"], series)
         except Exception as exc:
             if log:
                 log.warning("ROC/PR chart skipped (%s).", exc)
@@ -1200,7 +1200,7 @@ def build_plotly_figures(chart_data: dict, log=None) -> list[dict]:
     ]
 
     def _metric(model_name: str, key: str):
-        return models[model_name].get("metrics", {}).get(f"oot_{key}")
+        return models[model_name].get("metrics", {}).get(f"test_{key}")
 
     try:
         present = [
@@ -1221,7 +1221,7 @@ def build_plotly_figures(chart_data: dict, log=None) -> list[dict]:
                 ))
                 series.append(m)
             fig.update_layout(_base_layout(
-                go, "Métricas principales, bloque fuera de tiempo (mayor es mejor)",
+                go, "Métricas principales, bloque de test (mayor es mejor)",
                 height=360, barmode="group", bargap=_BAR_GAP,
                 bargroupgap=_BAR_GROUP_GAP, uniformtext=dict(mode="hide", minsize=9),
             ))
@@ -1234,7 +1234,7 @@ def build_plotly_figures(chart_data: dict, log=None) -> list[dict]:
 
     # -- 5. Recall by injected anomaly type (supervised only) --------------- #
     def _by_type(model_name: str) -> dict:
-        return models[model_name].get("metrics", {}).get("oot_by_type") or {}
+        return models[model_name].get("metrics", {}).get("test_by_type") or {}
 
     try:
         types: list[str] = []

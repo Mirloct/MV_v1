@@ -50,13 +50,13 @@ in the suite, CI re-proves each `done` row on every push.
 | 6.3 | Complexity ratchet respected | Quality gate passes without raising a baseline (FUS-008) | `test:tests/test_quality_gate.py` | done |
 | 6.4 | Issue wiki and recurrence log are complete | Every issue has all sections and real proofs; repeated patterns have deep dives | `test:tests/test_review_ledger.py::test_issue_wiki_entries_are_complete_and_cite_real_tests` | done |
 | 7.1 | CI green on the PR head | Latest "Quality" run on claude/score-fusion succeeded | `cmd:gh api "repos/Mirloct/MV_v1/actions/runs?branch=claude/score-fusion&per_page=1" --jq '.workflow_runs[0].conclusion' \| grep -qx success` | open |
-| 7.2 | Merge #5 | PR #5 head is an ancestor of main | `cmd:git fetch -q origin main && git merge-base --is-ancestor origin/claude/flow-consistency-fixes origin/main` | open |
-| 7.3 | Merge #6 after #5 | PR #6 head is an ancestor of main | `cmd:git fetch -q origin main && git merge-base --is-ancestor origin/claude/second-pass-on-flow-fixes origin/main` | open |
+| 7.2 | Merge #5 | PR #5 head is an ancestor of main | `cmd:git fetch -q origin main && git merge-base --is-ancestor origin/claude/flow-consistency-fixes origin/main` | done — 2026-11-30, merge commit 8695e0d on main |
+| 7.3 | Merge #6 after #5 | PR #6 head is an ancestor of main | `cmd:git fetch -q origin main && git merge-base --is-ancestor origin/claude/second-pass-on-flow-fixes origin/main` | done — 2026-11-30, merge commit 685960d on main (base retargeted to main first) |
 | 7.4 | Merge #7 after #6 | PR #7 head is an ancestor of main | `cmd:git fetch -q origin main && git merge-base --is-ancestor origin/claude/score-fusion origin/main` | open |
 | U.1 | User review: UX changes on the analyst dashboard | Pablo accepts or requests changes on PR #7 | `cmd:gh api repos/Mirloct/MV_v1/pulls/7/reviews --jq '[.[].state] \| index("APPROVED")' \| grep -qv null` | open |
 | U.2 | User review: policy for fusion-only cases | Investigator confirms fusion-only cases belong in the agent's candidate set | `cmd:grep -q "fusion-only approved by" triage/CONTEXT.md` | open |
 
-Resume point: rows 4.4, 7.x and U.x. Row 4.4 is blocked because this environment's
+Resume point: rows 4.4, 7.1, 7.4 and U.x. Row 4.4 is blocked because this environment's
 egress proxy refuses kaggle.com and openml.org (HTTP 403, 2026-11-30). To finish it,
 download the ULB credit-card fraud data on a machine with access and run
 `tools/score_fusion_benchmark.py` against it.

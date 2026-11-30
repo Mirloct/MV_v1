@@ -98,6 +98,8 @@ def _render(cases: dict, manifest: dict, response: dict, policy: dict, output: s
     schema = PanelSchema(time_col=columns["time_col"], entity_col=columns["entity_col"], target_col=None)
     forest = _detector_inputs(cases, "iforest", schema.time_col)
     vae = _detector_inputs(cases, "vae", schema.time_col)
+    fused = (_detector_inputs(cases, "fusion", schema.time_col)
+             if all("fusion" in c["detectors"] for c in cases["cases"]) and cases["cases"] else None)
     history = pd.DataFrame([row for case in cases["cases"] for row in case["history"]])
     return build_analyst_dashboard(
         table=vae["table"], schema=schema, base_model_name="vae", oot_periods=cases["oot_periods"],
@@ -111,7 +113,8 @@ def _render(cases: dict, manifest: dict, response: dict, policy: dict, output: s
         review_percentile=95,
         agent_selection=_selection(cases, response, policy),
         selection_created_at=manifest.get("created"),
-        vae_label=vae_display_label(manifest.get("vae_input", "stacked")))
+        vae_label=vae_display_label(manifest.get("vae_input", "stacked")),
+        fusion=fused)
 
 
 def vae_display_label(vae_input: str) -> str:

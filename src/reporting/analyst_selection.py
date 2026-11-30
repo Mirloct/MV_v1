@@ -131,8 +131,13 @@ def selection_chrome(selection: dict, row_count: int, population_count: int) -> 
             "count_prefix": "mostrando "}
 
 
+PRIORITY_LABELS = {"high": "Alta", "medium": "Media", "low": "Baja", "needs_review": "Requiere revisión"}
+
+
 def decision_cells(decision: dict | None) -> str:
     if decision is None:
         return ""
-    return (f'<td class="agent-priority">{html.escape(decision["priority"], quote=True)}</td>'
+    label = PRIORITY_LABELS.get(decision["priority"], decision["priority"])
+    return (f'<td class="agent-priority" data-priority="{html.escape(decision["priority"], quote=True)}">'
+            f'{html.escape(label, quote=True)}</td>'
             f'<td class="agent-justification">{html.escape(decision["justification"], quote=True)}</td>')

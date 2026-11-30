@@ -231,6 +231,17 @@ Four red-team rounds on this change found and fixed:
 4. **Presentation.** The dashboard labelled the VAE "IF+VAE" even when it was
    not stacked; the report showed the fused model as a bare `fusion`. Fixed.
 
+5. **Live UI walk (Playwright).** Fusion runs explain only the fused queue, so
+   the dashboard showed no top-5 for any case; the fused percentile that put a
+   fusion-only case in the queue was not on screen; the priority read `high`.
+   Fixed: fused column, card and top-5, Spanish labels, "Cola" column; the walk
+   is now a test. Clicks per task: open a profile 1, set a status 1 (from the
+   row, no profile needed), export 1, switch queue 1.
+
+Every step, its definition of done and its falsifiable proof:
+[score_fusion_review_ledger.md](score_fusion_review_ledger.md). Issues with
+diagnostics and replay steps: [wiki/score-fusion-issues.md](wiki/score-fusion-issues.md).
+
 Also found while doing this, not caused by fusion: 15 browser tests hardcoded
 a Windows path to Playwright (now `PLAYWRIGHT_MODULE` or `playwright`), and an
 event-label path failed under pandas 3 when every label row was pending.

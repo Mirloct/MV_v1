@@ -11,6 +11,28 @@ the later one says so, but earlier numbers are not deleted.
 
 ---
 
+## 2026-11-30 — Analyst dashboard UX for fusion runs; review ledger and issue wiki
+
+* **Fusion runs showed no explanations.** In fusion mode only the fused
+  deliverable is explained (Phase 9), so all 153 cases of the e2e package had
+  no IF/VAE top-5 and the dashboard read "—"/"No disponible" everywhere. The
+  dashboard now receives the fused inputs: a "Percentil fusión" column, the
+  fused (driving-model) top-5 as "Fusión: …", and a Fusion card, months row and
+  top-5 in the profile. Fused-queue months count toward recurrence, so a
+  fusion-only case no longer shows 0/3.
+* **Wording.** The agent priority is shown in Spanish (Alta/Media/Baja/Requiere
+  revisión); "Banda" is renamed "Cola" (it holds the queue, not a band) with a
+  tooltip; the VAE label follows the manifest everywhere; variable names drop
+  the `num__`/`cat__`/`cyc__`/`bool__` prefixes on screen only; empty
+  uncertainties read "Ninguna declarada"; the agent-status banner is styled.
+* **Live walk as a test.** `test_live_fusion_dashboard_walk_every_tab_button_and_export`
+  drives Chrome through every tab, profile, status control, search, export and
+  reload and fails on any console error.
+* **Ledger and wiki.** `docs/score_fusion_review_ledger.md` lists every step
+  with a definition of done and a falsifiable proof; `docs/wiki/score-fusion-issues.md`
+  (FUS-001…009) and `docs/wiki/recurrence-log.md` record issues and repeats;
+  `tests/test_review_ledger.py` fails if a cited proof is missing.
+
 ## 2026-11-30 — Score fusion review: hand-off, saturation, drift, test portability
 
 * **Hand-off gap fixed.** With `mean`, 19–22 of the 75 individuals in the fused

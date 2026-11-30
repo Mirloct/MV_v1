@@ -48,6 +48,7 @@ import pandas as pd
 
 from src.data.loader import PanelSchema
 from src.reporting.analyst_selection import (
+    PRIORITY_LABELS,
     decision_cells, resolve_dashboard_selection, selection_banner, selection_chrome,
     selection_presentation,
 )
@@ -122,6 +123,64 @@ def _shown_top5(tab: str, if_top5: str, vae_top5: str, vae_label: str) -> str:
     return if_top5 or vae_top5
 
 
+_TRANSFORMER_PREFIXES = ("num__", "cat__", "cyc__", "bool__")
+
+
+def _display_vars(text: str) -> str:
+    """Analyst-facing variable list: drop the preprocessing prefix (``num__``,
+    ``cat__``, ``cyc__``, ``bool__``) the analyst never sees in the source data."""
+    names = [v.strip() for v in str(text or "").split(",") if v.strip()]
+    return ", ".join(next((n[len(px):] for px in _TRANSFORMER_PREFIXES if n.startswith(px)), n) for n in names)
+
+
+def _with_fusion_top5(tab: str, shown: str, fusion_top5: str) -> str:
+    """A fusion-only case is in the queue because of the fused score, so its
+    row shows the fused (driving-model) explanation; any other row falls back
+    to it only when its own detector has none -- fusion runs explain the fused
+    queue, not each detector's."""
+    if fusion_top5 and (tab == "fusion_only" or not shown):
+        return f"Fusión: {fusion_top5}"
+    return shown
+
+
+def _fusion_view(fusion: Optional[dict]) -> dict:
+    """Normalise the optional fused-score inputs (scores, percentiles, table, months)."""
+    fusion = fusion or {}
+    return {"scores": {str(k): v for k, v in (fusion.get("scores") or {}).items()},
+            "percentiles": {str(k): v for k, v in (fusion.get("percentiles") or {}).items()},
+            "table": fusion.get("table"), "months": fusion.get("months") or {},
+            "present": bool(fusion.get("percentiles"))}
+
+
+def _fusion_cells(view: dict, table_rows: dict, eid: str) -> tuple:
+    """One row's fused percentile, fused top-5 and table cell ("" without fusion)."""
+    pctl = float(view["percentiles"].get(eid, float("nan")))
+    top5 = _display_vars(table_rows.get("fusion", {}).get(eid, {}).get("top_5_variables"))
+    cell = f'<td class="scorecell">{_pct_bar(pctl, "fusion")}</td>' if view["present"] else ""
+    return pctl, top5, cell
+
+
+def _fusion_markup(view: dict, n_months: int) -> dict:
+    """Header cell, modal score block and modal detail rows; empty without fusion."""
+    if not view["present"]:
+        return {"th": "", "score": "", "months": "", "chips": "", "subtitle": "", "legend": ""}
+    swatch = '<i class="lswatch fusion"></i>'
+    return {
+        "th": '<th title="Percentil del puntaje fusionado (IF + VAE) en la población OOT">Percentil fusión</th>',
+        "score": f"""
+      <div class="mscore">
+        <div class="mscore-label">{swatch}Fusión</div>
+        <div class="mscore-val" id="mFusionScore">&mdash;</div>
+        <div class="pbar pbar-fusion wide"><i id="mFusionBar" style="width:0%"></i></div>
+        <div class="mscore-pctl" id="mFusionPctl">&mdash;</div>
+      </div>""",
+        "months": f'<div class="detector-detail"><span>{swatch}Fusión</span><div class="mmonths" id="mFusionMonths"></div></div>',
+        "chips": f'<div class="detector-detail"><span>{swatch}Fusión</span><div class="mchips" id="mFusionChips"></div></div>',
+        "subtitle": " + fusión de puntajes",
+        "legend": f'<span class="litem">{swatch}Fusión</span>',
+    }
+
+
 def _band_label(tab: str, vae_label: str) -> str:
     return {"intersection": "AMBOS", "if_only": "IF", "fusion_only": "FUSIÓN"}.get(tab, vae_label)
 
@@ -148,6 +207,7 @@ def build_analyst_dashboard(
     *, agent_selection: Optional[dict] = None, technical_legacy: bool = False,
     selection_created_at: Optional[str] = None,
     vae_label: str = "IF+VAE",
+    fusion: Optional[dict] = None,
 ) -> str:
     """Render the single, unified analyst review-queue dashboard.
 
@@ -209,6 +269,12 @@ def build_analyst_dashboard(
         agent_selection: Explicit ready/pending selection, ordered entity IDs,
             decisions with justifications, run/policy versions and detector P95
             candidate memberships. Pending selections contain no selected IDs.
+        vae_label: How analysts see the VAE ("VAE" standalone, "IF+VAE" stacked).
+        fusion: Fused-score inputs for score-fusion runs -- ``scores``,
+            ``percentiles``, ``table`` (with ``top_5_variables``) and
+            ``months`` keyed by entity. Adds a "Percentil fusión" column and a
+            fusion block in the profile; months in the fused queue count
+            toward recurrence. None (parallel or stacked runs) renders as before.
 
     Returns:
         The absolute path written.
@@ -226,6 +292,10 @@ def build_analyst_dashboard(
     n_months = max(1, len(all_periods))
     model_tables = dict(model_tables or {base_model_name: table})
     model_tables.setdefault(base_model_name, table)
+    fused = _fusion_view(fusion)
+    fusion_html = _fusion_markup(fused, n_months)
+    if fused["table"] is not None:
+        model_tables["fusion"] = fused["table"]
     recurrence = dict(months_present_by_model or {base_model_name: months_present})
     recurrence.setdefault("iforest", months_present if base_model_name == "iforest" else {})
     recurrence.setdefault("vae", months_present if base_model_name == "vae" else {})
@@ -296,7 +366,7 @@ def build_analyst_dashboard(
         f"<th>{html.escape(' / '.join(str(c) for c in identity_columns))}</th>"
         if has_identity else ""
     )
-    n_header_cols = 8 + (1 if has_identity else 0) + (2 if agent_mode else 0)
+    n_header_cols = 8 + (1 if has_identity else 0) + (2 if agent_mode else 0) + (1 if fused["present"] else 0)
 
     for i, eid in enumerate(entity_ids, start=1):
         if_pctl = float(if_percentile_by_entity.get(eid, float("nan")))
@@ -307,16 +377,18 @@ def build_analyst_dashboard(
         counts[tab] += 1
         if_months = sorted(recurrence["iforest"].get(eid, []))
         vae_months = sorted(recurrence["vae"].get(eid, []))
-        present = sorted(set(if_months) | set(vae_months))
+        fusion_months = sorted(fused["months"].get(eid, []))
+        present = sorted(set(if_months) | set(vae_months) | set(fusion_months))
         months_count = len(present)
         if months_count >= 2:
             recurrent_counts[tab] += 1
         sev = _severity_for(months_count, n_months)
         if_row = table_rows.get("iforest", {}).get(eid, {})
         vae_row = table_rows.get("vae", {}).get(eid, {})
-        if_top5 = str(if_row.get("top_5_variables") or "").strip()
-        vae_top5 = str(vae_row.get("top_5_variables") or "").strip()
-        shown_top5 = _shown_top5(tab, if_top5, vae_top5, vae_label)
+        if_top5 = _display_vars(if_row.get("top_5_variables"))
+        vae_top5 = _display_vars(vae_row.get("top_5_variables"))
+        fusion_pctl, fusion_top5, fusion_td = _fusion_cells(fused, table_rows, eid)
+        shown_top5 = _with_fusion_top5(tab, _shown_top5(tab, if_top5, vae_top5, vae_label), fusion_top5)
         band = "p99" if max(if_pctl, vae_pctl) >= 99.0 else "p95"
         band_label = _band_label(tab, vae_label)
         profile_key = f"p{i}"
@@ -343,6 +415,7 @@ def build_analyst_dashboard(
           <td><span class="band band-{band or 'p90'}">{band_label}</span></td>
           <td class="scorecell">{_pct_bar(if_pctl, 'if')}</td>
           <td class="scorecell">{_pct_bar(vae_pctl, 'vae')}</td>
+          {fusion_td}
           <td class="vars5" title="{safe_top5}">{safe_top5 or '&mdash;'}</td>
           {decision_cells(selection['decisions_by_entity'].get(eid))}
           <td class="monthscell">
@@ -371,6 +444,8 @@ def build_analyst_dashboard(
             "months": present, "months_count": months_count,
             "if_months": if_months, "vae_months": vae_months,
             "if_top5": if_top5, "vae_top5": vae_top5,
+            "fusion_score": float(fused["scores"].get(eid, float("nan"))), "fusion_pctl": fusion_pctl,
+            "fusion_months": fusion_months, "fusion_top5": fusion_top5,
             "records": records_by_entity.get(eid, []),
             "agent_review": selection["decisions_by_entity"].get(eid),
             "run_id": selection["run_id"], "policy_version": selection["policy_version"],
@@ -419,7 +494,7 @@ def build_analyst_dashboard(
         <div class="mark">&#8710;</div>
         <div class="brandtext">
           <div class="ttl">Motor de Anomalías &middot; Cola de Revisión</div>
-          <div class="sub">Isolation Forest + VAE &middot; OOT {oot_label}</div>
+          <div class="sub">Isolation Forest + VAE{fusion_html['subtitle']} &middot; OOT {oot_label}</div>
         </div>
       </div>
       <div class="topright">
@@ -453,13 +528,13 @@ def build_analyst_dashboard(
           <button class="tabbtn" role="tab" data-tab-target="vae_only" onclick="setActiveTab('vae_only')">Solo {html.escape(vae_label)} <span>{counts['vae_only']:,}</span></button>
           {fusion_tab_html}
           <button class="tabbtn active" role="tab" data-tab-target="intersection" onclick="setActiveTab('intersection')">Intersección <span>{counts['intersection']:,}</span></button>
-          <button class="tabbtn tab-reviewed" role="tab" data-tab-target="reviewed" onclick="setActiveTab('reviewed')">Casos revisados <span id="reviewedCount">0</span></button>
+          <button class="tabbtn tab-reviewed" role="tab" data-tab-target="reviewed" onclick="setActiveTab('reviewed')" title="Casos marcados En revisión o Cerrado en este navegador">Casos revisados <span id="reviewedCount">0</span></button>
           <button class="export-cases-btn" id="exportCasesBtn" onclick="exportReviewedCases()" disabled>Exportar casos revisados (.csv)</button>
         </div>
         <div id="caseStorageStatus" role="status" aria-live="polite"></div>
         <div class="searchbar">
           <input type="search" id="tableSearch" class="search-input"
-                 placeholder="Filtrar por ID, banda o variable..." autocomplete="off"
+                 placeholder="Filtrar por ID, cola, prioridad o variable..." autocomplete="off"
                  oninput="filterTable(this.value)">
           <span class="search-hint" id="searchHint"></span>
         </div>
@@ -467,9 +542,9 @@ def build_analyst_dashboard(
           <table id="priorityTable">
             <thead>
               <tr>
-                <th></th><th>ID</th>{identity_th}<th>Banda</th>
-                <th>Percentil IF</th><th>Percentil VAE</th>
-                <th>Top-5 variables (salida del modelo)</th>{agent_headers}<th>Meses ({n_months})</th><th>Estado del caso</th>
+                <th></th><th>ID</th>{identity_th}<th title="Cola P95 que trajo el caso: IF, {html.escape(vae_label)}, AMBOS o FUSIÓN">Cola</th>
+                <th>Percentil IF</th><th>Percentil {html.escape(vae_label)}</th>{fusion_html['th']}
+                <th title="Variables que más explican el puntaje según el modelo; con fusión, las del modelo que más pesó">Top-5 variables</th>{agent_headers}<th>Meses ({n_months})</th><th>Estado del caso</th>
               </tr>
             </thead>
             <tbody id="priorityTableBody">{rows_html}
@@ -482,7 +557,7 @@ def build_analyst_dashboard(
     <footer class="bottom">
       <div class="legend">
         <span class="litem"><i class="lswatch if"></i>Isolation Forest</span>
-        <span class="litem"><i class="lswatch vae"></i>VAE</span>
+        <span class="litem"><i class="lswatch vae"></i>{html.escape(vae_label)}</span>{fusion_html['legend']}
         <span class="litem"><i class="lswatch dot-crit"></i>{n_months}/{n_months} meses</span>
         <span class="litem"><i class="lswatch dot-warn"></i>&ge;50% de los meses</span>
         <span class="litem"><i class="lswatch dot-mute"></i>1 mes</span>
@@ -528,18 +603,20 @@ def build_analyst_dashboard(
         <div class="mscore-pctl" id="mIfPctl">&mdash;</div>
       </div>
       <div class="mscore">
-        <div class="mscore-label"><i class="lswatch vae"></i>VAE</div>
+        <div class="mscore-label"><i class="lswatch vae"></i>{html.escape(vae_label)}</div>
         <div class="mscore-val" id="mVaeScore">&mdash;</div>
         <div class="pbar pbar-vae wide"><i id="mVaeBar" style="width:0%"></i></div>
         <div class="mscore-pctl" id="mVaePctl">&mdash;</div>
-      </div>
+      </div>{fusion_html['score']}
     </div>
     <div class="mfieldlabel">Presencia en el OOT ({n_months} mes{'es' if n_months != 1 else ''})</div>
     <div class="detector-detail"><span><i class="lswatch if"></i>Isolation Forest</span><div class="mmonths" id="mIfMonths"></div></div>
     <div class="detector-detail"><span><i class="lswatch vae"></i>{html.escape(vae_label)}</span><div class="mmonths" id="mVaeMonths"></div></div>
+    {fusion_html['months']}
     <div class="mfieldlabel">Top-5 variables por detector</div>
     <div class="detector-detail"><span><i class="lswatch if"></i>Isolation Forest</span><div class="mchips" id="mIfChips"></div></div>
     <div class="detector-detail"><span><i class="lswatch vae"></i>{html.escape(vae_label)}</span><div class="mchips" id="mVaeChips"></div></div>
+    {fusion_html['chips']}
     <div class="download-panel">
       <div><b>Historial completo de la entidad</b><small id="mDownloadMeta">&mdash;</small></div>
       <button class="download-btn" id="downloadBtn" onclick="downloadObservation()">Descargar todas las variables (.csv)</button>
@@ -549,6 +626,7 @@ def build_analyst_dashboard(
 
 <script>
 var PROFILES = {_script_json(profiles)};
+var PRIORITY_LABELS = {_script_json(PRIORITY_LABELS)};
 var MONTH_LABEL = {_script_json(month_label)};
 var OOT_MONTHS = {_script_json(all_periods)};
 var N_MONTHS = {n_months};
@@ -777,6 +855,13 @@ function openProfile(id){{
   renderMonths("mVaeMonths", r.vae_months);
   renderChips("mIfChips", r.if_top5);
   renderChips("mVaeChips", r.vae_top5);
+  if (document.getElementById("mFusionScore")) {{
+    document.getElementById("mFusionScore").textContent = isNaN(r.fusion_score) ? "—" : r.fusion_score.toFixed(2);
+    document.getElementById("mFusionBar").style.width = (isNaN(r.fusion_pctl) ? 0 : r.fusion_pctl)+"%";
+    document.getElementById("mFusionPctl").textContent = isNaN(r.fusion_pctl) ? "" : ("percentil "+r.fusion_pctl.toFixed(1));
+    renderMonths("mFusionMonths", r.fusion_months);
+    renderChips("mFusionChips", r.fusion_top5);
+  }}
   var recordCount = (r.records || []).length;
   document.getElementById("mDownloadMeta").textContent = recordCount+" fila"+(recordCount===1?"":"s")+" de todos los periodos · "+RECORD_COLUMNS.length+" columnas originales";
   document.getElementById("downloadBtn").disabled = recordCount === 0 || RECORD_COLUMNS.length === 0;
@@ -787,11 +872,11 @@ function renderAgentReview(r){{
   var review=r.agent_review;
   document.getElementById("agentReviewPanel").hidden=!review;
   if(!review) return;
-  document.getElementById("mAgentPriority").textContent=review.priority;
+  document.getElementById("mAgentPriority").textContent=PRIORITY_LABELS[review.priority]||review.priority;
   document.getElementById("mAgentJustification").textContent=review.justification;
   document.getElementById("mAgentEvidence").textContent=(review.evidence_paths||[]).join("\\n");
   document.getElementById("mAgentReasons").textContent=(review.reason_codes||[]).join("\\n");
-  document.getElementById("mAgentUncertainties").textContent=(review.uncertainties||[]).join("\\n");
+  document.getElementById("mAgentUncertainties").textContent=(review.uncertainties||[]).join("\\n")||"Ninguna declarada";
   document.getElementById("mAgentProvenance").textContent=(r.run_id||"")+" / "+(r.policy_version||"");
 }}
 function renderMonths(targetId, present){{
@@ -887,6 +972,7 @@ button{font:inherit;background:none;border:0;cursor:pointer}
   --ink:#12141C; --ink-soft:#4A5163; --ink-mute:#8891A3;
   --if:#2a78d6; --if-soft:#E7F0FC;
   --vae:#c4571f; --vae-soft:#FBEBE1;
+  --fusion:#6b4fd8; --fusion-soft:#EEEAFB;
   --crit:#A8322A; --crit-soft:#F7E4E2;
   --warn:#8A6608; --warn-soft:#F6EDD8;
   --good:#1F8F63; --good-soft:#E2F3EC;
@@ -899,6 +985,7 @@ button{font:inherit;background:none;border:0;cursor:pointer}
     --ink:#EDEFF3; --ink-soft:#AEB4C2; --ink-mute:#767E90;
     --if:#3987e5; --if-soft:#1B2A3E;
     --vae:#d97a3f; --vae-soft:#2E2013;
+    --fusion:#9a85f0; --fusion-soft:#231E3A;
     --crit:#E0526C; --crit-soft:#3A1E24;
     --warn:#D0A030; --warn-soft:#332912;
     --good:#2FA88C; --good-soft:#123028;
@@ -911,6 +998,7 @@ button{font:inherit;background:none;border:0;cursor:pointer}
   --ink:#EDEFF3; --ink-soft:#AEB4C2; --ink-mute:#767E90;
   --if:#3987e5; --if-soft:#1B2A3E;
   --vae:#d97a3f; --vae-soft:#2E2013;
+  --fusion:#9a85f0; --fusion-soft:#231E3A;
   --crit:#E0526C; --crit-soft:#3A1E24;
   --warn:#D0A030; --warn-soft:#332912;
   --good:#2FA88C; --good-soft:#123028;
@@ -1019,11 +1107,14 @@ tbody td{padding:9px 10px;border-bottom:1px solid var(--border);font-size:12.5px
 .pbar i{display:block;height:100%;border-radius:3px}
 .pbar-if i{background:var(--if)}
 .pbar-vae i{background:var(--vae)}
+.pbar-fusion i{background:var(--fusion)}
 .pval{font-family:"IBM Plex Mono",monospace;font-size:11.5px;font-weight:600;
   font-variant-numeric:tabular-nums;vertical-align:middle}
 
 .vars5{font-family:"IBM Plex Mono",monospace;font-size:10.5px;color:var(--ink-soft);
-  max-width:0;width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;cursor:help}
+  max-width:0;width:260px;min-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;cursor:help}
+#agentSelectionStatus{margin:12px 28px 0;padding:6px 12px;border-radius:8px;font-size:12.5px;
+  background:var(--surface-2);color:var(--ink-soft);display:inline-block}
 
 .monthscell{white-space:nowrap;display:flex;align-items:center;gap:8px}
 .mcount{font-family:"IBM Plex Mono",monospace;font-size:11px;font-weight:700;padding:2px 6px;border-radius:5px}
@@ -1050,6 +1141,7 @@ tr[data-realert="1"] .case-date{color:var(--crit)}
 .litem{display:flex;align-items:center;gap:6px;font-size:11px;color:var(--ink-soft);font-weight:600}
 .lswatch{width:9px;height:9px;border-radius:3px;display:inline-block}
 .lswatch.if{background:var(--if)}.lswatch.vae{background:var(--vae)}
+.lswatch.fusion{background:var(--fusion)}
 .lswatch.dot-crit{background:var(--crit);border-radius:50%}
 .lswatch.dot-warn{background:var(--warn);border-radius:50%}
 .lswatch.dot-mute{background:var(--ink-mute);border-radius:50%}
@@ -1079,7 +1171,7 @@ tr[data-realert="1"] .case-date{color:var(--crit)}
 .case-panel label{font-size:11px;font-weight:700;color:var(--ink-soft)}
 .case-panel select{border:1px solid var(--border);border-radius:7px;padding:6px 8px;background:var(--surface);color:var(--ink)}
 .case-panel small{color:var(--ink-mute);font-size:10px;text-align:right}
-.mscores{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-bottom:18px}
+.mscores{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:14px;margin-bottom:18px}
 .mscore{background:var(--surface-2);border-radius:10px;padding:12px 14px}
 .mscore-label{display:flex;align-items:center;gap:6px;font-size:11px;font-weight:700;color:var(--ink-soft);margin-bottom:6px}
 .mscore-val{font-family:"IBM Plex Mono",monospace;font-size:20px;font-weight:700}

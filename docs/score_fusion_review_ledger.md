@@ -1,0 +1,62 @@
+# Score-fusion review ledger (2026-11-30)
+
+Scope: PR #7 (score fusion), plus the merge chain #5 → #6 → #7. Issues found are
+in the [issue wiki](wiki/score-fusion-issues.md) and repeated patterns in the
+[recurrence log](wiki/recurrence-log.md).
+
+Every substep has a **definition of done (DoD)** and a **proof** that fails when
+the substep is incomplete or wrong:
+
+- `test:<file>::<function>`: a pytest test that fails without the change. Each
+  one was checked by reverting the change and watching it fail.
+- `test:<file>`: a whole test module.
+- `doc:<file>::<regex>`: the evidence document must match the regex.
+- `cmd:<shell>`: an external check (CI, GitHub, user). It exits non-zero until
+  the step is really done. These need network access, so the suite does not run
+  them. A `cmd:` row can only be marked `done — <date, sha or run id>`, with the
+  observed result recorded.
+
+`tests/test_review_ledger.py` parses this table. It fails when a row lacks a DoD
+or proof, when a status is not `done`/`open`, when a `test:` target does not
+exist, or when a `doc:` regex does not match. Because every `test:` target sits
+in the suite, CI re-proves each `done` row on every push.
+
+| ID | Substep | Definition of done | Proof | Status |
+|---|---|---|---|---|
+| 1.1 | Characterise fusion inputs/outputs (types, shapes, units) | Contracts table names dtype, shape, range and unit of every input/output | `doc:docs/score_fusion.md::## Contracts \(inputs, outputs, types\)` | done |
+| 1.2 | Reject bad inputs instead of producing a queue | Too-small or non-finite references raise | `test:tests/test_score_fusion.py::test_calibrator_refuses_small_or_non_finite_inputs` | done |
+| 1.3 | In-place replacement: default and opt-out modes | Default ships the fused queue; stacking turns fusion off | `test:tests/test_score_fusion.py::test_default_config_ships_the_fused_queue_and_stacking_turns_it_off` | done |
+| 1.4 | In-place replacement: no change for non-fusion consumers | Without fusion the agent candidate set is the old IF ∪ VAE union | `test:tests/test_fusion_handoff.py::test_without_fusion_the_union_is_unchanged` | done |
+| 1.5 | Calibration uses reference rows only (no leakage) | Fusion is fitted on validation rows and names the driver | `test:tests/test_score_fusion.py::test_fuse_detectors_uses_only_reference_rows_and_names_the_driver` | done |
+| 2.1 | Diagram the data/function dependencies | Mermaid flowchart from detectors to Excel, package and dashboard | `doc:docs/score_fusion.md::## Data flow[\s\S]*?flowchart` | done |
+| 2.2 | Diagram the implicit ensemble-mode state machine | Mermaid state diagram including the refusal state | `doc:docs/score_fusion.md::## Ensemble-mode state machine[\s\S]*?stateDiagram-v2` | done |
+| 2.3 | Add it to the app-wide state-machine inventory | Inventory row M33 cites fusion.py | `doc:docs/state_machine_inventory.md::\| M33 \|.*fusion\.py` | done |
+| 3.1 | Red team round 1: fused queue reaches the agent | Fusion-only case is a candidate and can be selected (FUS-001) | `test:tests/test_fusion_handoff.py::test_agent_can_select_a_fusion_only_case_and_it_gets_its_own_tab` | done |
+| 3.2 | Red team round 2: numeric saturation | Far-out rows keep a strict order (FUS-002) | `test:tests/test_score_fusion.py::test_rows_far_beyond_the_reference_keep_their_order_instead_of_tying` | done |
+| 3.3 | Red team round 3: drift and misattribution | Warning fires at +8 shift, silent at 0 (FUS-003) | `test:tests/test_score_fusion.py::test_drift_alarm_names_the_saturated_detector_and_stays_quiet_without_drift` | done |
+| 3.4 | Red team round 4: explanations shown per tab | Fusion-only rows show both detectors' top-5 | `test:tests/test_fusion_handoff.py::test_fusion_only_row_shows_both_detectors_explanations` | done |
+| 3.5 | Rules match their definitions | mean/max/fisher on surprisal rank as on probabilities | `test:tests/test_score_fusion.py::test_surprisal_rules_rank_exactly_like_their_probability_definitions` | done |
+| 4.1 | Research best practice for score combination | Literature section with sources | `doc:docs/score_fusion.md::## Literature` | done |
+| 4.2 | Assess connection pooling, outbox, optimistic locking | Written verdict with reason (no DB/broker/shared record) | `doc:docs/score_fusion.md::outbox` | done |
+| 4.3 | Varied synthetic distributions | 10 seeds with contextual, global and local anomaly types | `doc:docs/validation/2026-11-30_score_fusion/score_fusion_benchmark.json::"seeds":10[\s\S]*"contextual"` | done |
+| 4.4 | Real public data (Kaggle / OpenML credit-card fraud) | Benchmark JSON on a public labelled dataset | `cmd:test -s docs/validation/2026-11-30_score_fusion/public_dataset_benchmark.json` | open |
+| 5.1 | Live Playwright walk of the triaged dashboard | Every tab, profile, status control, search, export and reload works with 0 console errors | `test:tests/test_fusion_handoff.py::test_live_fusion_dashboard_walk_every_tab_button_and_export` | done |
+| 5.2 | UX: show the evidence that put a case in the queue | Fused percentile column, fused top-5, Spanish priority | `test:tests/test_fusion_handoff.py::test_fusion_run_dashboard_shows_the_fused_evidence_that_put_a_case_in_the_queue` | done |
+| 5.3 | UX: no fusion chrome in non-fusion runs; consistent VAE label | Stacked run has no fusion column and says "IF+VAE" | `test:tests/test_fusion_handoff.py::test_non_fusion_dashboard_has_no_fusion_column_and_labels_the_stacked_vae` | done |
+| 5.4 | UX: analyst-facing variable names | Only known preprocessing prefixes are dropped | `test:tests/test_fusion_handoff.py::test_display_vars_only_drops_known_preprocessing_prefixes` | done |
+| 5.5 | Earlier first-setup / daily / weekly / monthly flow walk | Walk report with cross-tab consistency | `doc:docs/user_flow_review_2026-11-30.md::cross-surface consistency` | done |
+| 6.1 | Tests portable across machines | No test hardcodes a user path (FUS-004) | `test:tests/test_review_ledger.py::test_no_test_hardcodes_a_machine_specific_path` | done |
+| 6.2 | pandas 3 compatibility | Episode IDs build with Arrow strings and empty input (FUS-005) | `test:tests/test_review_ledger.py::test_episode_ids_survive_arrow_backed_strings` | done |
+| 6.3 | Complexity ratchet respected | Quality gate passes without raising a baseline (FUS-008) | `test:tests/test_quality_gate.py` | done |
+| 6.4 | Issue wiki and recurrence log are complete | Every issue has all sections and real proofs; repeated patterns have deep dives | `test:tests/test_review_ledger.py::test_issue_wiki_entries_are_complete_and_cite_real_tests` | done |
+| 7.1 | CI green on the PR head | Latest "Quality" run on claude/score-fusion succeeded | `cmd:gh api "repos/Mirloct/MV_v1/actions/runs?branch=claude/score-fusion&per_page=1" --jq '.workflow_runs[0].conclusion' \| grep -qx success` | open |
+| 7.2 | Merge #5 | PR #5 head is an ancestor of main | `cmd:git fetch -q origin main && git merge-base --is-ancestor origin/claude/flow-consistency-fixes origin/main` | open |
+| 7.3 | Merge #6 after #5 | PR #6 head is an ancestor of main | `cmd:git fetch -q origin main && git merge-base --is-ancestor origin/claude/second-pass-on-flow-fixes origin/main` | open |
+| 7.4 | Merge #7 after #6 | PR #7 head is an ancestor of main | `cmd:git fetch -q origin main && git merge-base --is-ancestor origin/claude/score-fusion origin/main` | open |
+| U.1 | User review: UX changes on the analyst dashboard | Pablo accepts or requests changes on PR #7 | `cmd:gh api repos/Mirloct/MV_v1/pulls/7/reviews --jq '[.[].state] \| index("APPROVED")' \| grep -qv null` | open |
+| U.2 | User review: policy for fusion-only cases | Investigator confirms fusion-only cases belong in the agent's candidate set | `cmd:grep -q "fusion-only approved by" triage/CONTEXT.md` | open |
+
+Resume point: rows 4.4, 7.x and U.x. Row 4.4 is blocked because this environment's
+egress proxy refuses kaggle.com and openml.org (HTTP 403, 2026-11-30). To finish it,
+download the ULB credit-card fraud data on a machine with access and run
+`tools/score_fusion_benchmark.py` against it.

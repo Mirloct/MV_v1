@@ -603,6 +603,27 @@ def _md_table(headers: Sequence[str], rows: list[tuple[str, ...]]) -> str:
     return "\n".join(out) + "\n"
 
 
+_NOT_REPORTABLE = ("Corrida NO reportable: no se pudo escribir model_card.md "
+                   "(ver execution.log, chequeo artifact.model_card_written).")
+
+
+def _model_card_section_md(context: dict) -> str:
+    path = context.get("model_card")
+    if not path:
+        return f"## Model card\n\n**{_NOT_REPORTABLE}**\n"
+    return (f"## Model card\n\nUso previsto, usos fuera de alcance, métricas frente al azar, puntos "
+            f"ciegos, deriva y procedencia de etiquetas: [{os.path.basename(path)}]({os.path.basename(path)}).\n")
+
+
+def _model_card_section_html(context: dict) -> str:
+    path = context.get("model_card")
+    if not path:
+        return f"<h2>Model card</h2><div class='note'><strong>{html.escape(_NOT_REPORTABLE)}</strong></div>"
+    name = html.escape(os.path.basename(path))
+    return ("<h2>Model card</h2><div class='note'>Uso previsto, usos fuera de alcance, métricas frente "
+            f"al azar, puntos ciegos, deriva y procedencia de etiquetas: <a href='{name}'>{name}</a>.</div>")
+
+
 def _build_markdown(context: dict, out_dir: str) -> str:
     title = context.get("title", "Reporte de Detección de Anomalías")
     generated_at = context.get("generated_at", "")
@@ -719,6 +740,7 @@ def _build_markdown(context: dict, out_dir: str) -> str:
 
     parts.append(_row_filter_section_md(context))
     parts.append(_incidents_section_md(context))
+    parts.append(_model_card_section_md(context))
 
     notes = context.get("notes")
     if notes:
@@ -2088,6 +2110,7 @@ def _build_html(context: dict, log, out_dir: str = paths.REPORTS_DIR) -> str:
 
     parts.append(_row_filter_section_html(context))
     parts.append(_incidents_section_html(context))
+    parts.append(_model_card_section_html(context))
 
     notes = context.get("notes")
     if notes:

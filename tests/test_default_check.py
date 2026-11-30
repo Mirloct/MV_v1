@@ -162,3 +162,35 @@ def test_fusion_members_must_be_arms():
     panel = _panel(seed=6)
     with pytest.raises(KeyError, match="not arms"):
         with_fusion_arms(panel, lambda f: {"x": _z(f, panel, ["a"])}, ["x", "missing"], ["mean"])
+
+
+def _correlated_panel(n_ent=240, periods=6, seed=7):
+    panel = _panel(n_ent, periods, seed)
+    rng = np.random.default_rng(seed)
+    frame = panel.frame.assign(b=lambda f: 5 * f["a"] + rng.normal(0, 0.2, len(f)))
+    train = frame.loc[frame["t"] < periods - 2, ["a", "b"]]
+    return Panel(frame=frame, val_rows=panel.val_rows, entity_col="ent", time_col="t",
+                 numeric_cols=("a", "b"), train_max=train.max(), train_min=train.min(),
+                 train_quantiles=train.quantile([0.02, 0.95, 0.98]))
+
+
+def test_dependency_plant_keeps_marginals_and_breaks_the_joint_structure():
+    panel = _correlated_panel()
+    frame, planted = plant(panel, seed=3, per_type=6, types=("dependency",))
+    period_values = {c: set(panel.frame.loc[panel.val_rows, c]) for c in ("a", "b")}
+    rows = frame.loc[panel.val_rows & frame["ent"].isin(planted["dependency"]).to_numpy()]
+    changed = rows[(rows[["a", "b"]] != panel.frame.loc[rows.index, ["a", "b"]]).any(axis=1)]
+    assert len(changed) >= 5                                      # rows really moved
+    moved_cols = (changed[["a", "b"]] != panel.frame.loc[changed.index, ["a", "b"]]).sum(axis=1)
+    assert (moved_cols == 2).all()                                # every column replaced, not one
+    assert all(v in period_values[c] for c in ("a", "b") for v in changed[c])   # marginals kept
+
+    def score(f):
+        v = f.loc[panel.val_rows]
+        return {"joint": (v["b"] - 5 * v["a"]).abs().to_numpy(),   # sees the broken relation
+                "marginal": _z(f, panel, ["a", "b"])}
+
+    result = run_check(panel, score, {"d": ("marginal", ["marginal", "joint"])}, n_plantings=10,
+                       types=("dependency",))
+    assert result["summary"]["joint"]["recall_dependency"] > 0.9
+    assert result["decisions"]["d"]["verdict"] == "switch"

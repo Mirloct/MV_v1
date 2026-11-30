@@ -88,6 +88,11 @@ scientifically correct. For every feature and every modelling decision:
    `main._fusion_rule_review`, per-run `fusion_rule_review.{json,md}` in the reports
    dir, tests `tests/test_fusion_review.py`, docs `docs/score_fusion.md` ("Default
    rule and the per-run recheck").
+   Real data lives in an isolated environment: run
+   `python tools/real_data_evidence_packet.py build --run` there and hand its
+   `PROMPT.md` to the reviewer there (`docs/real_data_evidence_packet.md`). A new
+   per-run diagnostic joins the packet's `ALLOWLIST` in
+   `src/reporting/evidence_packet.py`, aggregates only.
 
 ## Statistical claims
 

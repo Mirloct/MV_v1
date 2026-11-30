@@ -7,7 +7,8 @@ Created: 2026-11-30
 Last modified: 2026-11-30
 Changelog: 2026-11-30 — first version (spec from the statistical audit thread).
            2026-11-30 — fusion arms (rule and fusion-vs-single re-check, audit §6);
-                        a switch also needs Holm p < ALPHA, not only a CI above zero.
+                        a switch also needs Holm p < ALPHA, not only a CI above zero;
+                        dependency planting draws every column from a different donor.
 
 Why: a default chosen on synthetic data must be re-checked on the data it is
 used on (standing project rule). Labels are absent on a real run, so we plant
@@ -21,8 +22,8 @@ not detection of real fraud.
 
 Types: global (beyond the train max), local (inside the population band but
 >= 6 sd from the entity's own history; entities with >= 3 prior periods),
-dependency (one column swapped with another entity's value in the same period:
-marginals kept, correlations broken), clustered (a near-identical small group
+dependency (every column of the row taken from a different entity in the same
+period: marginals kept, joint structure broken), clustered (a near-identical small group
 in one period). Contextual is reported "not tested" unless a seasonal column is
 configured.
 """
@@ -125,14 +126,21 @@ def _plant_local(frame, panel, rng, pool, k, cols):
 
 
 def _plant_dependency(frame, panel, rng, pool, k, cols):
+    """Every column of the row from a different random donor in the same period.
+
+    Each value is a real value of its column (marginals kept) but the row's joint
+    structure is that of independent columns, the dependency anomaly of ADBench
+    (Han et al. 2022). The first version swapped one column from one donor, which
+    leaves the row almost unchanged and was at chance for every arm.
+    """
     chosen = [pool.pop() for _ in range(min(k, len(pool)))]
     ents, times = frame[panel.entity_col].to_numpy(), frame[panel.time_col].to_numpy()
     for ent in chosen:
         row = _val_row_of(frame, panel, ent, rng)
         donors = np.flatnonzero((times == times[row]) & (ents != ent))
-        col = cols[rng.integers(len(cols))]
-        loc = frame.columns.get_loc(col)
-        frame.iat[row, loc] = frame.iat[int(rng.choice(donors)), loc]
+        for col in cols:
+            loc = frame.columns.get_loc(col)
+            frame.iat[row, loc] = frame.iat[int(rng.choice(donors)), loc]
     return chosen
 
 

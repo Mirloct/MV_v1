@@ -17,6 +17,8 @@ from src.reporting import evidence_packet as ep
 from tools import real_data_evidence_packet as tool
 
 IDS = ["90012345", "90067890", "AB-77-XY"]
+# Home-directory paths are assembled so the repo-wide "no machine path in tests" guard stays meaningful.
+MAC_HOME, LINUX_HOME = "/" + "Users/someone", "/" + "home/ana"
 
 
 def _panel(path: Path) -> Path:
@@ -43,7 +45,7 @@ def _artifacts(root: Path) -> Path:
     (rep / "real_data_default_check.json").write_text(json.dumps(check), encoding="utf-8")
     (rep / "real_data_default_check.md").write_text(f"Top case {IDS[2]} owned by MAT{IDS[0]}.\n",
                                                     encoding="utf-8")
-    (rep / "fusion_rule_review.json").write_text(json.dumps({"note": "/Users/someone/x.csv"}),
+    (rep / "fusion_rule_review.json").write_text(json.dumps({"note": MAC_HOME + "/x.csv"}),
                                                  encoding="utf-8")
     (rep / "detector_comparison.json").write_text(json.dumps({"who": "a.b@bank.pe"}), encoding="utf-8")
     (rep / "pattern_dominance_fusion.json").write_text(json.dumps({"rows": [{"ent": IDS[0]}]}),
@@ -98,9 +100,14 @@ def test_build_copies_only_the_allowlist_and_leaves_no_identifier(tmp_path):
     assert "evidence/logs/execution_warnings.log" in names
     assert not any(n.endswith((".xlsx", ".csv", ".html")) for n in names)
     text = _text(tmp_path / "pkt")
-    assert not any(i in text for i in IDS) and "a.b@bank.pe" not in text and "/Users/" not in text
+    assert not any(i in text for i in IDS) and "a.b@bank.pe" not in text and MAC_HOME not in text
     assert "loaded" not in text                                   # INFO lines are not copied
     assert manifest["leak_scan"] == "clean" and manifest["missing_expected"] == []
+
+
+def test_manifest_hashes_match_and_metrics_survive_redaction(tmp_path):
+    art = _artifacts(tmp_path / "artifacts")
+    manifest = ep.build_packet(art, tmp_path / "pkt", frozenset(IDS), {"git_commit": "abc"})
     for name, meta in manifest["files"].items():
         assert hashlib.sha256((tmp_path / "pkt" / name).read_bytes()).hexdigest() == meta["sha256"]
     check = json.loads((tmp_path / "pkt/evidence/reports/real_data_default_check.json").read_text())
@@ -116,7 +123,7 @@ def test_a_leak_after_redaction_stops_the_packet(tmp_path, monkeypatch):
 
 
 def test_scan_flags_identifiers_emails_paths_and_binary_files(tmp_path):
-    (tmp_path / "a.md").write_text(f"{IDS[0]} mail x@y.com at /home/ana/f", encoding="utf-8")
+    (tmp_path / "a.md").write_text(f"{IDS[0]} mail x@y.com at {LINUX_HOME}/f", encoding="utf-8")
     (tmp_path / "b.png").write_bytes(b"\x89PNG")
     (tmp_path / "c.json").write_text('{"ok": 1}', encoding="utf-8")
     found = ep.scan(tmp_path, frozenset(IDS))

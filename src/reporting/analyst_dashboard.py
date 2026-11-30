@@ -14,8 +14,9 @@ empty selection before results arrive. That selection alone controls queue
 membership and order; supplied P95 candidate memberships define detector tabs.
 None defaults to an empty pending queue. Legacy quantile selection requires
 technical_legacy=True explicitly and is nonoperational; its P99 default does
-not control the operational agent-selected queue. Three detector tabs show
-only IF, only IF+VAE and their intersection; a fourth shows managed cases.
+not control the operational agent-selected queue. Detector tabs show
+only IF, only the VAE (labelled IF+VAE when stacked), their intersection and, on
+score-fusion runs, cases only in the fused queue; a last tab shows managed cases.
 The detail view embeds all supplied retained history rows and columns for the
 selected individual for an offline CSV download, without recovering removed
 source rows. Case-review state is independent of classification and maintained
@@ -92,6 +93,39 @@ def _pct_bar(pct: float, kind: str) -> str:
             f"<span class='pval'>{txt}</span>")
 
 
+def _detector_tab(eid: str, if_ids: set, vae_ids: set, fusion_ids: set) -> str:
+    """Which agreement tab a case belongs to.
+
+    ``fusion_only``: in the fused P95 queue but in neither detector's own P95
+    (both detectors moderately high). Without it such cases would be filed as
+    VAE-only, which is false.
+    """
+    if_hit, vae_hit = eid in if_ids, eid in vae_ids
+    if if_hit and vae_hit:
+        return "intersection"
+    if if_hit:
+        return "if_only"
+    if vae_hit or eid not in fusion_ids:
+        return "vae_only"
+    return "fusion_only"
+
+
+def _shown_top5(tab: str, if_top5: str, vae_top5: str, vae_label: str) -> str:
+    """Top-5 variables for the row: both detectors where both put it in a queue
+    (intersection) or neither alone did (fusion-only, either may have driven it)."""
+    if tab == "if_only":
+        return if_top5
+    if tab == "vae_only":
+        return vae_top5
+    if if_top5 and vae_top5:
+        return f"IF: {if_top5} · {vae_label}: {vae_top5}"
+    return if_top5 or vae_top5
+
+
+def _band_label(tab: str, vae_label: str) -> str:
+    return {"intersection": "AMBOS", "if_only": "IF", "fusion_only": "FUSIÓN"}.get(tab, vae_label)
+
+
 def build_analyst_dashboard(
     table: pd.DataFrame,
     schema: PanelSchema,
@@ -113,6 +147,7 @@ def build_analyst_dashboard(
     review_percentile: float = 99.0,
     *, agent_selection: Optional[dict] = None, technical_legacy: bool = False,
     selection_created_at: Optional[str] = None,
+    vae_label: str = "IF+VAE",
 ) -> str:
     """Render the single, unified analyst review-queue dashboard.
 
@@ -209,6 +244,7 @@ def build_analyst_dashboard(
     review_label, agent_headers, queue_suffix = selection_presentation(selection, review_percentile)
     if_review_ids = selection["if_candidate_ids"]
     vae_review_ids = selection["vae_candidate_ids"]
+    fusion_review_ids = selection.get("fusion_candidate_ids", set())
     entity_ids = selection["ordered_entity_ids"]
 
     source_records = entity_records if entity_records is not None else oot_records
@@ -245,8 +281,8 @@ def build_analyst_dashboard(
             result.append({"label": col, "value": value})
         return result
 
-    counts = {"if_only": 0, "vae_only": 0, "intersection": 0}
-    recurrent_counts = {"if_only": 0, "vae_only": 0, "intersection": 0}
+    counts = {"if_only": 0, "vae_only": 0, "intersection": 0, "fusion_only": 0}
+    recurrent_counts = {"if_only": 0, "vae_only": 0, "intersection": 0, "fusion_only": 0}
     row_html_list: list[str] = []
     profiles: dict = {}
     # Explicit user request: show the configured identity field(s) (e.g.
@@ -267,9 +303,7 @@ def build_analyst_dashboard(
         vae_pctl = float(vae_percentile_by_entity.get(eid, float("nan")))
         if_score = float(if_score_by_entity.get(eid, float("nan")))
         vae_score = float(vae_score_by_entity.get(eid, float("nan")))
-        if_hit = eid in if_review_ids
-        vae_hit = eid in vae_review_ids
-        tab = "intersection" if if_hit and vae_hit else ("if_only" if if_hit else "vae_only")
+        tab = _detector_tab(eid, if_review_ids, vae_review_ids, fusion_review_ids)
         counts[tab] += 1
         if_months = sorted(recurrence["iforest"].get(eid, []))
         vae_months = sorted(recurrence["vae"].get(eid, []))
@@ -282,13 +316,9 @@ def build_analyst_dashboard(
         vae_row = table_rows.get("vae", {}).get(eid, {})
         if_top5 = str(if_row.get("top_5_variables") or "").strip()
         vae_top5 = str(vae_row.get("top_5_variables") or "").strip()
-        shown_top5 = if_top5 if tab == "if_only" else vae_top5
-        if tab == "intersection" and if_top5 and vae_top5:
-            shown_top5 = f"IF: {if_top5} · IF+VAE: {vae_top5}"
-        elif tab == "intersection":
-            shown_top5 = if_top5 or vae_top5
+        shown_top5 = _shown_top5(tab, if_top5, vae_top5, vae_label)
         band = "p99" if max(if_pctl, vae_pctl) >= 99.0 else "p95"
-        band_label = "AMBOS" if tab == "intersection" else ("IF" if tab == "if_only" else "IF+VAE")
+        band_label = _band_label(tab, vae_label)
         profile_key = f"p{i}"
         safe_eid = html.escape(eid, quote=True)
         safe_top5 = html.escape(shown_top5, quote=True)
@@ -361,6 +391,14 @@ def build_analyst_dashboard(
         for i, col in enumerate(identity_columns)
     )
 
+    # Shown only when the run shipped a fused queue: a parallel or stacked run
+    # never has fusion-only cases, and an always-empty tab would mislead.
+    fusion_tab_html = (
+        '<button class="tabbtn" role="tab" data-tab-target="fusion_only" '
+        "onclick=\"setActiveTab('fusion_only')\" title=\"En la cola fusionada P95 sin estar en el P95 "
+        f"propio de ningún detector\">Solo fusión <span>{counts['fusion_only']:,}</span></button>"
+        if fusion_review_ids else ""
+    )
     html_out = f"""<!DOCTYPE html>
 <html lang="es">
 <head>
@@ -412,7 +450,8 @@ def build_analyst_dashboard(
         </div>
         <div class="tabs" role="tablist" aria-label="Coincidencia entre detectores">
           <button class="tabbtn" role="tab" data-tab-target="if_only" onclick="setActiveTab('if_only')">Solo IF <span>{counts['if_only']:,}</span></button>
-          <button class="tabbtn" role="tab" data-tab-target="vae_only" onclick="setActiveTab('vae_only')">Solo IF+VAE <span>{counts['vae_only']:,}</span></button>
+          <button class="tabbtn" role="tab" data-tab-target="vae_only" onclick="setActiveTab('vae_only')">Solo {html.escape(vae_label)} <span>{counts['vae_only']:,}</span></button>
+          {fusion_tab_html}
           <button class="tabbtn active" role="tab" data-tab-target="intersection" onclick="setActiveTab('intersection')">Intersección <span>{counts['intersection']:,}</span></button>
           <button class="tabbtn tab-reviewed" role="tab" data-tab-target="reviewed" onclick="setActiveTab('reviewed')">Casos revisados <span id="reviewedCount">0</span></button>
           <button class="export-cases-btn" id="exportCasesBtn" onclick="exportReviewedCases()" disabled>Exportar casos revisados (.csv)</button>
@@ -497,10 +536,10 @@ def build_analyst_dashboard(
     </div>
     <div class="mfieldlabel">Presencia en el OOT ({n_months} mes{'es' if n_months != 1 else ''})</div>
     <div class="detector-detail"><span><i class="lswatch if"></i>Isolation Forest</span><div class="mmonths" id="mIfMonths"></div></div>
-    <div class="detector-detail"><span><i class="lswatch vae"></i>IF+VAE</span><div class="mmonths" id="mVaeMonths"></div></div>
+    <div class="detector-detail"><span><i class="lswatch vae"></i>{html.escape(vae_label)}</span><div class="mmonths" id="mVaeMonths"></div></div>
     <div class="mfieldlabel">Top-5 variables por detector</div>
     <div class="detector-detail"><span><i class="lswatch if"></i>Isolation Forest</span><div class="mchips" id="mIfChips"></div></div>
-    <div class="detector-detail"><span><i class="lswatch vae"></i>IF+VAE</span><div class="mchips" id="mVaeChips"></div></div>
+    <div class="detector-detail"><span><i class="lswatch vae"></i>{html.escape(vae_label)}</span><div class="mchips" id="mVaeChips"></div></div>
     <div class="download-panel">
       <div><b>Historial completo de la entidad</b><small id="mDownloadMeta">&mdash;</small></div>
       <button class="download-btn" id="downloadBtn" onclick="downloadObservation()">Descargar todas las variables (.csv)</button>
@@ -521,7 +560,7 @@ var RECORD_COLUMNS = {_script_json(record_columns)};
 var PUBLISHED_AT = {_script_json(selection_created_at)};
 var ACTIVE_TAB = "intersection";
 var ACTIVE_PROFILE = null;
-var TAB_LABELS = {{if_only:"Solo IF", vae_only:"Solo IF+VAE", intersection:"Intersección", reviewed:"Casos revisados"}};
+var TAB_LABELS = {{if_only:"Solo IF", vae_only:{_script_json("Solo " + vae_label)}, fusion_only:"Solo fusión", intersection:"Intersección", reviewed:"Casos revisados"}};
 var STATUS_LABELS = {{sin_revision:"Sin revisión", en_revision:"En revisión", cerrado:"Cerrado"}};
 var CASE_STORAGE_KEY = "analyst-case-status:v1:" + window.location.pathname;
 var CASES = loadCases();

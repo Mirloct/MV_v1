@@ -11,6 +11,30 @@ the later one says so, but earlier numbers are not deleted.
 
 ---
 
+## 2026-11-30 — Score fusion review: hand-off, saturation, drift, test portability
+
+* **Hand-off gap fixed.** With `mean`, 19–22 of the 75 individuals in the fused
+  P95 (3 seeds, 1,500 entities) were in neither detector's own P95, so they
+  shipped in `oot_p95_fusion.xlsx` but never reached the agent package, and an
+  agent decision selecting one failed validation. The package now takes an
+  optional `fusion` score map (candidate union of three queues) and records
+  `vae_input` in the manifest; the dashboard gains a "Solo fusión" tab and
+  labels the VAE "IF+VAE" only when it was stacked (`tests/test_fusion_handoff.py`).
+* **Saturation fixed.** Calibrated `p` rounded to exactly 1.0 for scores far
+  above the validation range, tying the top of the queue. Fusion now works on
+  the surprisal `−ln(1 − p)`; fused scores are surprisals (4.6 = 1% tail).
+  Ordering is unchanged wherever `p` did not saturate (tested exactly).
+* **Drift alarm.** Phase 7b logs each detector's OOT share above its own
+  validation P95 and warns above 15%: simulated VAE drift (+8) made 98% of the
+  fused queue "VAE-driven" while the order followed the forest.
+* **Report.** The fused model is titled "Fusión de puntajes (IF + VAE)", has its
+  own accent colour and figure group.
+* **Not caused by fusion.** Browser tests defaulted to a Windows-only Playwright
+  path (now `PLAYWRIGHT_MODULE` or `playwright`; all 58 browser tests pass with a
+  real Chrome). `event_labels._derive_episodes` failed under pandas 3 when every
+  label row was pending (Arrow string `+` on an empty object Series); now uses
+  plain string joins.
+
 ## 2026-11-30 — Score fusion replaces IF → VAE stacking as the default
 
 * **Decision (Pablo, on the R-01 decision card): score fusion instead of

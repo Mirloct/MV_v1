@@ -197,7 +197,7 @@ def test_selected_dashboard_browser_profile_tabs_and_mobile_overflow(flow):
     browser_script = r"""
 const assert = require('node:assert/strict');
 const {pathToFileURL} = require('node:url');
-const {chromium} = require(process.env.PLAYWRIGHT_MODULE || 'C:/Users/Marco/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright');
+const {chromium} = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
 (async()=>{
   const browser = await chromium.launch({headless:true,
     executablePath:process.env.CHROME_PATH || (process.platform==='win32' ? 'C:/Program Files/Google/Chrome/Application/chrome.exe' : undefined)});

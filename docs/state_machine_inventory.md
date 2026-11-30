@@ -67,6 +67,7 @@ código/docs es el redeploy disponible; no se inventa un sitio productivo.
 | M30 | Diagnósticos/reporte — ifvae_*/sensitivity/report | not_requested/unavailable/executed/failed; representación HTML/MD | Capítulos opcionales con causa; reporte ML es snapshot anterior al agente |
 | M31 | Recursos/observadores — console_ui/resource_monitor | disabled → started → sampling → stopped; callback fallido → desconectado | Instrumentación no modifica cálculos; un observador no tumba trabajo |
 | M32 | Release — git/CI | modificación → tests/revisión → PR → CI → merge/publicación | Fallo histórico de rama no equivale a main fallando; no merge sin checks exigidos |
+| M33 | Modo de ensamble — main._check_ensemble_mode, src/models/fusion.py | score_fusion None → resuelto (fusión si no hay stacking); stacking ∧ fusión → rechazo; fusión → calibrar en val → fusionar → alarma de deriva OOT → cola `fusion` | Calibración sólo con val; ningún p=1 empata (sorpresa); todo individuo del Excel fusionado es candidato del agente; detalle en score_fusion.md |
 
 Detalle y pruebas: [entrenamiento](state_machines_training.md),
 [dashboard](state_machines_dashboard.md), [monitor](state_machines_monitor.md),

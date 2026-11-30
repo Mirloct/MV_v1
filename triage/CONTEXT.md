@@ -37,6 +37,10 @@ continúan sin esperar la respuesta del agente. El paquete también conserva per
 de la población original y scores persona-mes; main suministra scores alineados
 con claves/mes. Produce `cases.json`, JSONL, lotes y manifiesto. La
 selección es la unión P95 por detector sobre máximos OOT por entidad, con empates.
+Con fusión de puntajes (opción por defecto) la unión incluye también la cola P95
+del puntaje fusionado (`detectors.fusion`), para que todo individuo del Excel
+`oot_p95_fusion.xlsx` llegue al agente; el manifiesto indica `vae_input`
+(`standalone` o `stacked`) y el dashboard rotula el VAE como "VAE" o "IF+VAE".
 El Excel de control sigue en P95. El dashboard operativo debe contener solo
 casos seleccionados por el agente con sus justificaciones, sin fallback P99.
 Este contrato está implementado en pipeline, gates y renderer; el agente externo

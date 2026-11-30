@@ -58,8 +58,13 @@ def _selection(cases: dict, response: dict, policy: dict) -> dict:
     return {"status": "ready", "run_id": cases["run_id"], "policy_version": policy["policy_version"],
             "ordered_entity_ids": [str(by_id[item["case_id"]]["entity_id"]) for item in selected],
             "decisions_by_entity": {str(by_id[item["case_id"]]["entity_id"]): item for item in selected},
-            "if_candidate_ids": [str(c["entity_id"]) for c in cases["cases"] if c["detectors"]["iforest"]["selected"]],
-            "vae_candidate_ids": [str(c["entity_id"]) for c in cases["cases"] if c["detectors"]["vae"]["selected"]]}
+            **{f"{short}_candidate_ids": _candidate_ids(cases, name)
+               for short, name in (("if", "iforest"), ("vae", "vae"), ("fusion", "fusion"))}}
+
+
+def _candidate_ids(cases: dict, detector: str) -> list:
+    """Entities a detector put in its P95; ``fusion`` is absent from non-fusion packages."""
+    return [str(c["entity_id"]) for c in cases["cases"] if c["detectors"].get(detector, {}).get("selected")]
 
 
 def _detector_inputs(cases: dict, name: str, time_col: str) -> dict:
@@ -105,7 +110,16 @@ def _render(cases: dict, manifest: dict, response: dict, policy: dict, output: s
                                                  if identity_columns is None else identity_columns),
         review_percentile=95,
         agent_selection=_selection(cases, response, policy),
-        selection_created_at=manifest.get("created"))
+        selection_created_at=manifest.get("created"),
+        vae_label=vae_display_label(manifest.get("vae_input", "stacked")))
+
+
+def vae_display_label(vae_input: str) -> str:
+    """How analysts see the VAE: "IF+VAE" only when it really carried the forest's score."""
+    if vae_input not in ("stacked", "standalone"):
+        raise ValueError(f"manifest vae_input {vae_input!r} must be 'stacked' or 'standalone'; "
+                         "regenerate the package through main.py")
+    return "IF+VAE" if vae_input == "stacked" else "VAE"
 
 
 def _output_path(cases_path: str, response_path: str, policy_path: str, out_path) -> Path:

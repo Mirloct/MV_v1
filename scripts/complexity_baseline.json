@@ -60,7 +60,7 @@
   "src/preprocessing/pipeline.py::AutoNumericTransformer.fit": 15,
   "src/preprocessing/pipeline.py::PanelFeatureEngineer.fit": 38,
   "src/preprocessing/pipeline.py::fit_transform_panel": 16,
-  "src/reporting/analyst_dashboard.py::build_analyst_dashboard": 50,
+  "src/reporting/analyst_dashboard.py::build_analyst_dashboard": 40,
   "src/reporting/diagnostic_section.py::_html_table": 12,
   "src/reporting/diagnostic_section.py::iter_contract_values": 13,
   "src/reporting/diagnostic_section.py::render_diagnostic_markdown": 18,

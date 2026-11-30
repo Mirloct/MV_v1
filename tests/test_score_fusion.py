@@ -13,6 +13,7 @@ from src.models.fusion import (
     ScoreCalibrator,
     fuse_detectors,
     fuse_scores,
+    fuse_surprisals,
     round_robin_order,
 )
 
@@ -92,6 +93,42 @@ def test_fuse_detectors_uses_only_reference_rows_and_names_the_driver():
         fuse_detectors("mean", {"iforest": s_if, "vae": s_vae}, np.zeros(n, bool), {}, {}, {})
 
 
+def test_rows_far_beyond_the_reference_keep_their_order_instead_of_tying():
+    """Regression: p = 1 - exp(-d/scale)/(n+1) rounds to exactly 1.0 once d/scale > ~37.
+
+    A narrow top mode (bimodal reference) makes the tail scale small, so even
+    rows 1% above the maximum saturated and the top of the queue tied.
+    """
+    rng = np.random.default_rng(4)
+    ref = np.r_[rng.normal(0, 1, 2500), rng.normal(10, 0.1, 500)]
+    cal = ScoreCalibrator.fit({"a": ref, "b": _ref()})
+    far = ref.max() * np.array([1.01, 2.0, 10.0, 100.0]) + 1.0
+    z = cal.transform_surprisal({"a": far, "b": np.zeros(4)})
+    assert np.all(np.diff(z["a"]) > 0)                         # strictly ordered, no ties
+    for rule in ("max", "fisher"):                              # one extreme model is enough
+        assert np.all(np.diff(fuse_surprisals(z, rule)) > 0), rule
+    # mean is consensus: with the other model fixed it cannot reorder rows (by
+    # definition, not by precision); when both are far out it orders strictly.
+    both = cal.transform_surprisal({"a": far, "b": np.array([4.0, 6.0, 20.0, 200.0])})
+    assert np.all(np.diff(fuse_surprisals(both, "mean")) > 0)
+    _, scorer = fuse_detectors("mean", {"iforest": np.r_[ref, far], "vae": np.r_[_ref(3000), np.zeros(4)]},
+                               np.r_[np.ones(3000, bool), np.zeros(4, bool)], {}, {}, {})
+    assert list(scorer.driver()[-4:]) == ["iforest"] * 4
+
+
+def test_surprisal_rules_rank_exactly_like_their_probability_definitions():
+    rng = np.random.default_rng(5)
+    p = {"a": rng.uniform(0.01, 0.99, 500), "b": rng.uniform(0.01, 0.99, 500)}
+    z = {k: -np.log1p(-v) for k, v in p.items()}
+    mean_p = (p["a"] + p["b"]) / 2
+    np.testing.assert_array_equal(np.argsort(fuse_surprisals(z, "mean"), kind="stable"),
+                                  np.argsort(mean_p, kind="stable"))
+    np.testing.assert_allclose(fuse_surprisals(z, "mean"), -np.log(1 - mean_p), rtol=1e-12)
+    np.testing.assert_allclose(fuse_surprisals(z, "max"), -np.log1p(-np.maximum(p["a"], p["b"])), rtol=1e-12)
+    with pytest.raises(FusionError, match="non-finite surprisal"):
+        fuse_surprisals({"a": np.array([np.inf]), "b": np.array([1.0])}, "mean")
+
+
 def test_round_robin_alternates_and_drops_repeats():
     assert round_robin_order(["a", "b", "c"], ["b", "d"]) == ["a", "b", "d", "c"]
 
@@ -156,3 +193,23 @@ def test_sensitivity_rescales_perturbed_rows_like_training():
     scaler = StandardScaler().fit(X)
     np.testing.assert_allclose(_stacked_matrix(X, None, {"input_scaler": scaler}), scaler.transform(X))
     assert _stacked_matrix(X, None, None) is X
+
+
+def test_drift_alarm_names_the_saturated_detector_and_stays_quiet_without_drift(caplog):
+    """Drift simulation: VAE OOT scores shifted far up saturate its tail; the mean
+    rule then ranks by the forest, so 'driver = vae' attributions are wrong."""
+    from main import _fusion_drift_alarm
+
+    rng = np.random.default_rng(7)
+    n_val, n_oot = 3000, 4500
+    ref = np.r_[np.ones(n_val, bool), np.zeros(n_oot, bool)]
+    s_if = rng.normal(0, 1, n_val + n_oot)
+    for shift, expect_alarm in ((0.0, False), (8.0, True)):
+        s_vae = np.r_[rng.gamma(2, 1, n_val), rng.gamma(2, 1, n_oot) + shift]
+        _, scorer = fuse_detectors("mean", {"iforest": s_if, "vae": s_vae}, ref, {}, {}, {})
+        caplog.clear()
+        with caplog.at_level(logging.WARNING, logger="t"):
+            shares = _fusion_drift_alarm(scorer, ~ref, logging.getLogger("t"))
+        assert shares["iforest"] == pytest.approx(0.05, abs=0.02)
+        assert ("vae puts" in caplog.text) is expect_alarm
+        assert (shares["vae"] > 0.15) is expect_alarm

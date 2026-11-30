@@ -759,7 +759,7 @@ def _explain_oot_rows(name, detector, scores, X_model, names_model, oot_row_mask
         rows = np.asarray(oot_row_mask, dtype=bool) & (driver == model)
         if rows.any():
             idx, text = _explain_detector_rows(
-                model, detector.detectors[model], detector.probabilities[model],
+                model, detector.detectors[model], detector.surprisals[model],
                 detector.matrices[model], detector.feature_names[model], rows, df,
             )
             idx_parts.append(np.asarray(idx))
@@ -781,6 +781,27 @@ def _no_deliverable_reason(config) -> str:
     return "score fusion ships one combined queue (oot_p95_fusion.xlsx) that ranks by both detectors."
 
 
+def _agent_score_maps(chart_data: dict) -> dict:
+    """Per-entity OOT max score per model for the agent package.
+
+    Includes ``fusion`` when the run shipped a fused queue, so every individual
+    in ``oot_p95_fusion.xlsx`` is also a triage candidate (about a quarter of
+    the fused P95 is in neither detector's own P95 with the mean rule).
+    """
+    return {name: chart_data["models"][name]["true_oot_entity_scores"]
+            for name in ("iforest", "vae", "fusion") if name in chart_data["models"]}
+
+
+def _vae_input_kind(config) -> str:
+    """For the agent manifest: did the VAE carry the forest's score? Drives its dashboard label."""
+    return "stacked" if config.stack_iforest_into_vae else "standalone"
+
+
+def _agent_score_records(keys, models: dict) -> dict:
+    return {name: keys.assign(anomaly_score=models[name][1])
+            for name in ("iforest", "vae", "fusion") if name in models}
+
+
 def _input_scaler_context(scaler) -> dict:
     """Sensitivity context entry so perturbed rows reach the VAE on the scale it was trained on."""
     return {} if scaler is None else {"input_scaler": scaler}
@@ -791,7 +812,26 @@ def _detector_models(models: dict) -> dict:
     return {name: spec for name, spec in models.items() if name in ("iforest", "vae")}
 
 
-def _fusion_entry(config, models: dict, val_mask, logger) -> dict:
+_DRIFT_FACTOR = 3.0   # OOT share above validation P95 this many times the expected 5% => alarm
+
+
+def _fusion_drift_alarm(scorer, oot_mask, logger) -> dict:
+    """Per-detector OOT tail exceedance; WARNING when one detector calls most of OOT extreme."""
+    from src.models.fusion import tail_exceedance
+
+    shares = tail_exceedance(scorer.surprisals, oot_mask, 0.95)
+    for name, share in shares.items():
+        if share > _DRIFT_FACTOR * 0.05:
+            logger.warning(
+                "[fusion] %s puts %.0f%% of OOT rows above its own validation P95 (expected ~5%%): its "
+                "scores drifted, so the fused queue is ranked mostly by the other detector and per-row "
+                "'driver' attributions to %s are unreliable. Check new categories or scale shifts in OOT "
+                "and retrain/recalibrate before trusting this queue.", name, 100 * share, name,
+            )
+    return shares
+
+
+def _fusion_entry(config, models: dict, val_mask, logger, oot_mask=None) -> dict:
     """``{"fusion": (FusedScorer, fused_scores, params, X_if, names_if)}``, or ``{}`` when fusion is off.
 
     Each model's score is mapped to its empirical CDF on the validation rows
@@ -816,6 +856,8 @@ def _fusion_entry(config, models: dict, val_mask, logger) -> dict:
         logger.info("Score fusion (%s, calibrated on %d validation rows): rows driven by %s",
                     config.fusion_rule, int(np.sum(val_mask)), drivers)
         params = {**scorer.params(), "driver_share_all_rows": drivers}
+        if oot_mask is not None:
+            params["oot_share_above_val_p95"] = _fusion_drift_alarm(scorer, oot_mask, logger)
     return {"fusion": (scorer, fused, params, models["iforest"][3], models["iforest"][4])}
 
 
@@ -1988,7 +2030,7 @@ def run_pipeline(config: PipelineConfig) -> dict:
         "vae": (vae_detector, vae_scores, vae_best_params, X_vae, vae_feature_names),
     }
     # Score fusion (default): a third, shipped "model" built from the two scores.
-    models.update(_fusion_entry(config, models, val_mask, logger))
+    models.update(_fusion_entry(config, models, val_mask, logger, oot_mask))
     # Headline "flagged for review" count for the report's hero figure --
     # deliberately NOT the ground-truth positive count (`n_pos` above): that
     # answers "how many are truly anomalous," which is unknowable on real,
@@ -2333,13 +2375,10 @@ def run_pipeline(config: PipelineConfig) -> dict:
             name="agent_package",
             writer=lambda: export_agent_package(
                 entity_records=df, schema=schema,
-                model_scores={
-                    "iforest": chart_data["models"]["iforest"]["true_oot_entity_scores"],
-                    "vae": chart_data["models"]["vae"]["true_oot_entity_scores"],
-                },
+                model_scores=_agent_score_maps(chart_data),
                 model_tables=dashboard_explanation_tables,
-                score_records={"iforest": keys.assign(anomaly_score=if_scores),
-                               "vae": keys.assign(anomaly_score=vae_scores)},
+                score_records=_agent_score_records(keys, models),
+                vae_input=_vae_input_kind(config),
                 identity_columns=config.analyst_identity_columns,
                 oot_periods=split.oot_periods, run_id=ctx.run_id,
                 out_dir=os.path.join(REPORTS_DIR, "agent_triage"),

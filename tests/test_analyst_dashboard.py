@@ -502,7 +502,7 @@ class BrowserDownloadTests(unittest.TestCase):
         browser_test = r"""
 const fs=require('fs'), assert=require('assert').strict;
 const {pathToFileURL}=require('url');
-const {chromium}=require(process.env.PLAYWRIGHT_MODULE || 'C:/Users/Marco/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright');
+const {chromium}=require(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const input=JSON.parse(fs.readFileSync(0,'utf8'));
 (async()=>{
   const browser=await chromium.launch({headless:true,
@@ -630,7 +630,7 @@ const input=JSON.parse(fs.readFileSync(0,'utf8'));
         browser_test=r"""
 const fs=require('fs'), assert=require('assert').strict;
 const {pathToFileURL}=require('url');
-const {chromium}=require(process.env.PLAYWRIGHT_MODULE || 'C:/Users/Marco/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright');
+const {chromium}=require(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const input=JSON.parse(fs.readFileSync(0,'utf8'));
 (async()=>{
   const browser=await chromium.launch({headless:true,

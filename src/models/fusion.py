@@ -23,12 +23,16 @@ beyond the validation range get an exponential tail so ``p`` stays strictly
 inside (0, 1) and strictly monotone (no ties among the most extreme rows,
 which are exactly the ones the queue is made of).
 
-Rules (chosen by ``tools/score_fusion_benchmark.py``; see docs/score_fusion.md)
-* ``mean``   -- ``(p_if + p_vae) / 2``: consensus; a row needs both models.
-* ``max``    -- ``max(p_if, p_vae)``: union; either model alone can queue a row.
-* ``fisher`` -- ``-log(1 - p_if) - log(1 - p_vae)``: Fisher's combination of
-  tail probabilities; a very extreme score from one model counts more than in
-  the mean, while agreement still adds up.
+Rules (chosen by ``tools/score_fusion_benchmark.py``; see docs/score_fusion.md).
+All work on the surprisal ``z = -log(1 - p)`` and return a surprisal, so the
+most extreme rows never tie through float saturation of ``p``:
+* ``mean``   -- ``-log(mean(1 - p))``: same order as ``(p_if + p_vae) / 2``;
+  consensus, a row needs both models.
+* ``max``    -- ``max(z)``: same order as ``max(p_if, p_vae)``; union, either
+  model alone can queue a row.
+* ``fisher`` -- ``z_if + z_vae = -log(1 - p_if) - log(1 - p_vae)``: Fisher's
+  combination of tail probabilities; a very extreme score from one model counts
+  more than in the mean, while agreement still adds up.
 """
 from __future__ import annotations
 
@@ -39,7 +43,7 @@ from typing import Mapping, Sequence
 import numpy as np
 
 __all__ = ["FUSION_RULES", "FusionError", "FusedScorer", "ScoreCalibrator", "fuse_detectors", "fuse_scores",
-           "round_robin_order"]
+           "fuse_surprisals", "round_robin_order", "tail_exceedance"]
 
 FUSION_RULES = ("mean", "max", "fisher")
 _MIN_REFERENCE = 50
@@ -64,15 +68,28 @@ class _Reference:
     upper_scale: float
     lower_scale: float
 
-    def cdf(self, s: np.ndarray) -> np.ndarray:
+    def surprisal(self, s: np.ndarray) -> np.ndarray:
+        """``-log(1 - p)``: the upper-tail probability on a log scale.
+
+        Computed directly, never as ``-log(1 - cdf)``: above the reference
+        maximum ``1 - p`` underflows to 0 in float64 once a score is ~37 tail
+        scales out, so every extreme row would tie at ``p = 1.0`` -- and the
+        extreme rows are the top of the queue. Here the upper tail is exactly
+        ``(s - max) / scale + log(n + 1)``: unbounded and strictly increasing.
+        """
         ref, n = self.sorted_scores, len(self.sorted_scores)
         below = np.searchsorted(ref, s, side="left")
         at_or_below = np.searchsorted(ref, s, side="right")
         p = (below + 0.5 * (at_or_below - below) + 0.5) / (n + 1.0)   # mid-rank, in (0, 1)
+        z = -np.log1p(-p)
         hi, lo = s > ref[-1], s < ref[0]
-        p[hi] = 1.0 - np.exp(-(s[hi] - ref[-1]) / self.upper_scale) / (n + 1.0)
-        p[lo] = np.exp(-(ref[0] - s[lo]) / self.lower_scale) / (n + 1.0)
-        return p
+        z[hi] = (s[hi] - ref[-1]) / self.upper_scale + np.log(n + 1.0)
+        z[lo] = -np.log1p(-np.exp(-(ref[0] - s[lo]) / self.lower_scale) / (n + 1.0))
+        return z
+
+    def cdf(self, s: np.ndarray) -> np.ndarray:
+        """Calibrated probability ``p`` in (0, 1]; saturates to 1.0 far out -- rank with ``surprisal``."""
+        return -np.expm1(-self.surprisal(s))
 
 
 @dataclass
@@ -96,6 +113,11 @@ class ScoreCalibrator:
         return cls(refs)
 
     def transform(self, scores: Mapping[str, Sequence[float]]) -> dict:
+        """Calibrated probabilities ``p`` per model (for reading; may saturate at 1.0)."""
+        return {name: -np.expm1(-z) for name, z in self.transform_surprisal(scores).items()}
+
+    def transform_surprisal(self, scores: Mapping[str, Sequence[float]]) -> dict:
+        """Per model ``-log(1 - p)``: same order as ``p`` without float saturation."""
         out = {}
         for name, raw in scores.items():
             if name not in self.references:
@@ -104,7 +126,7 @@ class ScoreCalibrator:
             if not np.isfinite(arr).all():
                 raise FusionError(f"[{name}] {int((~np.isfinite(arr)).sum())} non-finite scores; fusion would "
                                   "silently rank them -- fix the detector output first")
-            out[name] = self.references[name].cdf(arr)
+            out[name] = self.references[name].surprisal(arr)
         return out
 
     def summary(self) -> dict:
@@ -116,18 +138,49 @@ class ScoreCalibrator:
         return json.dumps(self.summary(), indent=2)
 
 
-def fuse_scores(probabilities: Mapping[str, np.ndarray], rule: str) -> np.ndarray:
-    """Combine calibrated tail probabilities with ``rule`` (higher = more anomalous)."""
+def fuse_surprisals(surprisals: Mapping[str, np.ndarray], rule: str) -> np.ndarray:
+    """Combine per-model ``z = -log(1 - p)`` with ``rule``; higher = more anomalous.
+
+    Output is a surprisal too (natural log units: 4.6 = a 1% tail, 6.9 = 0.1%):
+    * ``mean``   -- ``-log(mean(1 - p))``: orders rows exactly as ``mean(p)``
+      does, computed with log-sum-exp so extreme rows never tie;
+    * ``max``    -- ``max(z)``: orders rows exactly as ``max(p)``;
+    * ``fisher`` -- ``sum(z) = -sum(log(1 - p))``.
+    """
     if rule not in FUSION_RULES:
         raise FusionError(f"unknown fusion rule {rule!r}; choose from {FUSION_RULES}")
-    P = np.vstack([np.asarray(v, dtype=float) for v in probabilities.values()])
-    if P.shape[0] < 2:
+    Z = np.vstack([np.asarray(v, dtype=float) for v in surprisals.values()])
+    if Z.shape[0] < 2:
         raise FusionError("fusion needs at least two models")
+    if not np.isfinite(Z).all():
+        raise FusionError("non-finite surprisal: a calibrated probability reached exactly 1; "
+                          "pass surprisals from ScoreCalibrator.transform_surprisal")
     if rule == "mean":
-        return P.mean(axis=0)
+        m = Z.min(axis=0)                                   # log-sum-exp of -z, stabilised
+        return m - np.log(np.exp(-(Z - m)).mean(axis=0))
     if rule == "max":
-        return P.max(axis=0)
-    return -np.log1p(-np.clip(P, 0.0, 1.0 - 1e-15)).sum(axis=0)
+        return Z.max(axis=0)
+    return Z.sum(axis=0)
+
+
+def fuse_scores(probabilities: Mapping[str, np.ndarray], rule: str) -> np.ndarray:
+    """``fuse_surprisals`` on probabilities ``p`` (``p`` must be < 1; prefer surprisals)."""
+    return fuse_surprisals({n: -np.log1p(-np.clip(np.asarray(v, dtype=float), 0.0, 1.0 - 1e-16))
+                            for n, v in probabilities.items()}, rule)
+
+
+def tail_exceedance(surprisals: Mapping[str, np.ndarray], mask: np.ndarray, level: float = 0.95) -> dict:
+    """Share of ``mask`` rows above each model's own validation ``level`` quantile.
+
+    Without drift it is about ``1 - level`` (5%). A model far above that is
+    calling most of the block extreme -- its calibrated tail has saturated, the
+    mean rule then ranks by the OTHER model, and "driver" attributions name the
+    saturated one. That is drift (new category, scale shift), not signal.
+    """
+    rows = np.asarray(mask, dtype=bool)
+    cut = -np.log1p(-level)
+    return {n: (float(np.mean(np.asarray(z)[rows] > cut)) if rows.any() else float("nan"))
+            for n, z in surprisals.items()}
 
 
 def round_robin_order(*queues: Sequence) -> list:
@@ -152,6 +205,7 @@ class FusedScorer:
     rule: str
     calibrator: ScoreCalibrator
     probabilities: dict
+    surprisals: dict
     detectors: dict
     matrices: dict
     feature_names: dict
@@ -159,12 +213,13 @@ class FusedScorer:
 
     def driver(self) -> np.ndarray:
         """Per row, the name of the model whose calibrated tail probability is larger."""
-        names = list(self.probabilities)
-        P = np.vstack([self.probabilities[n] for n in names])
+        names = list(self.surprisals)
+        P = np.vstack([self.surprisals[n] for n in names])
         return np.asarray(names, dtype=object)[np.argmax(P, axis=0)]
 
     def params(self) -> dict:
         return {"rule": self.rule, "calibration": "empirical CDF on validation rows",
+                "score_unit": "surprisal -log(tail probability), natural log",
                 "references": self.calibrator.summary()}
 
 
@@ -175,6 +230,7 @@ def fuse_detectors(rule: str, scores: Mapping[str, np.ndarray], reference_mask: 
     if not mask.any():
         raise FusionError("empty reference (validation) block: cannot calibrate the fused scale")
     cal = ScoreCalibrator.fit({n: np.asarray(s, dtype=float)[mask] for n, s in scores.items()})
-    probs = cal.transform(scores)
-    fused = fuse_scores(probs, rule)
-    return fused, FusedScorer(rule, cal, probs, dict(detectors), dict(matrices), dict(feature_names))
+    z = cal.transform_surprisal(scores)
+    fused = fuse_surprisals(z, rule)
+    probs = {n: -np.expm1(-v) for n, v in z.items()}
+    return fused, FusedScorer(rule, cal, probs, z, dict(detectors), dict(matrices), dict(feature_names))

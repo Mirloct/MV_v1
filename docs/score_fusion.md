@@ -55,12 +55,19 @@ default-on switch, and fusion uses the standardised VAE.
    every OOT score above the validation maximum would tie at the same value and
    the extreme end of the queue (the part analysts see first) would be ordered
    arbitrarily.
-3. **Combine.**
-   * `mean` (default): average of the calibrated probabilities. Rewards rows
-     both detectors find unusual.
-   * `max`: the larger probability. Lets either detector alone put a row on top.
-   * `fisher`: `Σ −log(1 − p)`. Behaves like `max` at the extreme tail and like
-     `mean` elsewhere.
+3. **Combine on the log tail scale.** Everything is computed on the surprisal
+   `z = −ln(1 − p)` (a 1% tail is 4.6, 0.1% is 6.9), never on `p` itself:
+   above the validation maximum `1 − p` underflows to 0 in float64 once a
+   score is ~37 tail scales out, so with `p` the most extreme rows tied at
+   1.0 (measured: all four test outliers tied with a bimodal reference). The
+   fused score is a surprisal too.
+   * `mean` (default): `−ln(mean(1 − p))`, same order as the average of the
+     calibrated probabilities. Rewards rows both detectors find unusual; a row
+     is ranked by its *weaker* detector, so one model alone cannot lift it.
+   * `max`: `max(z)`, same order as the larger probability. Lets either
+     detector alone put a row on top.
+   * `fisher`: `Σ z = Σ −ln(1 − p)`. Behaves like `max` at the extreme tail and
+     like `mean` elsewhere.
 4. **Downstream is unchanged.** The fused score goes through the same POT
    threshold on validation, the same entity-deduplicated OOT P95 queue
    (`oot_p95_fusion.xlsx`), Phase 8d pattern dominance, agent triage evidence
@@ -74,6 +81,70 @@ non-finite scores and uncalibrated models, with a `FusionError` that names the
 cause. The run log reports the split of rows by driving model
 (e.g. `rows driven by {'vae': 0.553, 'iforest': 0.447}`), so a fusion that has
 quietly become one detector is visible.
+
+## Contracts (inputs, outputs, types)
+
+| Item | Type / shape | Produced by | Consumed by | Invariant |
+|---|---|---|---|---|
+| `models["iforest"]`, `models["vae"]` | 5-tuple `(detector, scores: float[n_rows], params, X, feature_names)` | Phases 6–7 | `_fusion_entry`, Phases 8–10 | scores finite, one per panel row |
+| `val_mask`, `oot_mask` | `bool[n_rows]`, disjoint | Phase 3 split | calibration / drift alarm | calibration never sees test or OOT |
+| `ScoreCalibrator` | per model: sorted validation scores, tail scales | `fuse_detectors` | `transform_surprisal` | ≥ 50 finite reference scores, ≥ 2 models |
+| `FusedScorer.surprisals` | `dict[str, float[n_rows]]`, finite, ≥ 0 | `fuse_detectors` | `driver()`, explanations, drift alarm | strictly increasing in each raw score |
+| fused score | `float[n_rows]`, surprisal units | `fuse_surprisals` | POT threshold, P95 queue, Excel SCORE, pattern dominance, agent package | ties only where inputs tie |
+| `models["fusion"]` | same 5-tuple; `X = X_if`, `detector = FusedScorer` | `_fusion_entry` | Phases 8, 8b, 8d, 9, 9a | excluded from Phase 10 and sensitivity (`_detector_models`) |
+| agent package | `model_scores` keys ⊆ {iforest, vae, fusion}; manifest `vae_input` ∈ {stacked, standalone} | Phase 9a | triage import, analyst dashboard | union of the three P95 queues; unknown keys refused |
+
+Drop-in check: every consumer of a `models[name]` tuple was walked
+(`grep models\[` in `main.py`). Consumers that need a real detector (Phase 10
+interpretability, sensitivity, IF-VAE diagnostic suite, agent explanation
+tables) take only `iforest`/`vae`; the rest are name-agnostic. Before this
+review two consumers were not: the agent package (fixed: fusion P95 is now in
+the candidate union) and the dashboard tabs (fixed: "Solo fusión").
+
+## Data flow
+
+```mermaid
+flowchart LR
+  X[Panel rows] --> S[Chronological split<br/>train / val / test / OOT]
+  S --> IF[Isolation Forest<br/>fit train+val]
+  S --> STD[StandardScaler<br/>fit train only] --> VAE[VAE<br/>fit train, early-stop val]
+  IF -- scores --> CAL
+  VAE -- scores --> CAL[ScoreCalibrator<br/>ECDF on val rows]
+  CAL -- surprisal z per model --> FUSE[fuse_surprisals<br/>mean / max / fisher]
+  CAL -- z on OOT --> DRIFT[Drift alarm<br/>share above val P95]
+  FUSE -- fused score --> THR[POT threshold<br/>on val]
+  FUSE --> Q[Entity-dedup OOT P95<br/>oot_p95_fusion.xlsx]
+  CAL -- argmax z --> DRV[driver per row] --> EXP[Explanation from<br/>driving detector]
+  EXP --> Q
+  Q --> DOM[Phase 8d pattern dominance]
+  IF & VAE & FUSE --> PKG[Agent package<br/>union of 3 P95 queues]
+  PKG --> DASH[Analyst dashboard<br/>Solo IF / Solo VAE / Intersección / Solo fusión]
+```
+
+## Ensemble-mode state machine
+
+```mermaid
+stateDiagram-v2
+  [*] --> Resolve: PipelineConfig
+  Resolve --> Refused: stacking and fusion both true
+  Resolve --> Stacked: stack_iforest_into_vae
+  Resolve --> Parallel: score_fusion false
+  Resolve --> Fusion: default (score_fusion None or true)
+  Fusion --> Calibrated: >= 50 finite val scores per model
+  Fusion --> Failed: FusionError (empty val, non-finite, < 2 models)
+  Calibrated --> Fused
+  Fused --> DriftAlarm: a detector puts > 15% of OOT above its val P95
+  Fused --> Shipped: otherwise
+  DriftAlarm --> Shipped: queue ships with WARNING in the log
+  Stacked --> Shipped: VAE queue only
+  Parallel --> Shipped: one queue per detector
+  Refused --> [*]
+  Failed --> [*]
+  Shipped --> [*]
+```
+
+`Failed` is blocking on purpose: in fusion mode the fused queue *is* the
+deliverable, so continuing without it would be a silent change of product.
 
 ## Measured (10 seeds × 2,000 entities, synthetic panel)
 
@@ -95,6 +166,14 @@ of the forest-alone P95 queue that the arm's queue also contains.
 Reproduce: `python tools/score_fusion_benchmark.py --seeds 10 --n-individuals 2000 --out <dir>`.
 
 ## Trade-offs and limits (read before relying on this)
+
+* **Drift makes "driver" attributions wrong, so it is alarmed.** Simulated:
+  shifting the VAE's OOT scores up by 8 (gamma reference) puts 98% of the fused
+  P95 under "driver = VAE" while the fused order follows the forest
+  (correlation 0.98), because the saturated VAE no longer discriminates.
+  Phase 7b now logs, per detector, the share of OOT rows above its own
+  validation P95 (expected ~5%) and raises a WARNING above 15% naming the
+  detector. Up to a +4 shift the queue stayed mixed (VAE drove 51–61%).
 
 * **The forest alone is close.** `if_only` reaches 0.131 recall and the same
   PR-AUC as fusion (0.054 vs 0.055). Fusion's gain over the forest alone is
@@ -137,6 +216,28 @@ Reproduce: `python tools/score_fusion_benchmark.py --seeds 10 --n-individuals 20
   stacking under controlled conditions", not "how well does it find fraud".
   The label-based gate 4.5 (Phase 8c) is the place to confirm on reviewed
   cases.
+
+## Review log (2026-11-30, after the PR was opened)
+
+Four red-team rounds on this change found and fixed:
+
+1. **Hand-off gap.** About 27% of the fused P95 (19–22 of 75 individuals over
+   3 seeds) was in neither detector's own P95, so it never reached the agent
+   package, and an agent selecting such a case failed validation. Fixed in
+   `agent_export`, `analyst_selection`, `triaged_dashboard`, `analyst_dashboard`.
+2. **Float saturation** of `p` at the top of the queue (above). Fixed by the
+   surprisal representation; regression test.
+3. **Drift blind spot** (above). Fixed by the alarm; simulation test.
+4. **Presentation.** The dashboard labelled the VAE "IF+VAE" even when it was
+   not stacked; the report showed the fused model as a bare `fusion`. Fixed.
+
+Also found while doing this, not caused by fusion: 15 browser tests hardcoded
+a Windows path to Playwright (now `PLAYWRIGHT_MODULE` or `playwright`), and an
+event-label path failed under pandas 3 when every label row was pending.
+
+Connection pooling, outbox and optimistic locking were re-checked against this
+change: fusion adds no database, queue or shared mutable record, so none
+applies (see `docs/state_machine_inventory.md`, "Patrones considerados").
 
 ## Literature
 

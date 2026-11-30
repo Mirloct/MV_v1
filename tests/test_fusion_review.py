@@ -115,7 +115,7 @@ def test_pipeline_hook_uses_labels_only_when_gate_4_5_authorises_them(tmp_path, 
     models = _pipeline_models(z)
     review = _fusion_rule_review(cfg, models, masks, red, logger)
     assert review["labelled"] is None and review["recommendation"]["action"] == "keep"
-    assert "does not authorise" in review["recommendation"]["why"]
+    assert "no autoriza" in review["recommendation"]["why"]
 
     green = {**red, "gate": {"level": "verde", "supervised_challengers_allowed": True}}
     models = _pipeline_models(z)
@@ -126,3 +126,18 @@ def test_pipeline_hook_uses_labels_only_when_gate_4_5_authorises_them(tmp_path, 
     assert "rule recheck on this run's data: disable_fusion" in caplog.text
     assert (tmp_path / "fusion_rule_review.md").is_file()
     assert _fusion_rule_review(cfg, {}, masks, green, logger) is None      # fusion off: nothing to review
+
+
+def test_when_no_arm_beats_a_random_queue_it_says_no_signal_instead_of_keep():
+    pos = _positives(12)
+    z = {"iforest": _null(13), "vae": _null(14)}            # neither detector sees the positives
+    review = review_fusion_rule(z, "cauchy", val_mask=VAL, eval_mask=EVAL, oot_mask=OOT, labels=_labels(pos),
+                                policy=FAST)
+    assert review["recommendation"]["action"] == "no_signal", review["recommendation"]
+    assert not any(review["labelled"]["above_chance"].values())
+
+
+def test_holm_step_down_matches_the_textbook_example():
+    from src.models.fusion_review import _holm
+
+    assert _holm({"a": 0.01, "c": 0.03, "b": 0.04}) == {"a": 0.03, "c": 0.06, "b": 0.06}

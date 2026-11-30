@@ -864,11 +864,11 @@ def _fusion_entry(config, models: dict, val_mask, logger, oot_mask=None) -> dict
 def _review_labels(event_prepared) -> tuple:
     """Reviewed labels for the rule recheck: only when gate 4.5 authorises them."""
     if not event_prepared or event_prepared.get("status") != "loaded":
-        return None, "no reviewed labels for this run (see Phase 5b / gate 4.5)"
+        return None, "esta corrida no tiene etiquetas revisadas (ver Phase 5b / compuerta 4.5)"
     gate = event_prepared["gate"]
     if not gate.get("supervised_challengers_allowed"):
-        return None, f"gate 4.5 level {gate.get('level')!r} does not authorise labels"
-    return event_prepared["labels"], "gate 4.5 authorises labels"
+        return None, f"la compuerta 4.5 en nivel {gate.get('level')!r} no autoriza usar etiquetas"
+    return event_prepared["labels"], "la compuerta 4.5 autoriza las etiquetas"
 
 
 def _fusion_rule_review(config, models: dict, masks: dict, event_prepared, logger) -> Optional[dict]:

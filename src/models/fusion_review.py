@@ -19,11 +19,15 @@ Two levels of evidence:
    single detector is scored on labelled test + OOT rows. These rows are out of
    sample for both the detectors and the calibration. The primary metric is
    average precision. A switch is recommended only if the best alternative beats
-   the configured rule with a Bonferroni-adjusted paired bootstrap interval
-   whose lower bound is above zero. The bootstrap resamples whole entities,
+   the configured rule with a Holm-adjusted paired bootstrap p-value below
+   ``alpha`` and an interval above zero. The bootstrap resamples whole entities,
    because a panel's rows are not independent. It also needs at least
-   ``min_positive_episodes`` independent positive episodes. Otherwise the
-   recommendation is to keep the configured rule, and the reason is stated.
+   ``min_positive_episodes`` independent positive episodes. Each arm is also
+   compared with a random queue of the same capacity (AP = prevalence). When
+   no arm beats chance, the recommendation is ``no_signal`` and not ``keep``,
+   because no rule can fix detectors that do not see the labelled anomalies.
+   Otherwise the recommendation is to keep the configured rule, and the
+   reason is stated.
 """
 from __future__ import annotations
 
@@ -79,22 +83,56 @@ def _arms(surprisals: Mapping[str, np.ndarray]) -> dict:
     return arms
 
 
-def _paired_bootstrap(arms: dict, y: np.ndarray, entity: np.ndarray, base: str, policy: ReviewPolicy) -> dict:
-    """AP difference (arm - base), resampling whole entities; Bonferroni over the alternatives."""
+def _holm(p_values: dict) -> dict:
+    """Holm step-down adjusted p-values (family-wise error, never less powerful than Bonferroni)."""
+    adjusted, running = {}, 0.0
+    ordered = sorted(p_values, key=p_values.get)
+    for i, key in enumerate(ordered):
+        running = max(running, min(1.0, (len(ordered) - i) * p_values[key]))
+        adjusted[key] = running
+    return adjusted
+
+
+def _resample(arms: dict, y: np.ndarray, entity: np.ndarray, base: str, policy: ReviewPolicy) -> tuple:
+    """Entity-cluster bootstrap draws of AP(arm) - AP(base) and AP(arm) - prevalence."""
     rng = np.random.default_rng(policy.seed)
-    groups = {e: np.flatnonzero(entity == e) for e in np.unique(entity)}
-    ids = np.array(list(groups))
+    groups = [np.flatnonzero(entity == e) for e in np.unique(entity)]
     diffs = {a: [] for a in arms if a != base}
+    lift = {a: [] for a in arms}
     for _ in range(policy.n_boot):
-        rows = np.concatenate([groups[e] for e in rng.choice(ids, size=ids.size, replace=True)])
+        rows = np.concatenate([groups[g] for g in rng.integers(0, len(groups), len(groups))])
         if y[rows].min() == y[rows].max():
             continue
-        ap_base = average_precision_score(y[rows], arms[base][rows])
-        for a in diffs:
-            diffs[a].append(average_precision_score(y[rows], arms[a][rows]) - ap_base)
-    level = policy.alpha / max(1, len(diffs))
-    return {a: {"ci_low": float(np.quantile(d, level / 2)), "ci_high": float(np.quantile(d, 1 - level / 2)),
-                "n_boot": len(d)} for a, d in diffs.items() if d}
+        _record(arms, y, rows, base, diffs, lift)
+    return diffs, lift
+
+
+def _record(arms: dict, y: np.ndarray, rows: np.ndarray, base: str, diffs: dict, lift: dict) -> None:
+    ap = {a: average_precision_score(y[rows], s[rows]) for a, s in arms.items()}
+    prevalence = y[rows].mean()
+    for a in arms:
+        lift[a].append(ap[a] - prevalence)
+        if a in diffs:
+            diffs[a].append(ap[a] - ap[base])
+
+
+def _two_sided_p(draws) -> float:
+    d = np.asarray(draws)
+    return float(min(1.0, 2 * min(np.mean(d <= 0), np.mean(d >= 0))))
+
+
+def _paired_bootstrap(arms: dict, y: np.ndarray, entity: np.ndarray, base: str, policy: ReviewPolicy) -> dict:
+    """Paired AP differences vs the configured rule (Holm-adjusted two-sided bootstrap
+    p-values) and each arm's AP lift over a random queue (AP = prevalence)."""
+    diffs, lift = _resample(arms, y, entity, base, policy)
+    diffs = {a: d for a, d in diffs.items() if d}
+    p_raw = {a: _two_sided_p(d) for a, d in diffs.items()}
+    p_holm = _holm(p_raw)
+    q = policy.alpha / 2
+    vs_base = {a: {"ci_low": float(np.quantile(d, q)), "ci_high": float(np.quantile(d, 1 - q)),
+                   "p_value": round(p_raw[a], 5), "p_holm": round(p_holm[a], 5), "n_boot": len(d)}
+               for a, d in diffs.items()}
+    return {"vs_configured": vs_base, "above_chance": {a: bool(np.quantile(v, q) > 0) for a, v in lift.items() if v}}
 
 
 def _labelled(labels: Any, window: np.ndarray) -> Optional[tuple]:
@@ -121,8 +159,8 @@ def _supervised(arms: dict, rule: str, labelled: tuple, policy: ReviewPolicy) ->
            "capacity_rows": k, "prevalence": round(float(yy.mean()), 5), "metrics": metrics}
     if n_episodes < policy.min_positive_episodes:
         return out
-    out["paired_vs_configured"] = _paired_bootstrap({a: s[keep] for a, s in arms.items()}, yy, entity[keep],
-                                                    rule, policy)
+    boot = _paired_bootstrap({a: s[keep] for a, s in arms.items()}, yy, entity[keep], rule, policy)
+    out["paired_vs_configured"], out["above_chance"] = boot["vs_configured"], boot["above_chance"]
     return out
 
 
@@ -132,29 +170,42 @@ def _decide(rule: str, supervised: Optional[dict], reason_unlabelled: str, polic
                 "why": reason_unlabelled}
     if "paired_vs_configured" not in supervised:
         return {"action": "keep", "recommended": rule, "evidence": "labels_insufficient",
-                "why": f"{supervised['n_positive_episodes']} positive episode(s); at least "
-                       f"{policy.min_positive_episodes} are needed before a rule change can be distinguished from noise"}
+                "why": f"solo {supervised['n_positive_episodes']} episodio(s) positivo(s); se necesitan al menos "
+                       f"{policy.min_positive_episodes} para distinguir un cambio de regla del ruido"}
+    return _decide_with_labels(rule, supervised, policy)
+
+
+def _decide_with_labels(rule: str, supervised: dict, policy: ReviewPolicy) -> dict:
     ap = {a: m["ap"] for a, m in supervised["metrics"].items()}
+    if not any(supervised["above_chance"].values()):
+        return {"action": "no_signal", "recommended": rule, "evidence": "labels",
+                "why": f"ningún brazo ordena las anomalías etiquetadas mejor que una cola al azar (prevalencia "
+                       f"{supervised['prevalence']:.3%}); cambiar la regla no puede ayudar: revisar las variables, "
+                       "la definición de la etiqueta o los detectores"}
     best = max(ap, key=ap.get)
-    ci = supervised["paired_vs_configured"].get(best)
-    if best == rule or ci is None or ci["ci_low"] <= 0:
+    test = supervised["paired_vs_configured"].get(best)
+    if best == rule or test is None or test["p_holm"] >= policy.alpha or test["ci_low"] <= 0:
         return {"action": "keep", "recommended": rule, "evidence": "labels",
-                "why": (f"configured rule {rule!r} has the best AP" if best == rule else
-                        f"{best!r} has a higher AP ({ap[best]:.3f} vs {ap[rule]:.3f}) but the paired "
-                        "interval includes zero, so the gain is not distinguishable from noise")}
+                "why": (f"la regla configurada {rule!r} tiene el mejor AP ({ap[rule]:.3f})" if best == rule else
+                        f"{best!r} tiene mayor AP ({ap[best]:.3f} vs {ap[rule]:.3f}) pero la ganancia no se "
+                        f"distingue del ruido (p de Holm = {test['p_holm'] if test else 'n/d'})")}
+    return _change(rule, best, ap, test)
+
+
+def _change(rule: str, best: str, ap: dict, test: dict) -> dict:
+    detail = (f"AP {ap[best]:.3f} vs {ap[rule]:.3f}, intervalo pareado [{test['ci_low']:+.3f}, "
+              f"{test['ci_high']:+.3f}], p de Holm = {test['p_holm']}")
     if best in SINGLE:
         return {"action": "disable_fusion", "recommended": best, "evidence": "labels",
-                "why": f"{best} alone beats the fused {rule!r} (AP {ap[best]:.3f} vs {ap[rule]:.3f}, "
-                       f"interval [{ci['ci_low']:+.3f}, {ci['ci_high']:+.3f}]): on this data fusion "
-                       "adds a weaker detector's noise instead of signal"}
+                "why": f"{best} solo supera a la fusión {rule!r} ({detail}): con estos datos la fusión suma el "
+                       "ruido de un detector más débil en lugar de señal"}
     return {"action": "switch_rule", "recommended": best, "evidence": "labels",
-            "why": f"{best!r} beats {rule!r} (AP {ap[best]:.3f} vs {ap[rule]:.3f}, "
-                   f"interval [{ci['ci_low']:+.3f}, {ci['ci_high']:+.3f}])"}
+            "why": f"{best!r} supera a {rule!r} ({detail})"}
 
 
 def review_fusion_rule(surprisals: Mapping[str, np.ndarray], rule: str, *, val_mask: np.ndarray,
                        eval_mask: np.ndarray, oot_mask: np.ndarray, labels: Any = None,
-                       labels_note: str = "no reviewed labels for this run",
+                       labels_note: str = "esta corrida no tiene etiquetas revisadas",
                        policy: ReviewPolicy = ReviewPolicy()) -> dict:
     """Recheck ``rule`` on this run's data. Returns diagnostics, metrics and a recommendation.
 
@@ -167,13 +218,18 @@ def review_fusion_rule(surprisals: Mapping[str, np.ndarray], rule: str, *, val_m
     diagnostics = _label_free(surprisals, rule, val, oot)
     labelled = _labelled(labels, np.asarray(eval_mask, bool))
     supervised = _supervised(_arms(surprisals), rule, labelled, policy) if labelled else None
-    note = labels_note if labels is None else "labels loaded but no usable rows in test/OOT"
+    note = labels_note if labels is None else "hay etiquetas, pero ninguna fila utilizable en test/OOT"
     return {"configured_rule": rule, "policy": policy.__dict__, "label_free": diagnostics,
             "labelled": supervised, "recommendation": _decide(rule, supervised, note, policy)}
 
 
 _ACTIONS = {"keep": "Mantener la regla configurada", "switch_rule": "Cambiar la regla de fusión",
+            "no_signal": "Ninguna regla supera al azar: revisar variables, etiquetas o detectores",
             "disable_fusion": "Desactivar la fusión y entregar un solo detector"}
+
+
+def _pct(shares: dict) -> str:
+    return ", ".join(f"{name} {value:.1%}" for name, value in shares.items())
 
 
 def render_review_markdown(review: dict) -> str:
@@ -189,9 +245,9 @@ def render_review_markdown(review: dict) -> str:
              f"{lf['validation_share_above_4_6'][rule]:.2%} con `{rule}` "
              f"({'sí' if lf['configured_rule_tail_calibrated'] else 'no'}).",
              f"- Deriva, es decir la parte del OOT sobre el P95 de validación de cada detector (esperado ~5%): "
-             f"{lf['oot_share_above_own_val_p95']}.",
+             f"{_pct(lf['oot_share_above_own_val_p95'])}.",
              f"- Parte de la cola P95 propia de cada detector que conserva `{rule}`: "
-             f"{lf['oot_p95_overlap_with_detector_queue'][rule]}.", ""]
+             f"{_pct(lf['oot_p95_overlap_with_detector_queue'][rule])}.", ""]
     if lab:
         lines += ["## Contra etiquetas revisadas (test + OOT)", "",
                   f"{lab['n_rows']} filas, {lab['n_positive_rows']} positivas, {lab['n_positive_episodes']} "
@@ -204,7 +260,8 @@ def render_review_markdown(review: dict) -> str:
               "públicos reales. Por eso cada corrida re-chequea la regla con sus propios datos. Sin etiquetas, "
               "el diagnóstico describe los datos pero no decide: que los detectores coincidan no prueba que "
               "acierten. Con etiquetas autorizadas por la compuerta 4.5 solo se recomienda un cambio si el "
-              "intervalo bootstrap pareado (por entidad, con corrección de Bonferroni) excluye el cero. "
+              "p-valor bootstrap pareado (por entidad, ajustado por Holm) es significativo y además cada brazo se "
+              "compara con una cola al azar de igual capacidad. "
               "Detalle en docs/score_fusion.md."]
     return "\n".join(lines) + "\n"
 

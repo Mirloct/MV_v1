@@ -288,11 +288,15 @@ with the evidence in front of them.
    metric is AP, with recall at 5% capacity alongside. A change is recommended
    only when (a) there are at least 20 independent positive episodes, and (b)
    the best alternative's paired AP gain over the configured rule has a
-   Bonferroni-adjusted entity-cluster bootstrap interval above zero (1,000
-   resamples of whole entities, because panel rows are not independent).
+   Holm-adjusted entity-cluster bootstrap p-value below 0.05 and an interval
+   above zero (1,000 resamples of whole entities, because panel rows are not
+   independent). Each arm is also compared with a random queue of the same
+   capacity (AP = prevalence).
 3. **Possible outcomes:** `keep` (the reason is given), `switch_rule` to a
-   named rule, or `disable_fusion` when one detector alone beats the fused
-   queue on this data. Any outcome other than `keep` is logged as a WARNING
+   named rule, `disable_fusion` when one detector alone beats the fused queue
+   on this data, or `no_signal` when no arm beats a random queue. In that case
+   changing the rule cannot help, and the features, the labels or the
+   detectors need review. Any outcome other than `keep` is logged as a WARNING
    with the AP of both arms and the interval.
 
 When real data arrives, read `fusion_rule_review.md` from the first run that

@@ -101,6 +101,18 @@ class DominanceConfig:
     # end-to-end run (see docs/second_pass.md, red-team log).
     min_signature_mass: float = 0.5    # top-`signature_size` variables hold >= this share of the deviation
     min_lift: float = 2.0              # strongest signature variable is >= this x its share outside the queue
+    # Permutation null (see `apply_null`): a crisp pattern must beat the largest
+    # crisp share found after permuting every numeric column independently
+    # within the OOT block and re-scoring with the SAME fitted detector, by this
+    # margin. Permuting keeps each variable's marginal tail and destroys joint
+    # structure, so a share the null reproduces is a heavy tail, not a pattern.
+    null_margin: float = 0.05
+    # Variables with |Spearman| >= this on the train block are permuted together
+    # (one block), so a deterministic or strong dependence (avg = amount / count)
+    # survives the null. Trade-off, stated: a pattern living entirely inside one
+    # such block is indistinguishable from that block's tail and is reported
+    # "tail_driven" (no exclusion suggested) -- the safe direction.
+    block_rho: float = 0.7
     random_state: int = 0
 
     def __post_init__(self) -> None:
@@ -217,13 +229,14 @@ def diversified_order(profile: pd.DataFrame, scores: Sequence[float], random_sta
 @dataclass
 class DominanceResult:
     model: str
-    status: str                      # dominated | balanced | insufficient
+    status: str                      # dominated | tail_driven | balanced | insufficient
     n_queue_rows: int
     dominance_threshold: float
     largest_share: float = float("nan")
     patterns: list = field(default_factory=list)
     top_variable_concentration: dict = field(default_factory=dict)
     reason: str = ""
+    null: dict = field(default_factory=dict)
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -271,6 +284,38 @@ def _verdict(patterns: list, cfg: DominanceConfig) -> tuple[str, str]:
     return ("dominated" if top["share"] >= cfg.dominance_threshold else "balanced"), detail
 
 
+def largest_crisp_share(result: DominanceResult, cfg: DominanceConfig) -> float:
+    crisp = [p for p in result.patterns if _crisp(p, cfg)]
+    return float(crisp[0]["share"]) if crisp else 0.0
+
+
+def apply_null(result: DominanceResult, null_shares: Sequence[float], cfg: DominanceConfig) -> DominanceResult:
+    """Downgrade "dominated" to "tail_driven" when the permutation null reproduces the share.
+
+    Without this, a forest that reads untransformed amounts fills its queue
+    with global extremes on those amounts and the queue was called dominated
+    (96% on a panel with no injected pattern). Excluding that "pattern" would
+    drop legitimate global anomalies.
+    """
+    if result.status != "dominated" or not len(null_shares):
+        return result
+    observed, bar = largest_crisp_share(result, cfg), float(max(null_shares)) + cfg.null_margin
+    result.null = {"method": ("blocks of strongly dependent numeric columns (|Spearman| >= "
+                              f"{cfg.block_rho:g} on train) permuted independently within OOT, "
+                              "re-scored by the fitted model"),
+                   "n_permutations": len(null_shares), "null_shares": [float(x) for x in null_shares],
+                   "observed_share": observed, "bar": bar}
+    if observed > bar:
+        result.reason += f"; above the permutation null (max {max(null_shares):.0%} + {cfg.null_margin:.0%})"
+        return result
+    result.status = "tail_driven"
+    result.reason = (f"the largest pattern ({observed:.0%} of the queue) also appears with independent "
+                     f"blocks of numeric columns permuted (null max {max(null_shares):.0%}): it is the tail "
+                     f"of its signature variables, i.e. global extremes, not a joint pattern. "
+                     f"Do not exclude it. ({result.reason})")
+    return result
+
+
 def suggest_second_pass(result: DominanceResult, run_label: str) -> dict:
     """A *suggested* spec (never applied automatically): reasons are left for a human to write."""
     if result.status != "dominated":
@@ -307,12 +352,16 @@ def _pattern_lines(patterns: list) -> list[str]:
 
 def render_markdown(result: DominanceResult) -> str:
     verdict = {"dominated": "DOMINADA por un patrón", "balanced": "equilibrada",
+               "tail_driven": "llena por la cola marginal de unas variables (extremos globales, no un patrón)",
                "insufficient": "insuficiente para diagnosticar"}[result.status]
     lines = [f"# Dominancia de patrones — {result.model}", "",
              f"**Veredicto:** cola {verdict}. {result.reason}", "",
              f"Filas en la cola: {result.n_queue_rows}. Umbral de dominancia: {result.dominance_threshold:.0%}.", ""]
     if result.patterns:
         lines += _pattern_lines(result.patterns) + [""]
+    if result.status == "dominated" and not result.null:
+        lines += ["Sin nulo de permutación en esta corrida: no se comprobó si la cola marginal de las "
+                  "variables de la firma basta para producir esta proporción.", ""]
     if result.status == "dominated":
         lines += ["Siguiente paso opcional: revisar `second_pass_suggestion_<modelo>.yaml`, escribir los motivos "
                   "y ejecutar `python second_pass.py --spec <archivo>`. Nada se excluye automáticamente.", ""]
@@ -408,11 +457,56 @@ def _compare_with_first_pass(result_entities: list, model: str) -> Optional[dict
             "jaccard": (len(before & now) / len(before | now)) if before | now else float("nan")}
 
 
-def _one_model(name: str, scores, ctx: dict, cfg: DominanceConfig) -> dict:
+def dependence_blocks(train_numeric: pd.DataFrame, rho: float, max_rows: int = 20_000,
+                      seed: int = 0) -> list:
+    """Connected components of the graph ``|Spearman| >= rho`` between columns (train rows only)."""
+    frame = train_numeric.apply(pd.to_numeric, errors="coerce")
+    if len(frame) > max_rows:
+        frame = frame.sample(max_rows, random_state=seed)
+    adj = (frame.corr(method="spearman").abs().fillna(0.0) >= rho).to_numpy()
+    cols, seen, blocks = list(frame.columns), set(), []
+    for start in range(len(cols)):
+        if start in seen:
+            continue
+        stack, block = [start], []
+        while stack:
+            i = stack.pop()
+            if i not in seen:
+                seen.add(i)
+                block.append(cols[i])
+                stack.extend(np.flatnonzero(adj[i]).tolist())
+        blocks.append(block)
+    return blocks
+
+
+def permute_numeric(df: pd.DataFrame, blocks: Sequence[Sequence[str]], rows: np.ndarray, rng) -> pd.DataFrame:
+    """Copy of ``df`` with each column block shuffled over ``rows`` as a unit (block joints and marginals kept)."""
+    out = df.copy()
+    for block in blocks:
+        js = [out.columns.get_loc(c) for c in block]
+        out.iloc[rows, js] = out.iloc[rows, js].to_numpy()[rng.permutation(len(rows))]
+    return out
+
+
+def _assess(name: str, frame: pd.DataFrame, scores, ctx: dict, cfg: DominanceConfig):
     q_rows, rest_rows = entity_queue(scores, ctx["oot_mask"], ctx["entities"], ctx["percentile"])
-    df, numeric = ctx["df"], ctx["numeric"]
-    rest = df.iloc[rest_rows[:20_000]][numeric]
-    result = assess_dominance(df.iloc[q_rows][numeric], rest, ctx["reference"], name, cfg)
+    numeric = ctx["numeric"]
+    result = assess_dominance(frame.iloc[q_rows][numeric], frame.iloc[rest_rows[:20_000]][numeric],
+                              ctx["reference"], name, cfg)
+    return result, q_rows, rest_rows
+
+
+def _null_shares(name: str, ctx: dict, cfg: DominanceConfig) -> list:
+    """Largest crisp share of ``name``'s queue on each permuted panel (empty when no null scorer)."""
+    nulls = ctx["nulls"]() if ctx.get("nulls") else []
+    return [largest_crisp_share(_assess(name, frame, scores[name], ctx, cfg)[0], cfg)
+            for frame, scores in nulls if name in scores]
+
+
+def _one_model(name: str, scores, ctx: dict, cfg: DominanceConfig) -> dict:
+    result, q_rows, rest_rows = _assess(name, ctx["df"], scores, ctx, cfg)
+    if result.status == "dominated":
+        result = apply_null(result, _null_shares(name, ctx, cfg), cfg)
     payload_entities = sorted({str(e) for e in np.asarray(ctx["entities"])[q_rows]})
     suggestion = suggest_second_pass(result, ctx["run_label"])
     paths_out = write_dominance_report(result, suggestion, ctx["out_dir"])
@@ -425,7 +519,7 @@ def _one_model(name: str, scores, ctx: dict, cfg: DominanceConfig) -> dict:
         fh.truncate()
     _write_diversified(name, q_rows, rest_rows, scores, ctx, cfg)
     return {"status": result.status, "largest_share": result.largest_share, "reason": result.reason,
-            "paths": paths_out, "first_pass_comparison": comparison}
+            "null": result.null, "paths": paths_out, "first_pass_comparison": comparison}
 
 
 def _write_diversified(name, q_rows, rest_rows, scores, ctx, cfg) -> None:
@@ -449,12 +543,29 @@ def _run_label() -> str:
     return os.path.basename(os.path.normpath(paths.ARTIFACTS_DIR))
 
 
+def _lazy_nulls(df, blocks, oot_mask, null_scorer, n_permutations: int, seed: int):
+    """Callable building the permuted panels and their scores once, on first need."""
+    cache: list = []
+
+    def build() -> list:
+        if not cache and null_scorer is not None and n_permutations > 0:
+            rows = np.flatnonzero(oot_mask)
+            for r in range(n_permutations):
+                frame = permute_numeric(df, blocks, rows, np.random.default_rng(seed + r))
+                cache.append((frame, null_scorer(frame)))
+        return cache
+    return build
+
+
 def dominance_phase(config, df: pd.DataFrame, schema, keys: pd.DataFrame, model_scores: dict,
-                    masks: dict, out_dir: str, logger) -> dict:
+                    masks: dict, out_dir: str, logger, null_scorer=None) -> dict:
     """Run the diagnostic for every model; never raises (diagnostic, not a gate).
 
     ``model_scores`` maps model name to its score vector, or to main.py's
     ``(detector, scores, ...)`` tuple (the scores are then the second item).
+    ``null_scorer(frame) -> {model: full-length scores}`` re-scores a permuted
+    panel with the fitted models; a "dominated" verdict must beat that null
+    (``apply_null``). ``None`` skips the null and the result says so.
     """
     model_scores = {n: (v[1] if isinstance(v, tuple) else v) for n, v in model_scores.items()}
     results = {}
@@ -467,6 +578,9 @@ def dominance_phase(config, df: pd.DataFrame, schema, keys: pd.DataFrame, model_
                "run_label": _run_label()}
         cfg = DominanceConfig(dominance_threshold=float(getattr(config, "dominance_threshold", 0.5)),
                               random_state=int(config.seed))
+        blocks = dependence_blocks(df.loc[masks["train"], numeric], cfg.block_rho, seed=int(config.seed))
+        ctx["nulls"] = _lazy_nulls(df, blocks, masks["oot"], null_scorer,
+                                   int(getattr(config, "dominance_null_permutations", 3)), int(config.seed))
         for name, scores in model_scores.items():
             results[name] = _one_model(name, scores, ctx, cfg)
             logger.log(30 if results[name]["status"] == "dominated" else 20,

@@ -37,6 +37,24 @@ the later one says so, but earlier numbers are not deleted.
   panel it still cannot rank arms, and the real panel will show whether it can there.
 * Ledger 9.8's proof pointed at `artifacts/real_data_default_check.json`. The file is
   written to `artifacts/reports/`. Rows 9.9 to 9.13 were added.
+## 2026-11-30 — Model card per run, datasheets, reportability rule
+
+* **Gap.** The report's "model cards" were metric tiles. No artifact stated intended
+  and out-of-scope use, blind spots, drift verdict or label provenance (gap analysis,
+  architecture items 1–3).
+* **Fix.** `src/reporting/model_card.py` writes `model_card.md` in Phase 11, using the
+  Mitchell et al. 2019 sections plus the data split, metrics next to chance, blind
+  spots, the exceedance verdict, pattern dominance, label provenance and the
+  default-check verdicts. Every value is read from this run's artifacts, and a
+  missing artifact is named. Blind spots are planted types with recall ≤ 2× chance.
+  The report links the card, or shows "NO reportable" when the card could not be
+  written (a critical health check). Two datasheets (Gebru et al. 2021) are added: a
+  template for the real mart, and a filled sheet for the synthetic generator with
+  each planted type's visibility (DD-05). `--quick` help said 800 × 6; the preset is
+  500 × 13.
+* **Proof.** 10 tests in `tests/test_model_card.py`. Two mutants (`<=` to `<` in the
+  blind-spot rule, card failure logged as a warning) fail 2 and 1 tests. Ledger rows
+  10.1–10.4.
 
 ## 2026-11-30 — Architecture review: panel keys under source drift; lint gate blind spots
 

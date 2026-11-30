@@ -77,7 +77,7 @@ Modelo-v0.1/
 ├── src/
 │   ├── data/               # panel loader + synthetic generator
 │   ├── preprocessing/      # pipeline (transforms, panel features, ratios) + diagnostics + linear_scaling
-│   ├── models/              # Isolation Forest + VAE + stacking + trial early stopping
+│   ├── models/              # Isolation Forest + VAE + score fusion + stacking + trial early stopping
 │   ├── evaluation/         # OOT split, GT join, metrics, thresholds, OOT Excel export,
 │   │                       # IF-VAE diagnostic bridge (ifvae_*), post-training sensitivity
 │   ├── interpretability/   # SHAP, path length, latent space, per-feature recon
@@ -412,9 +412,24 @@ the wrong criterion for this task. See `CHANGELOG.md` 2026-08-01 for the
 measured numbers, and `docs/models_isolation_forest.md` §"Measured" for the
 per-anomaly-type breakdown.
 
-## IF → VAE stacking
+## IF + VAE score fusion (default) and IF → VAE stacking (opt-in)
 
-`--stack-iforest-into-vae` (default **on**) appends the Isolation Forest's
+**Default since 2026-11-30: score fusion** (`docs/score_fusion.md`). Both
+detectors train in parallel; the VAE trains on a train-fitted standardised
+matrix (`--vae-standardize-input`, default on); each detector's score is mapped
+to its empirical CDF on the validation rows and the two are combined
+(`--fusion-rule mean|max|fisher`, default `mean`) into one queue,
+`oot_p95_fusion.xlsx`. Each queued row is explained by the detector that drove
+it. `--score-fusion` is auto (on unless stacking is on); stacking and fusion
+together are refused. Measured on 10 seeds: all-types recall at P95 0.152 vs
+0.107 for the stacked VAE (8/10 seeds), OOT PR-AUC 0.055 vs 0.033. The
+measurement also showed stacking's gain over the raw parallel VAE came from the
+standardisation inside `build_stacked_matrix`, not from the forest column.
+Changing `--vae-standardize-input` changes the `--reuse-trained` fingerprint.
+
+The stacking description below is kept for `--stack-iforest-into-vae` runs.
+
+`--stack-iforest-into-vae` (default **off** since 2026-11-30; was on) appends the Isolation Forest's
 score (fitted on train only) to the VAE's input matrix
 (`src/models/stacking.py`); the VAE then ships the only Excel queue. A
 three-arm measurement (`CHANGELOG.md` 2026-08-16; full detail in

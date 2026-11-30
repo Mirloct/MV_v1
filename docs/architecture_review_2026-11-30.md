@@ -41,7 +41,7 @@ produces a plausible-looking queue.
 | A-05 | Lint gate blind spots: `tools/` was outside the complexity scope, so two benchmark entry points from PRs #6/#7 reached 11–12; tests with no check at all passed the integrity check. One real test (`test_present_or_disabled_segment_is_silent`) asserted nothing. | `scripts/quality_gate.py` run on main | 🔧 Scope includes `tools/`; assertion-free tests and 9 more tautology shapes are rejected; the weak test now uses `assertNoLogs` and fails on a mutant |
 | A-06 | `run_pipeline` has cyclomatic complexity 192 in a 3,761-line `main.py`. The hook pattern (`apply_second_pass_phase`, `dominance_phase`) contains growth, but phase order, phase skipping and resume are still implicit in one function. | `scripts/complexity_baseline.json` | ❌ Recommend a declarative phase registry (name, inputs, outputs, required/optional, failure policy) and moving phases out one PR at a time. Not done here: three other branches edit `main.py` today, and a large move now would conflict with all of them |
 | A-07 | A numeric column arriving as text (`"123.4"`) is silently routed as a categorical. | Probe §3 row "amount dtype float->str" | ❌ Handed to the ML-engineering thread (feature-routing rule in AGENTS.md; branch `claude/ml-engineering-review`) |
-| A-08 | Scale/unit drift (amounts ×1000, cents vs units) passes every load-time check by design: a scale change is not a schema change. Robust scalers fitted on train then put every OOT row in the tail, which fills the queue with a data error. | Probe §3 last row | ❌ Recommend storing per-feature train reference quantiles in the reuse contract and reporting PSI / KS per feature on OOT before export, with a stop above a stated threshold (common practice: PSI > 0.25 = major shift; Yurdakul 2018; Rabanser, Günnemann & Lipton, NeurIPS 2019, for multivariate shift tests) |
+| A-08 | Scale/unit drift (amounts ×1000, cents vs units) passes every load-time check by design: a scale change is not a schema change. Robust scalers fitted on train then put every OOT row in the tail, which fills the queue with a data error. | Probe §3 last row | ❌ Recommend storing per-feature train reference quantiles in the reuse contract and reporting, on OOT before export: Wasserstein distance scaled by train IQR for continuous features, PSI or chi-square for categoricals, PSI on train-quantile bins with a floor on empty bins (bands 0.1 / 0.25; Yurdakul 2018). Alarm on the effect size with a CI, not on a KS p-value (at production n a p-value flags trivial shifts), and control the FDR across features (Benjamini-Hochberg). Score-level drift is already covered by the exceedance verdict (`src/evaluation/exceedance_alarm.py`, statistical audit), so no second score-drift test. Multivariate shift tests: Rabanser, Günnemann & Lipton, NeurIPS 2019. Refined with the statistical audit thread |
 | A-09 | Eight `except Exception` blocks in `main.py` protect optional diagnostics. The contract allows degrading only "with an explicit status". | `grep -n "except Exception" main.py` | ⚠️ Not re-audited one by one in this pass; earlier reviews (#3, #4) checked the publication path. Recommend a test per block that forces the exception and asserts the recorded status |
 
 ## 3. Source-drift simulation (pre-execution round)
@@ -84,7 +84,7 @@ duplicates and passes, which is the dangerous case.
   affected. That is reasoned from the names, not measured on the real data,
   which this review could not access. Declaring both keys in
   `configs/pipeline.yaml` removes the question entirely and is recommended.
-* **Calendar window 1980–2100** is a heuristic. A panel with real periods
+* **Calendar window 1980–2100** is a sanity guard, not a statistical choice. A panel with real periods
   before 1980 would stop; the message says how to proceed. No such data exists
   in this project's scope.
 * **Missing months warn, they do not stop.** A real extract can legitimately
@@ -93,6 +93,10 @@ duplicates and passes, which is the dangerous case.
 * **The entity repetition rule uses the median.** A panel where most entities
   are new each month would stop. Such a panel cannot support the per-person
   history this pipeline assumes, so stopping is the correct outcome.
+  This is only a precondition. Own-history z-scores need at least 3 prior
+  periods per entity (with 2 the variance has 1 degree of freedom and z explodes;
+  modelling review R-10); that requirement belongs to the panel-feature code, not
+  to this gate.
 
 ## 5. Validation record
 

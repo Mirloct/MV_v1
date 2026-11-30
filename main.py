@@ -212,6 +212,10 @@ class PipelineConfig:
     # here is excluded from modelling but not shown on the dashboard card.
     # See CONTEXT.md "Identification columns".
     identification_columns: tuple = ()
+    # Declared panel keys (`data.time_column` / `data.entity_column`). Empty means
+    # "infer from name hints"; an ambiguous inference stops the run and names both.
+    time_column: str = ""
+    entity_column: str = ""
     # Headline deliverable: everyone at or above this percentile of the OOT
     # score distribution, each row graded p90/p95/p99 so the queue can be
     # triaged. A percentile rather than a fixed headcount because the cut then
@@ -1207,6 +1211,8 @@ def run_pipeline(config: PipelineConfig) -> dict:
 
         df, schema = load_or_generate_panel(
             data_path=config.data_path,
+            time_column=config.time_column,
+            entity_column=config.entity_column,
             n_individuals=config.n_individuals,
             n_periods=config.n_periods,
             seed=config.seed,

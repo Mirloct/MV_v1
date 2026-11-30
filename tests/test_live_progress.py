@@ -102,8 +102,11 @@ class ObservabilityProgressTests(unittest.TestCase):
             observability._ACTIVE_RUN.set(None)
             with open(path, encoding="utf-8") as fh:
                 first = json.loads(fh.readline())
+        # `t` is round(now, 3) and rounding is monotone, so both bounds are rounded
+        # the same way. An unrounded upper bound failed in CI (run 46514372446)
+        # whenever the event's millisecond rounded up past the later clock read.
         self.assertGreaterEqual(first["t"], round(before, 3))
-        self.assertLessEqual(first["t"], time.time())
+        self.assertLessEqual(first["t"], round(time.time(), 3))
         self.assertIn("ts", first)
 
     def test_progress_event_without_an_active_run_still_notifies_observers(self):

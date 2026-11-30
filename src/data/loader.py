@@ -31,6 +31,7 @@ data and the pipeline runs unsupervised by default.
 from __future__ import annotations
 
 import json
+import re
 import logging
 import os
 from dataclasses import dataclass
@@ -123,10 +124,55 @@ def _column_names(value) -> tuple:
     return tuple(value) if isinstance(value, (tuple, list, set, frozenset)) else ()
 
 
+class PanelKeyError(ValueError):
+    """A panel key (time/entity) cannot be resolved safely; the message names the fix."""
+
+
+class AmbiguousPanelKeyError(PanelKeyError):
+    """More than one column matches the same key's name hints at the same strength."""
+
+
+def _hint_matches(columns, hints: tuple) -> list:
+    """Columns matching `hints`, strongest tier first: exact name, whole token, substring.
+
+    Only the first non-empty tier is returned. Before 2026-11-30 the first *substring*
+    match in column order won, so a new upstream column such as ``grace_period_days``
+    placed before ``period`` silently became the time key, and ``paid_amount``
+    (contains "id") silently became the entity key; both passed every gate.
+    """
+    for tier in (_exact_hint, _token_hint, _substring_hint):
+        matches = [c for c in columns if tier(str(c).lower(), hints)]
+        if matches:
+            return matches
+    return []
+
+
+def _exact_hint(name: str, hints: tuple) -> bool:
+    return name in hints
+
+
+def _token_hint(name: str, hints: tuple) -> bool:
+    return bool(set(re.split(r"[^a-z0-9]+", name)) & set(hints))
+
+
+def _substring_hint(name: str, hints: tuple) -> bool:
+    return any(hint in name for hint in hints)
+
+
+def _single_hint_match(columns, hints: tuple, key: str) -> Optional[str]:
+    matches = _hint_matches(columns, hints)
+    if len(matches) > 1:
+        raise AmbiguousPanelKeyError(
+            f"Cannot tell which column is the panel's {key} key: {matches} all match the "
+            f"name hints {list(hints)} equally. Declare it in configs/pipeline.yaml as "
+            f"data.{key}_column: <name> and rerun.")
+    return matches[0] if matches else None
+
+
 def _infer_time_col(df: pd.DataFrame, logger: logging.Logger) -> Optional[str]:
-    for col in df.columns:
-        if any(hint in col.lower() for hint in _TIME_NAME_HINTS):
-            return col
+    hinted = _single_hint_match(df.columns, _TIME_NAME_HINTS, "time")
+    if hinted is not None:
+        return hinted
 
     # Fall back: already-datetime dtype, or an object column that parses as
     # a date for the vast majority of its (non-null) values.
@@ -154,9 +200,9 @@ def _text_parses_as_dates(series: pd.Series) -> bool:
 def _infer_entity_col(df: pd.DataFrame, time_col: Optional[str], logger: logging.Logger) -> Optional[str]:
     candidates = [c for c in df.columns if c != time_col]
 
-    for col in candidates:
-        if any(hint in col.lower() for hint in _ENTITY_NAME_HINTS):
-            return col
+    hinted = _single_hint_match(candidates, _ENTITY_NAME_HINTS, "entity")
+    if hinted is not None:
+        return hinted
 
     # Fall back: pick the candidate with the highest cardinality that is
     # still strictly below the row count and above 1 (i.e. "far fewer
@@ -240,7 +286,10 @@ def parse_period_column(
     fmt = detect_period_format(series)
     try:
         if fmt is not None:
-            parsed = pd.to_datetime(series, format=fmt)
+            # Numeric yyyyMM goes through text: pandas 4 reads numbers given with a
+            # format as epochs (Pandas4Warning), which would turn 202401 into 1970.
+            text = series.astype("Int64").astype("string") if pd.api.types.is_numeric_dtype(series) else series
+            parsed = pd.to_datetime(text, format=fmt)
             logger.info(
                 "Parsed time column '%s' with explicit format %r (compact period "
                 "format detected, e.g. %r -> %s).",
@@ -322,17 +371,34 @@ def _read_synthetic_marker(data_path: str, logger: logging.Logger) -> bool:
     return bool(payload.get("synthetic", True))
 
 
+def _declared_key(df: pd.DataFrame, name: Optional[str], key: str) -> Optional[str]:
+    """A key column declared in config (data.<key>_column): exact name, must exist."""
+    if not name:
+        return None
+    if name not in df.columns:
+        raise PanelKeyError(
+            f"data.{key}_column is {name!r}, which is not a column of this panel. "
+            f"Columns: {list(df.columns)}. Fix the name in configs/pipeline.yaml or remove the "
+            f"key to fall back to inference.")
+    return name
+
+
+def _key_source(declared: Optional[str]) -> str:
+    return "declared in config" if declared else "inferred from names"
+
+
 def _infer_schema(
     df: pd.DataFrame, logger: logging.Logger, ground_truth_path: Optional[str] = None,
-    is_synthetic: bool = False,
+    is_synthetic: bool = False, *, time_column: Optional[str] = None,
+    entity_column: Optional[str] = None,
 ) -> PanelSchema:
-    time_col = _infer_time_col(df, logger)
-    entity_col = _infer_entity_col(df, time_col, logger)
+    time_col = _declared_key(df, time_column, "time") or _infer_time_col(df, logger)
+    entity_col = _declared_key(df, entity_column, "entity") or _infer_entity_col(df, time_col, logger)
     target_col = _infer_target_col(df, logger)
 
     logger.info(
-        "Inferred panel schema: time_col=%r, entity_col=%r, target_col=%r",
-        time_col, entity_col, target_col,
+        "Panel schema: time_col=%r (%s), entity_col=%r (%s), target_col=%r",
+        time_col, _key_source(time_column), entity_col, _key_source(entity_column), target_col,
     )
     if target_col is None:
         logger.info(
@@ -433,12 +499,16 @@ def drop_exact_zero_rows(
 
 
 def load_or_generate_panel(
-    data_path: str = paths.DATA_PATH, **generator_kwargs: Any
+    data_path: str = paths.DATA_PATH, *, time_column: Optional[str] = None,
+    entity_column: Optional[str] = None, **generator_kwargs: Any
 ) -> tuple[pd.DataFrame, PanelSchema]:
     """Load the banking panel from `data_path`, generating it first if absent.
 
     Args:
         data_path: Path to the main panel CSV.
+        time_column, entity_column: Declared key names (``data.time_column`` /
+            ``data.entity_column``). When given they are used verbatim and must
+            exist; otherwise the keys are inferred and an ambiguous inference stops.
         **generator_kwargs: Forwarded to
             `src.data.synthetic.generate_synthetic_panel` if the file needs
             to be generated (e.g. `n_individuals`, `n_periods`,
@@ -487,7 +557,7 @@ def load_or_generate_panel(
 
         schema = _infer_schema(
             df, logger, ground_truth_path=ground_truth_path,
-            is_synthetic=is_synthetic,
+            is_synthetic=is_synthetic, time_column=time_column, entity_column=entity_column,
         )
         if schema.time_col is not None:
             df[schema.time_col] = parse_period_column(

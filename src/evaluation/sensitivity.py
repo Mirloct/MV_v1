@@ -185,6 +185,10 @@ def _apply_loss(frame: pd.DataFrame, columns: Sequence[str], kind: str,
 
 
 def _stacked_matrix(X, X_if, stack_context: Optional[dict]):
+    if stack_context and "detector" not in stack_context and stack_context.get("input_scaler") is not None:
+        # Parallel / score-fusion run: the VAE was trained on a train-fitted
+        # standardisation of its input (main._standardise_vae_input).
+        return stack_context["input_scaler"].transform(X)
     if not stack_context or "detector" not in stack_context:
         return X
     stack_scores = stack_context["detector"].score_samples(X_if)

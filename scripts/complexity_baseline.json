@@ -1,7 +1,7 @@
 {
   "main.py::_validate_segment_column": 14,
   "main.py::config_from_args": 69,
-  "main.py::run_pipeline": 194,
+  "main.py::run_pipeline": 192,
   "src/evaluation/event_labels.py::_best_in_directory": 11,
   "src/evaluation/event_labels.py::load_event_labels": 25,
   "src/evaluation/ifvae_contract.py::_section_vae_candidates": 11,
@@ -60,7 +60,7 @@
   "src/preprocessing/pipeline.py::AutoNumericTransformer.fit": 15,
   "src/preprocessing/pipeline.py::PanelFeatureEngineer.fit": 38,
   "src/preprocessing/pipeline.py::fit_transform_panel": 16,
-  "src/reporting/analyst_dashboard.py::build_analyst_dashboard": 50,
+  "src/reporting/analyst_dashboard.py::build_analyst_dashboard": 40,
   "src/reporting/diagnostic_section.py::_html_table": 12,
   "src/reporting/diagnostic_section.py::iter_contract_values": 13,
   "src/reporting/diagnostic_section.py::render_diagnostic_markdown": 18,

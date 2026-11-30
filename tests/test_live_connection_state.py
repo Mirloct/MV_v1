@@ -19,7 +19,7 @@ from src.reporting.flow_visualization import _LiveFlowHandler
 _BROWSER_ORACLE = r"""
 const fs = require('fs');
 const {chromium} = require(process.env.PLAYWRIGHT_MODULE ||
-  'C:/Users/Marco/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright');
+  'playwright');
 const input = JSON.parse(fs.readFileSync(0, 'utf8'));
 
 async function snapshot(page) {

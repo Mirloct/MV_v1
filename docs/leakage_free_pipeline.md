@@ -327,7 +327,7 @@ are usually one event, not three.
 
 `src/models/stacking.py` implements the stacked arrangement: the Isolation
 Forest runs first and its per-row score is appended to the matrix the VAE trains
-on (`--stack-iforest-into-vae`, on by default; `--no-stack-iforest-into-vae`
+on (`--stack-iforest-into-vae`, on by default until 2026-11-30, now off in favour of score fusion; `--no-stack-iforest-into-vae`
 restores the parallel arrangement). The forest used for the feature is fitted on
 **train only**, and the `StandardScaler` on the augmented matrix is fitted on
 train only, so the column order and the statistics are identical across blocks.
@@ -369,6 +369,15 @@ worth 0.7% of the loss cannot change the outcome regardless of how it is built.
 the train block and validation/test on this data — and warns above 1 sd, because
 on a pipeline where the column *did* carry weight that shift would inflate the
 reconstruction error of every held-out row rather than only the anomalous ones.
+
+> **Follow-up (2026-11-30): score fusion replaced stacking as the default.**
+> `docs/score_fusion.md` implements the score-level combination recommended
+> above, calibrated on validation rows only. Its benchmark also found a
+> confound in this appendix's arm B: `build_stacked_matrix` standardises every
+> column, while arm A's VAE trained on raw input, so B vs A mixed "extra column"
+> with "standardised input". A standardised VAE without the forest column
+> matches the stacked VAE (recall 0.116 vs 0.107, 10 seeds); the column itself
+> adds nothing, which agrees with the 0.7%-of-the-loss reading above.
 
 ---
 

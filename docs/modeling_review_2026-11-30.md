@@ -59,7 +59,7 @@ flowchart TD
 | D11 | Posterior-collapse guard | Active units (Burda et al. 2016) gate trials and the final model | Strong practice | ✅ |
 | D12 | Refit scope | IF on train+val; VAE on train only | Asymmetric; measured effect on threshold negligible (R-08) | ⚠️ documented |
 | D13 | Threshold | POT/GPD on validation, target FAR 1e-3, percentile fallback | Correct EVT (Siffer et al. 2017). Rows are autocorrelated (entity panel), so the "1 in 1 000 rows" FAR is not 1 in 1 000 independent events; drift moves the realised rate | ⚠️ R-08 |
-| D14 | Stacking IF → VAE | On by default; only the VAE ships a queue | The repo's own measurement: PR-AUC −12%, ranking not transferred (16/50 overlap). Score-level fusion is the evidence-backed alternative (Aggarwal & Sathe 2017; Zimek et al. 2014) | ❌ R-01 |
+| D14 | Stacking IF → VAE | On by default; only the VAE ships a queue | The repo's own measurement: PR-AUC −12%, ranking not transferred (16/50 overlap). Score-level fusion is the evidence-backed alternative (Aggarwal & Sathe 2017; Zimek et al. 2014) | 🔧 R-01 (fusion now default) |
 | D15 | Queue | P95 of entity-deduplicated OOT, ties inclusive; P99 for operations | Percentile of the scored population is drift-robust for capacity; good | ✅ |
 | D16 | Metric naming | Keys `oot_*` computed on the **test** block; `overall_*` on all rows incl. training | Mislabelled; `overall_*` is in-sample and optimistic | ❌ R-03 |
 | D17 | Label-free quality metrics | Silhouette and CH of a top-5% split; jitter "rank_stability" | Not validity measures for anomaly detection (internal criteria near-random: Ma et al. 2023; Campos et al. 2016). Jitter stability measures score spacing, not model stability | ❌ R-05 |
@@ -81,6 +81,11 @@ appendix of `docs/leakage_free_pipeline.md` showed stacking lowers VAE PR-AUC by
 *Recommendation:* default to parallel and add score-level fusion (rank average
 and rank max with a per-model capacity floor), evaluated on the same split.
 This changes the deliverable, so it is **for your decision**; not changed here.
+🔧 **Decided and done (score-fusion PR, stacked on the second-pass PR):** fusion
+of validation-calibrated scores is the default (`docs/score_fusion.md`); recall
+at P95 0.107 → 0.152 (8/10 seeds), PR-AUC 0.033 → 0.055. A per-model capacity
+floor was not added: round robin (the strongest floor) scored 0.129 and is kept
+in the benchmark as a reference arm.
 
 **R-02 — Queue saturation by a dominant pattern.** 🔧 Fixed in this PR: Phase 8d
 diagnostic, diversified queue, second pass with logged human decisions

@@ -11,6 +11,84 @@ the later one says so, but earlier numbers are not deleted.
 
 ---
 
+## 2026-11-30 — Analyst dashboard UX for fusion runs; review ledger and issue wiki
+
+* **Fusion runs showed no explanations.** In fusion mode only the fused
+  deliverable is explained (Phase 9), so all 153 cases of the e2e package had
+  no IF/VAE top-5 and the dashboard read "—"/"No disponible" everywhere. The
+  dashboard now receives the fused inputs: a "Percentil fusión" column, the
+  fused (driving-model) top-5 as "Fusión: …", and a Fusion card, months row and
+  top-5 in the profile. Fused-queue months count toward recurrence, so a
+  fusion-only case no longer shows 0/3.
+* **Wording.** The agent priority is shown in Spanish (Alta/Media/Baja/Requiere
+  revisión); "Banda" is renamed "Cola" (it holds the queue, not a band) with a
+  tooltip; the VAE label follows the manifest everywhere; variable names drop
+  the `num__`/`cat__`/`cyc__`/`bool__` prefixes on screen only; empty
+  uncertainties read "Ninguna declarada"; the agent-status banner is styled.
+* **Live walk as a test.** `test_live_fusion_dashboard_walk_every_tab_button_and_export`
+  drives Chrome through every tab, profile, status control, search, export and
+  reload and fails on any console error.
+* **Ledger and wiki.** `docs/score_fusion_review_ledger.md` lists every step
+  with a definition of done and a falsifiable proof; `docs/wiki/score-fusion-issues.md`
+  (FUS-001…009) and `docs/wiki/recurrence-log.md` record issues and repeats;
+  `tests/test_review_ledger.py` fails if a cited proof is missing.
+
+## 2026-11-30 — Score fusion review: hand-off, saturation, drift, test portability
+
+* **Hand-off gap fixed.** With `mean`, 19–22 of the 75 individuals in the fused
+  P95 (3 seeds, 1,500 entities) were in neither detector's own P95, so they
+  shipped in `oot_p95_fusion.xlsx` but never reached the agent package, and an
+  agent decision selecting one failed validation. The package now takes an
+  optional `fusion` score map (candidate union of three queues) and records
+  `vae_input` in the manifest; the dashboard gains a "Solo fusión" tab and
+  labels the VAE "IF+VAE" only when it was stacked (`tests/test_fusion_handoff.py`).
+* **Saturation fixed.** Calibrated `p` rounded to exactly 1.0 for scores far
+  above the validation range, tying the top of the queue. Fusion now works on
+  the surprisal `−ln(1 − p)`; fused scores are surprisals (4.6 = 1% tail).
+  Ordering is unchanged wherever `p` did not saturate (tested exactly).
+* **Drift alarm.** Phase 7b logs each detector's OOT share above its own
+  validation P95 and warns above 15%: simulated VAE drift (+8) made 98% of the
+  fused queue "VAE-driven" while the order followed the forest.
+* **Report.** The fused model is titled "Fusión de puntajes (IF + VAE)", has its
+  own accent colour and figure group.
+* **Not caused by fusion.** Browser tests defaulted to a Windows-only Playwright
+  path (now `PLAYWRIGHT_MODULE` or `playwright`; all 58 browser tests pass with a
+  real Chrome). `event_labels._derive_episodes` failed under pandas 3 when every
+  label row was pending (Arrow string `+` on an empty object Series); now uses
+  plain string joins.
+
+## 2026-11-30 — Score fusion replaces IF → VAE stacking as the default
+
+* **Decision (Pablo, on the R-01 decision card): score fusion instead of
+  stacking.** `src/models/fusion.py`; `docs/score_fusion.md` holds the method,
+  numbers, trade-offs and literature.
+* **Confound found first.** `build_stacked_matrix` standardises every column
+  (scaler fitted on train), while the parallel VAE trained on raw input. A
+  standardised VAE without the forest column matches the stacked VAE (all-types
+  recall at P95 0.116 vs 0.107, 5/10 seeds), so stacking's apparent gain was the
+  standardisation. New `--vae-standardize-input` (default on) keeps that gain
+  without the column.
+* **Fusion.** Each detector's score is mapped to its mid-rank empirical CDF on
+  the validation rows, with exponential tails beyond the reference range, and
+  combined by `mean` (default), `max` or `fisher`. Downstream (POT threshold,
+  entity-deduplicated OOT P95 queue, pattern dominance, agent evidence, second
+  pass) is unchanged and now runs on `fusion`. Rows are explained by the
+  detector that drove them.
+* **Benchmark** (`tools/score_fusion_benchmark.py`, 10 seeds × 2,000
+  entities; `docs/validation/2026-11-30_score_fusion/`): recall 0.107 (stacked)
+  → 0.152 (fusion mean, std VAE), +0.045 paired, 8/10 seeds; OOT PR-AUC 0.033 →
+  0.055. Forest alone 0.131 / 0.054; fisher 0.149 / 0.055 (tied with mean).
+* **Defaults changed.** `stack_iforest_into_vae` True → False; `score_fusion`
+  auto (on unless stacking); stacking + fusion together raise. The
+  `--reuse-trained` fingerprint now includes `vae_standardize_input`, so models
+  trained before this change must be retrained once.
+* **Verified.** `tests/test_score_fusion.py` (12 tests); full suite 730 passed,
+  18 failed, all 18 pre-existing on #5 and #6 in this environment (15
+  Playwright/browser, 3 under pandas 3.0.5); end-to-end `main.py --quick
+  --no-suite --n-individuals 1500` succeeded, shipping `oot_p95_fusion.xlsx`
+  (75 individuals at P95; rows driven 55% VAE / 45% forest). Complexity gate:
+  `run_pipeline` 194 → 192.
+
 ## 2026-11-30 — Pattern dominance, second modelling pass, modelling review
 
 * **Phase 8d (new, diagnostic):** `src/evaluation/pattern_dominance.py` reports

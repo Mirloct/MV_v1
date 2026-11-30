@@ -92,7 +92,23 @@ def _enforce_model_training_contract(config: "PipelineConfig") -> "PipelineConfi
     config.iforest_params["contamination"] = _IFOREST_CONTAMINATION
     config.vae_params["kl_anneal_epochs"] = 3
     config.vae_params["early_stopping_patience"] = 3
+    _check_ensemble_mode(config)
     return config
+
+
+def _check_ensemble_mode(config: "PipelineConfig") -> None:
+    """Stacking and score fusion are two answers to the same question; refuse both at once."""
+    from src.models.fusion import FUSION_RULES
+
+    if config.score_fusion is None:
+        config.score_fusion = not config.stack_iforest_into_vae
+    if config.stack_iforest_into_vae and config.score_fusion:
+        raise ValueError(
+            "--stack-iforest-into-vae and --score-fusion are mutually exclusive: stacking feeds the "
+            "forest's score into the VAE, fusion combines the two scores. Pick one "
+            "(fusion is the default; see docs/score_fusion.md).")
+    if config.fusion_rule not in FUSION_RULES:
+        raise ValueError(f"--fusion-rule {config.fusion_rule!r} is not one of {FUSION_RULES}")
 
 
 # --------------------------------------------------------------------------- #
@@ -209,9 +225,22 @@ class PipelineConfig:
     threshold_percentile: float = 99.0
     threshold_target_far: float = 1e-3
     # IF -> VAE stacking: append the Isolation Forest's anomaly score to the
-    # matrix the VAE trains on. When on, the VAE subsumes the forest's signal
-    # and becomes the single deliverable (see `deliverable_models`).
-    stack_iforest_into_vae: bool = True
+    # matrix the VAE trains on. When on, the VAE ships the only queue. OFF by
+    # default since 2026-11-30: measured to add nothing over a standardised VAE
+    # input and to lose the forest's ranking (docs/score_fusion.md). Kept as an
+    # explicit opt-in for comparison with earlier runs.
+    stack_iforest_into_vae: bool = False
+    # Score-level fusion (default): IF and VAE score separately; each score is
+    # mapped to its empirical CDF on the VALIDATION rows and combined with
+    # `fusion_rule`; the fused score ships the single queue ("fusion").
+    # Mutually exclusive with stacking. None = automatic: on unless stacking
+    # was asked for. See src/models/fusion.py.
+    score_fusion: Optional[bool] = None
+    fusion_rule: str = "mean"
+    # Standardise the VAE's one-hot input on the train rows when not stacking.
+    # Stacking always did this implicitly (build_stacked_matrix rescales every
+    # column); measured to be what made the stacked VAE beat the parallel one.
+    vae_standardize_input: bool = True
     # Cross-validate this run's IF+VAE against the vendored, optional
     # IF-VAE Diagnostic Suite (`tools/if_vae_diagnostic_suite`, `pip install
     # -e` required -- not a core dependency) and add the "Diagnóstico
@@ -459,10 +488,13 @@ class PipelineConfig:
     def deliverable_models(self) -> tuple:
         """Detectors that get a risk-ranked Excel.
 
+        Fusion (default): one queue from the fused score.
         Stacked: only the VAE, since it already carries the forest's score.
         Parallel: both, because they rank genuinely different people.
         """
-        return ("vae",) if self.stack_iforest_into_vae else ("iforest", "vae")
+        if self.stack_iforest_into_vae:
+            return ("vae",)
+        return ("fusion",) if self.score_fusion else ("iforest", "vae")
 
 
 # --------------------------------------------------------------------------- #
@@ -663,6 +695,170 @@ def _mixed_vae_config(config: "PipelineConfig"):
         unknown_category_policy=config.vae_unknown_category_policy,
         missing_category_policy=config.vae_missing_category_policy,
     )
+
+
+def _standardise_vae_input(config, X_vae, train_mask, vae_layout, logger):
+    """Train-fitted StandardScaler on the one-hot VAE input when it is not stacked.
+
+    ``build_stacked_matrix`` rescales every column of the stacked matrix on the
+    train rows, so the stacked VAE always trained on standardised inputs. The
+    parallel VAE did not, and lost most of its accuracy for that reason alone
+    (``tools/score_fusion_benchmark.py``: recall of all anomaly types at P95
+    0.049 raw vs 0.116 standardised). Returns ``(X_vae, scaler_or_None)``.
+    Trade-off, stated: one-hot columns are rescaled too, so a rare category
+    weighs more in the reconstruction error -- exactly what the stacked default
+    did, kept for parity; the embedding view is left untouched.
+    """
+    if config.stack_iforest_into_vae or not config.vae_standardize_input or vae_layout is not None:
+        return X_vae, None
+    from sklearn.preprocessing import StandardScaler
+
+    import scipy.sparse as sparse_mod
+
+    sparse = sparse_mod.issparse(X_vae)
+    scaler = StandardScaler(with_mean=not sparse).fit(X_vae[np.asarray(train_mask, dtype=bool)])
+    out = scaler.transform(X_vae)
+    logger.info("VAE input standardised on %d train rows (%d columns).", int(np.sum(train_mask)), out.shape[1])
+    return (out if sparse else np.asarray(out, dtype=np.float32)), scaler
+
+
+def _explain_detector_rows(name, detector, scores, X_model, names_model, row_mask, df):
+    """Per-row top-5 variables from one detector (``name`` in iforest / vae)."""
+    if name == "iforest":
+        from src.interpretability import explain_rows_iforest
+
+        # Explain highest-score-first (see `_oot_rows_by_score_desc`): a budget
+        # cut-off then drops the least anomalous rows, not an arbitrary
+        # panel-order prefix unrelated to who actually gets reviewed.
+        assign_idx = _oot_rows_by_score_desc(row_mask, scores)
+        with log_phase("interpretability.explain_rows_iforest"):
+            return assign_idx, explain_rows_iforest(detector, X_model[assign_idx], feature_names=names_model)
+    from src.interpretability import explain_rows_vae
+
+    categorical_columns = df.select_dtypes(include=["object", "category"]).columns.tolist()
+    # No budget/truncation risk for the VAE path (always exactly computable --
+    # see `explain_rows_vae`'s docstring), so panel order is fine as-is here.
+    assign_idx = np.flatnonzero(row_mask)
+    with log_phase("interpretability.explain_rows_vae"):
+        return assign_idx, explain_rows_vae(detector, X_model[row_mask], feature_names=names_model,
+                                            categorical_columns=categorical_columns)
+
+
+def _explain_oot_rows(name, detector, scores, X_model, names_model, oot_row_mask, df):
+    """``(row positions, top-5 strings)`` for the OOT rows of one deliverable.
+
+    The fused queue has no attribution of its own; each row is explained by
+    the detector that drove it (larger calibrated tail probability), so the
+    analyst reads the reason that actually put the row in the queue.
+    """
+    if name != "fusion":
+        return _explain_detector_rows(name, detector, scores, X_model, names_model, oot_row_mask, df)
+    driver = detector.driver()
+    idx_parts, text_parts = [], []
+    for model in ("iforest", "vae"):
+        rows = np.asarray(oot_row_mask, dtype=bool) & (driver == model)
+        if rows.any():
+            idx, text = _explain_detector_rows(
+                model, detector.detectors[model], detector.surprisals[model],
+                detector.matrices[model], detector.feature_names[model], rows, df,
+            )
+            idx_parts.append(np.asarray(idx))
+            text_parts.extend(list(text))
+    return (np.concatenate(idx_parts) if idx_parts else np.array([], dtype=int)), text_parts
+
+
+def _architecture_label(config) -> str:
+    """How the two detectors relate, in the report's words."""
+    if config.stack_iforest_into_vae:
+        return "Apilado"
+    return "Paralelo con fusión de puntajes" if config.score_fusion else "Paralelo"
+
+
+def _no_deliverable_reason(config) -> str:
+    """Why a detector ships no Excel of its own, for the Phase 9 log line."""
+    if config.stack_iforest_into_vae:
+        return "the VAE trains on the stacked matrix, so its queue already reflects this detector's score."
+    return "score fusion ships one combined queue (oot_p95_fusion.xlsx) that ranks by both detectors."
+
+
+def _agent_score_maps(chart_data: dict) -> dict:
+    """Per-entity OOT max score per model for the agent package.
+
+    Includes ``fusion`` when the run shipped a fused queue, so every individual
+    in ``oot_p95_fusion.xlsx`` is also a triage candidate (about a quarter of
+    the fused P95 is in neither detector's own P95 with the mean rule).
+    """
+    return {name: chart_data["models"][name]["true_oot_entity_scores"]
+            for name in ("iforest", "vae", "fusion") if name in chart_data["models"]}
+
+
+def _vae_input_kind(config) -> str:
+    """For the agent manifest: did the VAE carry the forest's score? Drives its dashboard label."""
+    return "stacked" if config.stack_iforest_into_vae else "standalone"
+
+
+def _agent_score_records(keys, models: dict) -> dict:
+    return {name: keys.assign(anomaly_score=models[name][1])
+            for name in ("iforest", "vae", "fusion") if name in models}
+
+
+def _input_scaler_context(scaler) -> dict:
+    """Sensitivity context entry so perturbed rows reach the VAE on the scale it was trained on."""
+    return {} if scaler is None else {"input_scaler": scaler}
+
+
+def _detector_models(models: dict) -> dict:
+    """The real detectors only: the fused entry has no SHAP, latent space or refit of its own."""
+    return {name: spec for name, spec in models.items() if name in ("iforest", "vae")}
+
+
+_DRIFT_FACTOR = 3.0   # OOT share above validation P95 this many times the expected 5% => alarm
+
+
+def _fusion_drift_alarm(scorer, oot_mask, logger) -> dict:
+    """Per-detector OOT tail exceedance; WARNING when one detector calls most of OOT extreme."""
+    from src.models.fusion import tail_exceedance
+
+    shares = tail_exceedance(scorer.surprisals, oot_mask, 0.95)
+    for name, share in shares.items():
+        if share > _DRIFT_FACTOR * 0.05:
+            logger.warning(
+                "[fusion] %s puts %.0f%% of OOT rows above its own validation P95 (expected ~5%%): its "
+                "scores drifted, so the fused queue is ranked mostly by the other detector and per-row "
+                "'driver' attributions to %s are unreliable. Check new categories or scale shifts in OOT "
+                "and retrain/recalibrate before trusting this queue.", name, 100 * share, name,
+            )
+    return shares
+
+
+def _fusion_entry(config, models: dict, val_mask, logger, oot_mask=None) -> dict:
+    """``{"fusion": (FusedScorer, fused_scores, params, X_if, names_if)}``, or ``{}`` when fusion is off.
+
+    Each model's score is mapped to its empirical CDF on the validation rows
+    (the block thresholds are already calibrated on) and combined with
+    ``config.fusion_rule``. A failure here is blocking: in fusion mode the
+    fused queue IS the deliverable, so shipping without it would be silent.
+    """
+    if not config.score_fusion:
+        return {}
+    import pandas as pd
+
+    from src.models.fusion import fuse_detectors
+
+    with log_phase("Phase 7b: score fusion"):
+        fused, scorer = fuse_detectors(
+            config.fusion_rule, {n: models[n][1] for n in ("iforest", "vae")}, val_mask,
+            detectors={n: models[n][0] for n in ("iforest", "vae")},
+            matrices={n: models[n][3] for n in ("iforest", "vae")},
+            feature_names={n: models[n][4] for n in ("iforest", "vae")},
+        )
+        drivers = pd.Series(scorer.driver()).value_counts(normalize=True).round(3).to_dict()
+        logger.info("Score fusion (%s, calibrated on %d validation rows): rows driven by %s",
+                    config.fusion_rule, int(np.sum(val_mask)), drivers)
+        params = {**scorer.params(), "driver_share_all_rows": drivers}
+        if oot_mask is not None:
+            params["oot_share_above_val_p95"] = _fusion_drift_alarm(scorer, oot_mask, logger)
+    return {"fusion": (scorer, fused, params, models["iforest"][3], models["iforest"][4])}
 
 
 def _metric_matrix(detector, X_model):
@@ -1181,7 +1377,7 @@ def run_pipeline(config: PipelineConfig) -> dict:
         reuse_fingerprint = input_fingerprint(
             X[train_mask | val_mask], feature_names,
             (fitted_preprocessor, config.seed, config.stack_iforest_into_vae,
-             config.vae_categorical_representation),
+             config.vae_categorical_representation, config.vae_standardize_input),
         )
         validate_if_reusing(config.reuse_trained, reuse_path, reuse_fingerprint, reuse_models)
         console_ui.set_stat("Features", f"{n_features:,}")
@@ -1663,6 +1859,10 @@ def run_pipeline(config: PipelineConfig) -> dict:
                 "VAE input: %d columns (last column = %r)", X_vae.shape[1], _stack_score_name,
             )
 
+    # Parallel / fusion: same train-fitted standardisation the stacked matrix
+    # always had, without the forest column (no-op when stacking or embedding).
+    X_vae, _vae_input_scaler = _standardise_vae_input(config, X_vae, train_mask, vae_layout, logger)
+
     # -- Phase 7: VAE ------------------------------------------------------- #
     with log_phase("Phase 7: VAE"):
         from src.models import (
@@ -1829,6 +2029,8 @@ def run_pipeline(config: PipelineConfig) -> dict:
         "iforest": (if_detector, if_scores, if_best_params, X_if, names_if),
         "vae": (vae_detector, vae_scores, vae_best_params, X_vae, vae_feature_names),
     }
+    # Score fusion (default): a third, shipped "model" built from the two scores.
+    models.update(_fusion_entry(config, models, val_mask, logger, oot_mask))
     # Headline "flagged for review" count for the report's hero figure --
     # deliberately NOT the ground-truth positive count (`n_pos` above): that
     # answers "how many are truly anomalous," which is unknowable on real,
@@ -2011,32 +2213,9 @@ def run_pipeline(config: PipelineConfig) -> dict:
                     )
                     oot_row_mask = keys[time_col].isin(oot_periods).to_numpy()
                     if oot_row_mask.any():
-                        if name == "iforest":
-                            from src.interpretability import explain_rows_iforest
-
-                            # Explain highest-score-first (see
-                            # `_oot_rows_by_score_desc`): a budget cut-off then drops
-                            # the least anomalous rows, not an arbitrary panel-order
-                            # prefix unrelated to who actually gets reviewed.
-                            assign_idx = _oot_rows_by_score_desc(oot_row_mask, scores)
-                            with log_phase("interpretability.explain_rows_iforest"):
-                                top_vars = explain_rows_iforest(
-                                    detector, X_model[assign_idx], feature_names=names_model,
-                                )
-                        else:
-                            from src.interpretability import explain_rows_vae
-                            categorical_columns = df.select_dtypes(
-                                include=["object", "category"]
-                            ).columns.tolist()
-                            # No budget/truncation risk for the VAE path (always
-                            # exactly computable -- see `explain_rows_vae`'s
-                            # docstring), so panel order is fine as-is here.
-                            assign_idx = np.flatnonzero(oot_row_mask)
-                            with log_phase("interpretability.explain_rows_vae"):
-                                top_vars = explain_rows_vae(
-                                    detector, X_model[oot_row_mask], feature_names=names_model,
-                                    categorical_columns=categorical_columns,
-                                )
+                        assign_idx, top_vars = _explain_oot_rows(
+                            name, detector, scores, X_model, names_model, oot_row_mask, df,
+                        )
                         scored_df.loc[scored_df.index[assign_idx], "top_5_variables"] = top_vars
                         dashboard_explanation_tables[name] = (
                             scored_df.loc[oot_row_mask]
@@ -2119,10 +2298,7 @@ def run_pipeline(config: PipelineConfig) -> dict:
                 # by side, so it is one file, not one per deliverable.
                 deliverable_tables[name] = _table
         else:
-            logger.info(
-                "[%s] no Excel deliverable: the VAE trains on the stacked matrix, "
-                "so its queue already reflects this detector's score.", name,
-            )
+            logger.info("[%s] no Excel deliverable: %s", name, _no_deliverable_reason(config))
 
     # -- Phase 8d: pattern dominance (label-free diagnostic, never a gate) --- #
     # Does one pattern own each model's OOT P95 queue? Writes
@@ -2199,13 +2375,10 @@ def run_pipeline(config: PipelineConfig) -> dict:
             name="agent_package",
             writer=lambda: export_agent_package(
                 entity_records=df, schema=schema,
-                model_scores={
-                    "iforest": chart_data["models"]["iforest"]["true_oot_entity_scores"],
-                    "vae": chart_data["models"]["vae"]["true_oot_entity_scores"],
-                },
+                model_scores=_agent_score_maps(chart_data),
                 model_tables=dashboard_explanation_tables,
-                score_records={"iforest": keys.assign(anomaly_score=if_scores),
-                               "vae": keys.assign(anomaly_score=vae_scores)},
+                score_records=_agent_score_records(keys, models),
+                vae_input=_vae_input_kind(config),
                 identity_columns=config.analyst_identity_columns,
                 oot_periods=split.oot_periods, run_id=ctx.run_id,
                 out_dir=os.path.join(REPORTS_DIR, "agent_triage"),
@@ -2275,7 +2448,7 @@ def run_pipeline(config: PipelineConfig) -> dict:
                 _run_meta = {
                     "run_id": ctx.run_id,
                     "generated_at": generated_at,
-                    "architecture_mode": "Apilado" if _stacked else "Paralelo",
+                    "architecture_mode": _architecture_label(config),
                     "detector_dependency": (
                         "El VAE recibe el puntaje del Isolation Forest como feature "
                         "de entrada; los detectores no son independientes."
@@ -2442,11 +2615,11 @@ def run_pipeline(config: PipelineConfig) -> dict:
                     schema=schema,
                     preprocessor=fitted_preprocessor,
                     feature_names=feature_names,
-                    models={name: spec[0] for name, spec in models.items()},
-                    baseline_scores={name: spec[1] for name, spec in models.items()},
+                    models={name: spec[0] for name, spec in _detector_models(models).items()},
+                    baseline_scores={name: spec[1] for name, spec in _detector_models(models).items()},
                     thresholds={
                         name: model_specs[name]["threshold"]["threshold"]
-                        for name in models
+                        for name in _detector_models(models)
                     },
                     train_mask=train_mask,
                     test_mask=test_mask,
@@ -2455,6 +2628,8 @@ def run_pipeline(config: PipelineConfig) -> dict:
                         {
                             **({"detector": stack_detector, "scaler": _stack_scaler}
                                if config.stack_iforest_into_vae else {}),
+                            # Parallel/fusion: the VAE was trained on standardised input.
+                            **_input_scaler_context(_vae_input_scaler),
                             # Mixed VAE view: perturbed frames are re-encoded with the SAME vocabularies
                             # (nulls -> MISSING, unseen levels -> UNKNOWN); only the score column is scaled.
                             **({"vae_view": vae_builder, "score_only_scaler": True}
@@ -2499,7 +2674,7 @@ def run_pipeline(config: PipelineConfig) -> dict:
     # per model inside the loop delayed the VAE's Excel queue behind the
     # forest's SHAP computation. Hoisted here, every Excel export is on disk
     # and reviewable before any interpretability work starts.
-    for name, (detector, scores, best_params, X_model, names_model) in models.items():
+    for name, (detector, scores, best_params, X_model, names_model) in _detector_models(models).items():
         with log_phase(f"Phase 10: interpretability [{name}]"):
             if name == "iforest":
                 from src.interpretability import (
@@ -2957,11 +3132,22 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--vae-epochs", type=int, default=None,
                         help="Max VAE epochs per trial / for the fit (default 15).")
     parser.add_argument("--stack-iforest-into-vae", action=argparse.BooleanOptionalAction,
-                        default=True,
+                        default=False,
                         help="Feed the Isolation Forest score to the VAE as an extra "
-                             "feature; the VAE then ships the only Excel queue. "
-                             "--no-stack-iforest-into-vae runs them in parallel with "
-                             "one queue each (default: stacked).")
+                             "feature; the VAE then ships the only Excel queue. Off by "
+                             "default since 2026-11-30 (score fusion replaces it; see "
+                             "docs/score_fusion.md). Turns --score-fusion off.")
+    parser.add_argument("--score-fusion", action=argparse.BooleanOptionalAction, default=None,
+                        help="Ship one queue from the fused IF+VAE score (default unless "
+                             "--stack-iforest-into-vae). --no-score-fusion with no stacking "
+                             "ships one queue per detector (parallel).")
+    parser.add_argument("--fusion-rule", choices=["mean", "max", "fisher"], default="mean",
+                        help="How calibrated scores are combined: mean = both models must agree "
+                             "(default, best in the benchmark); max = either model alone; "
+                             "fisher = in between.")
+    parser.add_argument("--vae-standardize-input", action=argparse.BooleanOptionalAction, default=True,
+                        help="Standardise the VAE's one-hot input on the train rows when not "
+                             "stacking (default on; stacking always did this).")
     parser.add_argument("--run-diagnostic-suite", action=argparse.BooleanOptionalAction,
                         default=True,
                         help="Cross-validate this run's IF+VAE against the vendored, "
@@ -3326,6 +3512,9 @@ def config_from_args(args: argparse.Namespace) -> PipelineConfig:
         threshold_percentile=args.threshold_percentile,
         threshold_target_far=args.threshold_target_far,
         stack_iforest_into_vae=args.stack_iforest_into_vae,
+        score_fusion=args.score_fusion,
+        fusion_rule=args.fusion_rule,
+        vae_standardize_input=args.vae_standardize_input,
         run_diagnostic_suite=(False if no_suite else args.run_diagnostic_suite),
         diagnostic_entity_view=args.diagnostic_entity_view,
         diagnostic_auto_install_suite=args.auto_install_suite,

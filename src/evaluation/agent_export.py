@@ -56,10 +56,18 @@ def _destination(out_dir: str, run_id: str, batch_size: int) -> Path:
     return target
 
 
+def _check_vae_input(vae_input: str) -> None:
+    if vae_input not in ("stacked", "standalone"):
+        raise ValueError(f"vae_input {vae_input!r} must be 'stacked' or 'standalone'")
+
+
 def _detectors(model_scores: dict[str, dict]) -> tuple[dict, dict, dict]:
     missing = {"iforest", "vae"} - model_scores.keys()
     if missing:
         raise ValueError(f"missing required detector score maps: {sorted(missing)}; supply full iforest and vae scores")
+    unknown = set(model_scores) - {"iforest", "vae", "fusion"}
+    if unknown:
+        raise ValueError(f"unknown detector score maps {sorted(unknown)}; allowed: iforest, vae, fusion")
     scores, selected, cutoffs = {}, {}, {}
     for name, source in sorted(model_scores.items()):
         chosen = review_ids(source, 95.0)
@@ -194,7 +202,7 @@ def _instruction_bundle(run_id: str) -> dict:
 
 
 def _write_package(stage: Path, envelope: dict, batch_size: int, columns: list, panel_schema: dict, population: int,
-                   identity_columns) -> list[str]:
+                   identity_columns, vae_input: str = "stacked") -> list[str]:
     cases = envelope["cases"]
     _write_json(stage / "cases.json", envelope)
     with (stage / "cases.jsonl").open("w", encoding="utf-8", newline="\n") as stream:
@@ -222,7 +230,7 @@ def _write_package(stage: Path, envelope: dict, batch_size: int, columns: list, 
         "batch_count": len(batches), "batch_size": batch_size, "batches": batches,
         "ordered_case_ids": [c["case_id"] for c in cases], "source_columns": columns,
         "panel_schema": panel_schema, "oot_population_count": population,
-        "identity_columns": list(identity_columns),
+        "identity_columns": list(identity_columns), "vae_input": vae_input,
         "instructions": "instructions.json",
         "history_scope": "retained_panel", "workflow_state": "unavailable",
         "hash_algorithm": "SHA256", "files": files,
@@ -253,8 +261,12 @@ def export_agent_package(*, entity_records: pd.DataFrame, schema: PanelSchema,
                          model_scores: dict[str, dict], model_tables: dict[str, pd.DataFrame],
                          oot_periods, run_id: str, out_dir: str, batch_size: int = 25,
                          score_records: dict[str, pd.DataFrame] | None = None,
-                         identity_columns=()) -> dict:
+                         identity_columns=(), vae_input: str = "stacked") -> dict:
+    """``vae_input`` says whether the VAE carried the forest's score ("stacked")
+    or not ("standalone"); the dashboard labels the VAE from it. An optional
+    third score map ``fusion`` adds the fused P95 queue to the candidate union."""
     try:
+        _check_vae_input(vae_input)
         target = _destination(out_dir, run_id, batch_size)
         scores, selected, cutoffs = _detectors(model_scores)
         wanted = set().union(*selected.values())
@@ -279,7 +291,7 @@ def export_agent_package(*, entity_records: pd.DataFrame, schema: PanelSchema,
         stage = Path(tempfile.mkdtemp(prefix=f".{run_id}-", dir=target.parent))
         batches = _write_package(stage, envelope, batch_size, list(entity_records.columns),
                                  {"entity_col": entity_col, "time_col": schema.time_col},
-                                 population, identity_columns)
+                                 population, identity_columns, vae_input)
         if target.exists() or target.is_symlink():
             raise FileExistsError("run directory appeared during staging")
         os.rename(stage, target)

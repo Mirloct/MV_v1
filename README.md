@@ -663,7 +663,7 @@ Modelo-v0.1/
 ├── src/
 │   ├── data/               # cargador de panel + generador sintético
 │   ├── preprocessing/      # pipeline (transformaciones, features de panel) + diagnósticos
-│   ├── models/             # Isolation Forest + VAE + stacking + early stopping de trials
+│   ├── models/             # Isolation Forest + VAE + fusión de puntajes + stacking + early stopping de trials
 │   ├── evaluation/         # partición OOT, cruce con GT, métricas, umbrales, exports Excel,
 │   │                       # puente a la suite IF–VAE, sensibilidad post-entrenamiento
 │   ├── interpretability/   # SHAP, largo de camino, espacio latente, reconstrucción por feature

@@ -107,7 +107,7 @@ _HEADLINE_UNSUPERVISED = ["silhouette", "calinski_harabasz", "rank_stability", "
 
 # Fixed categorical accent per model -- assigned in order, never cycled, so a
 # given model always reads the same color across a run (palette slots 1 & 2).
-_MODEL_ACCENT = {"iforest": "var(--series-1)", "vae": "var(--series-2)"}
+_MODEL_ACCENT = {"iforest": "var(--series-1)", "vae": "var(--series-2)", "fusion": "var(--series-3)"}
 _MODEL_TITLES = {
     "iforest": ("Isolation Forest",
                 "Basado en árboles - puntaje de anomalía a partir de la longitud "
@@ -115,6 +115,10 @@ _MODEL_TITLES = {
     "vae": ("Variational Autoencoder",
             "Generativo profundo - puntaje de anomalía a partir del error de "
             "reconstrucción"),
+    "fusion": ("Fusión de puntajes (IF + VAE)",
+               "Cola entregada - cada puntaje se calibra con su distribución en "
+               "validación y se combinan; el puntaje es la sorpresa -ln(cola), "
+               "p. ej. 4.6 = 1% superior"),
 }
 
 
@@ -232,6 +236,7 @@ def _oot_excel_items(oot_excel) -> list[tuple[str, str]]:
 _FIGURE_GROUP_ORDER: list[tuple[tuple[str, ...], str]] = [
     (("iforest_", "embedding_iforest"), "Isolation Forest"),
     (("vae_", "embedding_vae"), "Variational Autoencoder"),
+    (("embedding_fusion",), "Fusión de puntajes (IF + VAE)"),
     (("roc_pr_",), "Evaluación"),
 ]
 #: Everything not matched above is a raw-feature preprocessing diagnostic
@@ -719,6 +724,7 @@ _HTML_CSS = """
   --border:         rgba(11,11,11,0.10);
   --series-1:       #2a78d6;  /* iForest accent */
   --series-2:       #eb6834;  /* VAE accent */
+  --series-3:       #6b4fd8;  /* fused queue accent */
   --good:           #0ca30c;
   --warning:        #a66a00;  /* darkened for AA text-on-chip contrast */
   --serious:        #d03b3b;
@@ -739,6 +745,7 @@ _HTML_CSS = """
     --border:         rgba(255,255,255,0.10);
     --series-1:       #3987e5;
     --series-2:       #d95926;
+    --series-3:       #9a85f0;
     --good:           #0ca30c;
     --warning:        #eac054;
     --serious:        #e66767;
@@ -759,6 +766,7 @@ _HTML_CSS = """
   --border:         rgba(255,255,255,0.10);
   --series-1:       #3987e5;
   --series-2:       #d95926;
+  --series-3:       #9a85f0;
   --good:           #0ca30c;
   --warning:        #eac054;
   --serious:        #e66767;

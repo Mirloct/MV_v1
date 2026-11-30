@@ -51,10 +51,13 @@ def _agent_selection(selection: dict) -> dict:
     ordered = _ids(ordered, "ordered_entity_ids")
     if_ids = set(_ids(selection.get("if_candidate_ids", []), "if_candidate_ids"))
     vae_ids = set(_ids(selection.get("vae_candidate_ids", []), "vae_candidate_ids"))
+    # Score-fusion runs ship the fused P95 queue; an individual can be in it
+    # without being in either detector's own P95, so it is a candidate too.
+    fusion_ids = set(_ids(selection.get("fusion_candidate_ids", []), "fusion_candidate_ids"))
     decisions = selection.get("decisions_by_entity", {})
-    _validate_queue(selection, ordered, if_ids | vae_ids, decisions)
+    _validate_queue(selection, ordered, if_ids | vae_ids | fusion_ids, decisions)
     return {"ordered_entity_ids": ordered, "if_candidate_ids": if_ids,
-            "vae_candidate_ids": vae_ids, "status": selection["status"],
+            "vae_candidate_ids": vae_ids, "fusion_candidate_ids": fusion_ids, "status": selection["status"],
             "run_id": selection.get("run_id"), "policy_version": selection.get("policy_version"),
             "decisions_by_entity": {key: _decision(decisions[key]) for key in ordered}}
 
@@ -63,7 +66,8 @@ def _validate_queue(selection: dict, ordered: list, candidates: set, decisions) 
     if not isinstance(decisions, dict):
         raise ValueError("decisions_by_entity must be an object")
     if not set(ordered).issubset(candidates & decisions.keys()):
-        raise ValueError("selected IDs must belong to P95 candidates and decisions_by_entity")
+        raise ValueError("selected IDs must belong to P95 candidates (IF, VAE or fused queue) "
+                         "and decisions_by_entity")
     if selection["status"] == "pending" and ordered:
         raise ValueError("pending agent_selection must have zero selected IDs")
     if selection["status"] == "ready":
@@ -97,7 +101,7 @@ def resolve_dashboard_selection(selection, if_scores: dict, vae_scores: dict,
     ordered = sorted(if_ids | vae_ids, key=lambda key: (
         -max(float(if_percentiles.get(key, -1)), float(vae_percentiles.get(key, -1))), key))
     return {"ordered_entity_ids": ordered, "if_candidate_ids": if_ids,
-            "vae_candidate_ids": vae_ids, "status": "legacy", "run_id": None,
+            "vae_candidate_ids": vae_ids, "fusion_candidate_ids": set(), "status": "legacy", "run_id": None,
             "policy_version": None, "decisions_by_entity": {}}
 
 
@@ -127,8 +131,13 @@ def selection_chrome(selection: dict, row_count: int, population_count: int) -> 
             "count_prefix": "mostrando "}
 
 
+PRIORITY_LABELS = {"high": "Alta", "medium": "Media", "low": "Baja", "needs_review": "Requiere revisión"}
+
+
 def decision_cells(decision: dict | None) -> str:
     if decision is None:
         return ""
-    return (f'<td class="agent-priority">{html.escape(decision["priority"], quote=True)}</td>'
+    label = PRIORITY_LABELS.get(decision["priority"], decision["priority"])
+    return (f'<td class="agent-priority" data-priority="{html.escape(decision["priority"], quote=True)}">'
+            f'{html.escape(label, quote=True)}</td>'
             f'<td class="agent-justification">{html.escape(decision["justification"], quote=True)}</td>')

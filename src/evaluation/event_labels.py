@@ -303,9 +303,14 @@ def _derive_episodes(entity: np.ndarray, month: np.ndarray, washout: int) -> np.
     new_episode = ~same | gap.ge(max(1, washout))
     frame["seq"] = new_episode.cumsum()
     first = frame.groupby("seq")["m"].transform("min").astype(int)
-    ids[frame["i"].to_numpy()] = (
-        pd.Series(_esc(frame["e"].to_numpy()), index=frame.index) + "#" + first.astype(str)
-    ).to_numpy()
+    # Plain Python string joins, not Series "+": under pandas 3 the default
+    # string dtype is Arrow-backed, and "+" between an empty object Series
+    # (inferred as Arrow null) and a str Series raises TypeError -- the case
+    # where every label row is pending/unusable. Same result on pandas 2.
+    escaped = _esc(frame["e"].to_numpy())
+    ids[frame["i"].to_numpy()] = np.asarray(
+        [f"{e}#{m}" for e, m in zip(escaped, first.to_numpy())], dtype=object,
+    )
     return ids
 
 

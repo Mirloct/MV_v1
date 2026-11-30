@@ -50,6 +50,14 @@ Row-rule quality (pattern rows identified): level rule precision 1.0, recall
 pattern prevalence), plus 73–105 rows of *other* anomalies swept up (collateral,
 reported in the decision log as excluded rows).
 
+**Correction (statistical audit, `docs/statistical_audit_2026-11-30.md`).**
+Route B's lead in the table above came from a generator bug that kept
+collective anomalies out of the OOT block. On 10 fresh seeds with the fixed
+generator, route B gives +0.005 [−0.036, +0.046] over the baseline, which is
+indistinguishable from zero. The signature-rule row exclusion (C/D') is the
+confirmed route. The table is kept as it was measured and is superseded by
+the audit.
+
 Hypotheses that failed, kept on purpose:
 * "Thresholding the pattern variables at a high level identifies the pattern."
   False: the pattern is relative to each customer's scale.

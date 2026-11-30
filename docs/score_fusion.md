@@ -195,6 +195,19 @@ of the forest-alone P95 queue that the arm's queue also contains.
 
 Reproduce: `python tools/score_fusion_benchmark.py --seeds 10 --n-individuals 2000 --out <dir>`.
 
+**Confirmatory run (statistical audit, `docs/statistical_audit_2026-11-30.md`).**
+The table above chose the default from about 11 arms on the same 10 seeds it
+reports, with no intervals. The audit reran the panel benchmark on 20 fresh
+seeds (101–120), with paired intervals and Holm correction across arms:
+
+* Fusion (mean, standardised VAE) **does beat the stacked VAE**: +0.066 macro
+  recall [+0.048, +0.083], 19 of 20 seeds. That claim holds.
+* Fusion **does not beat the forest alone**: recall −0.018 [−0.049, +0.014],
+  and entity-level PR-AUC is worse, −0.035 [−0.060, −0.010] (Holm p = 0.03).
+  This agrees with the public-data result below.
+* Contextual and local recall are **at chance for every arm**, so the
+  per-type differences in those columns are noise.
+
 ## Measured on real public data (ADBench Classical, 11 datasets × 3 seeds)
 
 The synthetic panel plants its own anomaly types, so this section checks
@@ -297,18 +310,22 @@ decision in the ledger.
   validation P95 (expected ~5%) and raises a WARNING above 15% naming the
   detector. Up to a +4 shift the queue stayed mixed (VAE drove 51–61%).
 
-* **The forest alone is close.** `if_only` reaches 0.131 recall and the same
-  PR-AUC as fusion (0.054 vs 0.055). Fusion's gain over the forest alone is
-  about +2 points of recall, driven by global anomalies. On real data with a
-  different mix the ordering could change; the parallel arrangement
-  (`--no-score-fusion`) is kept so both single-model queues remain available.
-* **`mean` and `fisher` are statistically tied** (0.152 vs 0.149, PR-AUC
-  equal). `mean` is the default because it is the simpler rule to explain;
-  `fisher` keeps more of the forest's queue (0.57 vs 0.45) if that matters to
-  the business.
-* **Contextual anomalies get slightly worse** with `mean` (0.033 vs 0.053
-  stacked). `max` and round robin hold them (0.068). Contextual recall is low
-  for every arm; it is not a reason to prefer stacking.
+* **The forest alone is not beaten.** The original 10-seed table showed a +2
+  point recall gain for fusion over `if_only`. The confirmatory fresh-seed run
+  does not reproduce it (−0.018 [−0.049, +0.014], with PR-AUC significantly
+  worse; `docs/statistical_audit_2026-11-30.md`), and on 11 public datasets the
+  forest alone wins on every metric. Fusion's case rests on keeping the VAE's
+  signal for anomaly kinds the forest misses, which neither benchmark shows
+  yet. That is why every run re-checks the rule (and fusion itself) on its
+  own labelled data, and why `--no-score-fusion` keeps both single-model
+  queues available.
+* **On the panel, `mean` and `fisher` are statistically tied** (0.152 vs
+  0.149, PR-AUC equal), and `cauchy` is not significantly different (0.134,
+  p = 0.29). On public data, `cauchy` beats `mean`. The default is `cauchy`;
+  see "Default rule and the per-run recheck".
+* **Contextual and local recall are at chance for every arm** (statistical
+  audit). The earlier "contextual gets slightly worse with `mean`" was noise
+  and is withdrawn.
 * **Local (own-history) anomalies stay near-invisible** for every arm
   (0.05–0.08). Fusion does not address R-11; within-entity features do.
 * **The forest's validation scores are in-sample; the VAE's are not.** The

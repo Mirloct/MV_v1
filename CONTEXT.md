@@ -418,7 +418,8 @@ per-anomaly-type breakdown.
 detectors train in parallel; the VAE trains on a train-fitted standardised
 matrix (`--vae-standardize-input`, default on); each detector's score is mapped
 to its empirical CDF on the validation rows and the two are combined
-(`--fusion-rule mean|max|fisher`, default `mean`) into one queue,
+(`--fusion-rule cauchy|mean|max|fisher`, default `cauchy`; every run re-checks the
+rule on its own data in `fusion_rule_review.md` and recommends, never switches) into one queue,
 `oot_p95_fusion.xlsx`. Each queued row is explained by the detector that drove
 it. `--score-fusion` is auto (on unless stacking is on); stacking and fusion
 together are refused. Measured on 10 seeds: all-types recall at P95 0.152 vs

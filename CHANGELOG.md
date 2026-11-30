@@ -13,6 +13,13 @@ the later one says so, but earlier numbers are not deleted.
 
 ## 2026-11-30 — Fusion red team: real-data benchmark, Cauchy rule, calibration claim, report layout
 
+* **Default rule is now `cauchy`** (the user's decision on the evidence table in
+  `docs/score_fusion.md`). **Every run re-checks the rule on its own data**
+  (`fusion_rule_review.{json,md}`): label-free diagnostics always, and with
+  reviewed labels authorised by gate 4.5 a paired entity-bootstrap comparison
+  of every rule and each single detector. It recommends `keep`, `switch_rule`
+  or `disable_fusion` with its numbers and never switches silently.
+
 * **Real public data.** `tools/public_dataset_benchmark.py` runs the repo's detectors
   on 11 ADBench Classical datasets (including the Kaggle credit-card fraud set) × 3
   seeds. The forest alone beats every fusion rule (PR-AUC 0.494 vs `mean` 0.349,

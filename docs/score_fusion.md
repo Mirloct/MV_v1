@@ -1,7 +1,7 @@
 # Score fusion of Isolation Forest and VAE (default since 2026-11-30)
 
 **Status:** default. `--score-fusion` (auto: on whenever stacking is off),
-`--fusion-rule {mean,max,fisher}` (default `mean`), `--vae-standardize-input`
+`--fusion-rule {mean,max,fisher,cauchy}` (default `cauchy` since the real-data review; `mean` before), `--vae-standardize-input`
 (default on). `--stack-iforest-into-vae` restores the old arrangement and turns
 fusion off; the two are mutually exclusive and the pipeline refuses both at
 once with a `ValueError`.
@@ -64,14 +64,14 @@ default-on switch, and fusion uses the standardised VAE.
    meaning (see "Is the fused scale calibrated?" below). For the other rules
    it orders rows, and the alert threshold, calibrated on validation, gives it
    meaning.
-   * `mean` (default): `−ln(mean(1 − p))`, same order as the average of the
+   * `mean` (default until the real-data review): `−ln(mean(1 − p))`, same order as the average of the
      calibrated probabilities. Rewards rows both detectors find unusual; a row
      is ranked by its *weaker* detector, so one model alone cannot lift it.
    * `max`: `max(z)`, same order as the larger probability. Lets either
      detector alone put a row on top.
    * `fisher`: `Σ z = Σ −ln(1 − p)`. Behaves like `max` at the extreme tail and
      like `mean` elsewhere.
-   * `cauchy`: Cauchy combination test (Liu & Xie 2020) on the tail p-values
+   * `cauchy` (default): Cauchy combination test (Liu & Xie 2020) on the tail p-values
      `q = 1 − p`: `T = mean(cot(π q))`, fused `q = ½ − arctan(T)/π`. Like
      `fisher` it lets one extreme detector dominate, but its tail stays
      calibrated however correlated the detectors are. Computed in log space
@@ -240,6 +240,52 @@ both detectors being competent, and that `mean` is the most fragile rule when
 one is not. The panel benchmark's "fusion beats the forest by ~2 points" is
 therefore specific to that data generator. Before relying on fusion on a new
 panel, compare it with the forest alone on reviewed cases (gate 4.5).
+
+## Default rule and the per-run recheck
+
+**Decision (2026-11-30, Pablo):** the default rule is `cauchy`. The evidence:
+
+| Evidence | `mean` | `cauchy` | Verdict |
+|---|---|---|---|
+| Public data, PR-AUC (33 pairs) | 0.349 | 0.410 | cauchy, 22–11, p = 3e-4 |
+| Public data, recall in top 5% | 0.313 | 0.367 | cauchy, 17–3, p = 6e-4 |
+| Synthetic panel, recall at P95 (10 seeds) | 0.152 | 0.134 | mean, 7–3, p = 0.29 (not significant) |
+| Synthetic panel, OOT PR-AUC | 0.055 | 0.047 | mean, 7–3, p = 0.08 (not significant) |
+| Fused tail calibrated under correlation | no (0.02–0.7%) | yes (1.0–1.1%) | cauchy |
+
+The synthetic rerun reused the seeds the earlier arms were selected on, so it is
+exploratory, not confirmatory. The statistical audit (separate PR) runs fresh
+seeds. The benchmarks disagree, which is the reason for the recheck below: a
+fixed default cannot be right for every dataset.
+
+**Per-run recheck (`src/models/fusion_review.py`).** Every fusion run writes
+`fusion_rule_review.json` and `fusion_rule_review.md` and logs one line with
+the recommendation. It never changes the rule on its own. A person decides
+with the evidence in front of them.
+
+1. **Label-free, every run:** IF–VAE rank agreement on OOT; the share of
+   validation rows above 4.6 for each rule (about 1% means the scale is
+   calibrated on this data); each detector's OOT share above its own
+   validation P95 (drift); and how much of each detector's P95 queue every
+   rule keeps. These describe the data. They do not choose a rule, because
+   detectors agreeing is not detectors being right.
+2. **With reviewed labels that gate 4.5 authorises:** every rule and each
+   single detector is scored on the labelled test + OOT rows. These rows are
+   out of sample for both the detectors and the calibration. The primary
+   metric is AP, with recall at 5% capacity alongside. A change is recommended
+   only when (a) there are at least 20 independent positive episodes, and (b)
+   the best alternative's paired AP gain over the configured rule has a
+   Bonferroni-adjusted entity-cluster bootstrap interval above zero (1,000
+   resamples of whole entities, because panel rows are not independent).
+3. **Possible outcomes:** `keep` (the reason is given), `switch_rule` to a
+   named rule, or `disable_fusion` when one detector alone beats the fused
+   queue on this data. Any outcome other than `keep` is logged as a WARNING
+   with the AP of both arms and the interval.
+
+When real data arrives, read `fusion_rule_review.md` from the first run that
+has authorised labels. If it says `switch_rule` or `disable_fusion`, rerun
+with the recommended `--fusion-rule` or `--no-score-fusion`, and record the
+decision in the ledger.
 
 ## Trade-offs and limits (read before relying on this)
 

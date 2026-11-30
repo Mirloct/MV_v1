@@ -19,6 +19,7 @@ repeated pattern has no deep dive.
 | P-08 | Asynchronous UI updates race with browser assertions | FUS-009 | 1 | — |
 | P-09 | A documented statistical meaning that the computation does not have | FUS-010 | 1 | — |
 | P-10 | Fixed pixel minimums in responsive layouts | FUS-012 | 1 | — |
+| P-11 | A default chosen on one benchmark that another benchmark (or the real data) contradicts | FUS-013 | 1 | — |
 
 ## DD-01 Closed detector lists
 

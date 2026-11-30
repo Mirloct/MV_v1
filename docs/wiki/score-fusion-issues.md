@@ -220,3 +220,27 @@ Research behind these fixes is in [score_fusion.md](../score_fusion.md)
 - **Proof:** `tests/test_report_layout.py::test_report_grids_never_demand_more_than_the_viewport`
 - **Replay:** Walk the report at 390 px. `overflow390` must be 0.
 - **Recurrence:** P-10
+
+## FUS-013 The default rule depended on which benchmark you trusted
+
+- **Context:** Red team of the research behind #7's default (`mean`).
+- **Symptom:** On the synthetic panel `mean` won. On 11 real public datasets
+  `mean` was the weakest fusion rule, and the forest alone beat every rule.
+  No single default was supported by both sources.
+- **Diagnostics:** Paired per-seed comparisons on both benchmarks (Wilcoxon,
+  Holm), plus each detector's standalone strength. On the public sets the
+  default VAE was far weaker than the forest (shuttle 0.09 vs 0.98 PR-AUC).
+- **Root cause:** The best rule depends on whether both detectors are
+  competent on the data at hand. `mean` needs both, while `cauchy`/`max` let
+  one strong detector carry a row. Benchmarks with different data generators
+  reward different rules.
+- **Fix:** The default becomes `cauchy` (the user's decision, on the evidence),
+  and every run re-checks the rule on its own data. With labels authorised by
+  gate 4.5 it can recommend `switch_rule` or `disable_fusion`. It never
+  switches silently.
+- **Proof:** `tests/test_fusion_review.py::test_a_useless_vae_makes_it_recommend_the_forest_alone`,
+  `tests/test_fusion_review.py::test_complementary_detectors_make_it_recommend_a_rule_that_lets_either_one_flag`,
+  `tests/test_fusion_review.py::test_too_few_positive_episodes_never_trigger_a_change`
+- **Replay:** `python tools/public_dataset_benchmark.py --data-dir <npz> --seeds 3`,
+  then read `fusion_rule_review.md` from any real run.
+- **Recurrence:** P-11

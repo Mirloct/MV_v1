@@ -11,6 +11,32 @@ the later one says so, but earlier numbers are not deleted.
 
 ---
 
+## 2026-11-30 — Pattern dominance, second modelling pass, modelling review
+
+* **Phase 8d (new, diagnostic):** `src/evaluation/pattern_dominance.py` reports
+  whether one crisp pattern owns each model's OOT P95 queue, writes a
+  diversified queue (same capacity, round-robin across patterns) and, when
+  dominated, a suggested second-pass spec that cannot run until a person writes
+  the reasons. First end-to-end run exposed a false positive (a diffuse
+  "everything else" cluster called dominant); crispness guards added
+  (signature mass >= 50%, lift >= 2) with a regression test.
+* **Second pass:** `python second_pass.py --spec FILE` re-runs the pipeline
+  without named variables/rows, each with a written reason; outputs isolated
+  under `artifacts/passes/<run_label>/` (`MV_ARTIFACTS_DIR`); decisions appended
+  to `artifacts/modeling_decisions.{jsonl,md}`. Variables go to the new
+  `PanelSchema.excluded_feature_columns` (not identification columns).
+* **Route benchmark** (`tools/second_pass_route_benchmark.py`, 3 seeds):
+  recall of non-pattern anomalies at P95 0.088 (baseline) -> 0.119 (signature
+  row exclusion), 0.168 (variable exclusion), 0.128 (diversified, no exclusion).
+  A level rule (> train P99) caught 1-2% of pattern rows and was rejected.
+* **Leakage regression tests restored** (`tests/test_leakage_guarantees.py`),
+  deleted with the suite on 2026-08-22.
+* **Docs corrected against code:** VAE epochs not tuned, KL ramp/patience 3,
+  `--full` capped at 15 epochs, IF search space/objective, VAE refit on train only.
+* **Rejected hypothesis:** in-sample IF validation scores bias the POT
+  threshold — measured <= 0.15 pp, inconsistent sign; drift dominates.
+* Review and recommendations: `docs/modeling_review_2026-11-30.md`.
+
 ## 2026-08-01 — Baseline and open problems (measured)
 
 Two runs, both `python main.py --quick`, seed 42. **They are not directly

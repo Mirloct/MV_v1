@@ -30,6 +30,8 @@ Changelog:
   show several identification fields per case, not only one.
 - 2026-11-22: Added separate governed rules for the P90+ control workbook and
   the official P99 analyst dashboard.
+- 2026-11-30: Added the ``features:`` block (panel columns, robust own_z,
+  contextual residual); see docs/panel_features.md.
 """
 
 from __future__ import annotations
@@ -251,6 +253,14 @@ CONFIG_KEYS: dict[str, tuple[str, Callable[[Any], Any]]] = {
     # -- Isolation Forest post-tuning selection (src/models/iforest.py::tune_iforest) -----
     "iforest.selection_top_k": ("iforest_selection_top_k", _pos_int),
     "iforest.noise_seeds": ("iforest_noise_seeds", _at_least(2)),
+    # -- Within-entity panel features (src/preprocessing/pipeline.py::PanelFeatureEngineer) --
+    "features.panel_features": ("panel_features", _bool),
+    "features.panel_columns": ("panel_feature_cols", _strings),
+    "features.own_z_method": ("own_z_method", _choice("robust", "classic")),
+    "features.own_z_min_history": ("own_z_min_history", _at_least(2)),
+    "features.scale_floor_fraction": ("panel_scale_floor_fraction", _pos_float),
+    "features.contextual_residual": ("contextual_residual", _choice("none", "period", "peer")),
+    "features.peer_group_column": ("peer_group_column", _text),
 }
 
 

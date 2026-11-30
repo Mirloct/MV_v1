@@ -292,7 +292,7 @@ detector hyperparameters — only `numeric_transform` varies), OOT recall@10 %:
 | transform | IF PR-AUC | global | local | contextual |
 |---|---|---|---|---|
 | `robust` / `standard` (shape-preserving) | **0.272** / 0.265 | **1.000** | 0.200 | 0.600 |
-| `yeo-johnson` (default) | 0.117 | 0.600 | 0.200 | 0.400 |
+| `yeo-johnson` (VAE default; the forest's default before PR #12) | 0.117 | 0.600 | 0.200 | 0.400 |
 | `log1p` | 0.089 | 0.600 | 0.000 | 0.200 |
 | `auto` (per-column, min `abs_skewness`) | 0.057 | 0.600 | 0.000 | 0.200 |
 
@@ -318,6 +318,14 @@ Two counter-intuitive conclusions:
 units (vs 47 under `yeo-johnson`) and the MSE gradients overflow. The two models
 share one matrix and want opposite treatment; resolving that needs a per-model
 shape transform, not a new shared default.
+
+**Resolved 2026-11-30 (PR #12).** The forest now has its own numeric view
+(`src/preprocessing/iforest_view.py`, config `iforest_numeric_view:
+untransformed`, the default): imputed values with no learned transform, same
+panel features, one-hot withheld. `yeo-johnson` remains the default of the
+shared matrix, which only the VAE consumes. On 20 fresh seeds (201–220) the
+untransformed view raised OOT P95 entity recall by +0.247 [95% CI +0.228,
++0.267] over the forest on Yeo-Johnson (`docs/statistical_audit_2026-11-30.md`).
 
 ### Outputs
 
@@ -350,9 +358,14 @@ df, schema = load_or_generate_panel(
 )
 
 # 2. Preprocess to a model-ready matrix (keys kept aside for later GT join).
-X, keys, feature_names = fit_transform_panel(
-    df, schema, numeric_transform="yeo-johnson", categorical_encoding="onehot"
+X, keys, feature_names, pipe = fit_transform_panel(
+    df, schema, numeric_transform="yeo-johnson", categorical_encoding="onehot",
+    return_pipeline=True,
 )
+# The forest does not consume the Yeo-Johnson matrix (that one is the VAE's):
+# it gets its own untransformed view, as main.py does since PR #12.
+from src.preprocessing.iforest_view import IForestView
+X = IForestView("untransformed").fit(pipe, feature_names).transform(df, X)
 
 # 3. Tune with Optuna (SQLite study -> artifacts/tuning/optuna_iforest.db).
 #    Re-running with the same study_name/storage resumes after a crash.

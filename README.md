@@ -167,6 +167,10 @@ print(feature_names[:5])       # nombres alineados con las columnas de X
 `keys` está alineado fila a fila con `X`; entidad y tiempo se tratan como llaves,
 no como features.
 
+Esta matriz `yeo-johnson` es la del VAE. Desde el PR #12 el Isolation Forest no
+la usa: recibe su propia vista sin transformar
+(`src/preprocessing/iforest_view.py`, `iforest_numeric_view: untransformed`).
+
 **Ruteo de features por modelo.** Los dos detectores **no** reciben las mismas
 columnas. Las features derivadas de variables categóricas se excluyen del
 Isolation Forest y se conservan para el VAE:

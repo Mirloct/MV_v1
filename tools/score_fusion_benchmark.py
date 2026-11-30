@@ -50,6 +50,16 @@ Statistical audit additions (2026-11-30, docs/statistical_audit_2026-11-30.md):
 * ``--seed-start`` so a default chosen on seeds 1..10 can be confirmed on fresh
   seeds (e.g. ``--seed-start 101 --seeds 20``).
 
+Gap-review additions (2026-11-30, docs/panel_features.md):
+
+* ``if_panel_classic`` / ``if_panel_robust`` / ``if_panel_robust_ctx``: the same
+  forest with within-entity contrast features (classic mean/std own_z, robust
+  median/MAD own_z, and robust + same-month residual), R-10/R-11, on the
+  forest's shipped numeric view, so their reference is ``if_robust``;
+* ``knn`` and ``lof``: local-density references (PyOD defaults) on the
+  standardised (Yeo-Johnson) matrix, where distances are comparable across
+  columns, fitted on the forest's rows. Registered seeds 401-420.
+
 Nothing here is imported by the pipeline.
 """
 from __future__ import annotations
@@ -142,6 +152,45 @@ def _if_transform_arms(df, schema, train, val, seed):
     return out
 
 
+PANEL_ARMS = {
+    # name: (own_z_method, contextual_residual). Same forest and numeric view as
+    # `if_robust` (robust scaling = the shipped untransformed view up to a
+    # per-column affine map, to which the forest is invariant); only the
+    # within-entity contrast features are added (R-10/R-11). Compare with `if_robust`.
+    "if_panel_classic": ("classic", "none"),
+    "if_panel_robust": ("robust", "none"),
+    "if_panel_robust_ctx": ("robust", "period"),
+}
+
+
+def _if_panel_arms(df, schema, train, val, seed):
+    """IF with panel contrast features: classic own_z vs robust own_z vs + month residual."""
+    out = {}
+    for name, (method, context) in PANEL_ARMS.items():
+        Xt, _k, nt = fit_transform_panel(df, schema, fit_mask=train, numeric_transform="robust",
+                                         impute_numeric="zero", add_panel_features=True, random_state=seed,
+                                         own_z_method=method, contextual_residual=context)
+        Xt_if = np.asarray(split_matrix_for_model(np.asarray(Xt, dtype=np.float32), nt, "iforest")[0])
+        out[name] = IsolationForestDetector(random_state=seed).fit(Xt_if[train | val]).score_samples(Xt_if)
+    return out
+
+
+def _local_arms(X_if, fit_rows):
+    """Local-density references (Breunig et al. 2000 LOF; Ramaswamy et al. 2000 kNN distance).
+
+    PyOD defaults: kNN = distance to the 5th neighbour ("largest"), LOF with 20
+    neighbours. Both fitted on the same rows as the forest (train + validation),
+    so OOT rows are always scored out of sample.
+    """
+    from sklearn.neighbors import LocalOutlierFactor, NearestNeighbors
+
+    ref = X_if[fit_rows]
+    knn = NearestNeighbors(n_neighbors=5).fit(ref)
+    dist, _ = knn.kneighbors(X_if)
+    lof = LocalOutlierFactor(n_neighbors=20, novelty=True).fit(ref)
+    return {"knn": dist[:, -1], "lof": -lof.score_samples(X_if)}
+
+
 def _vae(X, train, val, seed, workdir, tag):
     det = VAEDetector(random_state=seed)
     fit_rows = train | val
@@ -224,6 +273,8 @@ def run_once(seed: int, n_individuals: int, workdir: str) -> dict:
     arms["robust_z_max"] = robust_z_max(X, train)
     arms["ecod"] = ecod_scores(X, train)
     arms.update(_if_transform_arms(df, schema, train, val, seed))
+    arms.update(_if_panel_arms(df, schema, train, val, seed))
+    arms.update(_local_arms(X_if, train | val))
     out = _arm_metrics(arms, types, oot, ents)
     out["round_robin"], chosen = _round_robin(s_if, s_vae_std, types, oot, ents)
     k = _entity_queue_rows(s_if, oot, ents)[1]
@@ -240,7 +291,7 @@ def run_once(seed: int, n_individuals: int, workdir: str) -> dict:
             "exceedance_above_val_p95": drift_null}
 
 
-REFERENCES = ("stacked_vae", "if_only", "ecod")
+REFERENCES = ("stacked_vae", "if_only", "ecod", "if_robust")
 
 
 def _per_seed(runs, metric):

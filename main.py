@@ -395,6 +395,10 @@ class PipelineConfig:
     second_pass_spec: Optional[str] = None
     # Largest-pattern share of the OOT queue reported as "dominated" (Phase 8d).
     dominance_threshold: float = 0.5
+    # Permutation null for the dominance verdict: each permutation re-scores the
+    # whole panel once with the fitted models (cost ~ one sensitivity scenario).
+    # 0 skips the null; a "dominated" verdict then says it was not tested.
+    dominance_null_permutations: int = 3
     # Isolation Forest params. `contamination` here is the single source of
     # truth for BOTH paths: the tuned path passes it explicitly to
     # `tune_iforest` and the untuned fallback constructs the detector with it
@@ -1143,7 +1147,7 @@ def _detector_comparison_phase(models, train_mask, val_mask, oot_mask, keys, sch
             ok, observed = True, {"recommendation": rec, "detectors": result["detectors"]}
         except Exception as exc:  # noqa: BLE001 - diagnostic must not sink the run, but must be loud
             logger.error("VAE vs ECOD comparison failed: %s: %s", type(exc).__name__, exc)
-            ok, observed, json_path = False, {"error": f"{type(exc).__name__}: {exc}"}, None
+            ok, observed, json_path, result = False, {"error": f"{type(exc).__name__}: {exc}"}, None, None
         observability.check(
             name="evaluation.vae_vs_ecod", category="training",
             definition="ECOD (parameter-free) fitted on train rows of the IF matrix and compared with the VAE.",
@@ -1152,6 +1156,25 @@ def _detector_comparison_phase(models, train_mask, val_mask, oot_mask, keys, sch
             failure_action="Read the error above; the queue is unaffected (comparison only).",
             evidence=json_path or "src/evaluation/detector_comparison.py",
         )
+    return result
+
+
+def _detector_evidence(comparison, default_check, labels, schema, logger) -> Optional[dict]:
+    """Put the VAE-vs-ECOD comparison and the planted check side by side; say which governs.
+
+    The two can disagree in one run (labelled OOT PR-AUC vs planted recall);
+    the report shows both and the rule for real data instead of two
+    contradicting files.
+    """
+    from src.evaluation.detector_evidence import headline, reconcile, write_evidence
+
+    if comparison is None and default_check is None:
+        return None
+    ev = reconcile(comparison, default_check,
+                   real_labels=labels is not None and not bool(getattr(schema, "is_synthetic", False)))
+    path = write_evidence(ev, REPORTS_DIR)
+    logger.log(30 if ev["agree"] is False else 20, "%s (%s)", headline(ev), path)
+    return ev
 
 
 def _scoring_context(config, stack_detector, stack_scaler, vae_input_scaler, iforest_view, vae_builder):
@@ -1197,6 +1220,35 @@ def _transform_diagnostics_phase(df, train_mask, schema, config, figures, logger
             _add_fig(figures, f"Preprocessing diagnostics: {os.path.basename(p)}", p)
     except Exception as exc:  # diagnostics are evidence, not load-bearing
         logger.warning("Transform diagnostics/plots failed (%s); continuing.", exc)
+
+
+def _dominance_null_scorer(models, preprocessor, feature_names, scoring_context, oot_mask):
+    """``frame -> {model: full-length scores}`` with the fitted IF, VAE and fusion (OOT rows scored).
+
+    The pattern-dominance null re-scores a panel whose numeric columns were
+    permuted within OOT, through each detector's own view (the IF's
+    untransformed/shared matrix, the VAE's input), so the null queue is the
+    one THIS detector would build from the same marginal tails.
+    """
+    from src.evaluation.sensitivity import _ModelRuntime, _score_frame
+    from src.models.fusion import fuse_surprisals
+
+    oot = np.asarray(oot_mask, dtype=bool)
+    runtimes = {n: _ModelRuntime(models[n][0], np.zeros(0), 0.0) for n in ("iforest", "vae")}
+
+    def score(frame):
+        part = _score_frame(frame, preprocessor, feature_names, runtimes, scoring_context, oot)
+        if "fusion" in models:
+            scorer = models["fusion"][0]
+            part["fusion"] = fuse_surprisals(scorer.calibrator.transform_surprisal(
+                {n: part[n] for n in ("iforest", "vae")}), scorer.rule)
+        out = {}
+        for name, values in part.items():
+            full = np.zeros(len(frame))
+            full[oot] = values
+            out[name] = full
+        return out
+    return score
 
 
 def _default_check_arms(config, ctx):
@@ -2281,7 +2333,8 @@ def run_pipeline(config: PipelineConfig) -> dict:
     # Score fusion (default): a third, shipped "model" built from the two scores.
     models.update(_fusion_entry(config, models, val_mask, logger, oot_mask))
     # VAE vs ECOD side by side on every run (user's choice, 2026-11-30); never changes the queue.
-    _detector_comparison_phase(models, train_mask, val_mask, oot_mask, keys, schema, labels, logger)
+    comparison_result = _detector_comparison_phase(models, train_mask, val_mask, oot_mask, keys, schema,
+                                                   labels, logger)
     # How a NEW frame reaches each detector on the scale it was trained on (sensitivity, 9.8 check).
     scoring_context = _scoring_context(config, stack_detector, _stack_scaler, _vae_input_scaler,
                                        iforest_view, vae_builder)
@@ -2290,6 +2343,7 @@ def run_pipeline(config: PipelineConfig) -> dict:
                                       preprocessor=fitted_preprocessor, feature_names=feature_names,
                                       if_detector=if_detector, vae_detector=vae_detector,
                                       scoring_context=scoring_context), logger)
+    detector_evidence = _detector_evidence(comparison_result, default_check_result, labels, schema, logger)
     _fusion_rule_review(config, models, {"val": val_mask, "test": test_mask, "oot": oot_mask},
                         event_prepared, logger)
     # Headline "flagged for review" count for the report's hero figure --
@@ -2572,6 +2626,8 @@ def run_pipeline(config: PipelineConfig) -> dict:
         pattern_dominance = dominance_phase(
             config, df, schema, keys, models,
             {"train": train_mask, "oot": oot_mask}, REPORTS_DIR, logger,
+            null_scorer=_dominance_null_scorer(models, fitted_preprocessor, feature_names,
+                                               scoring_context, oot_mask),
         )
         # Kept out of model_specs (iterated as {model: {metrics, ...}} by the report).
 
@@ -3122,6 +3178,7 @@ def run_pipeline(config: PipelineConfig) -> dict:
                             "static": chart_static},
             "oot_excel": oot_excels,
             "diagnostic_suite": diagnostic_suite_result,
+            "detector_evidence": detector_evidence,
             "sensitivity_analysis": sensitivity_result,
             "event_supervision": event_supervision_result,
             # Quick-glance mirror of ERROR/CRITICAL lines logged so far this

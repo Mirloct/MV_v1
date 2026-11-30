@@ -388,6 +388,18 @@ def _md_kv_table(rows: list[tuple[str, str]], headers=("Clave", "Valor")) -> str
     return "\n".join(out) + "\n"
 
 
+def _detector_evidence_md(ev) -> str:
+    from src.evaluation.detector_evidence import to_markdown
+
+    return to_markdown(ev)
+
+
+def _detector_evidence_html(ev) -> str:
+    from src.evaluation.detector_evidence import to_html
+
+    return to_html(ev)
+
+
 def _diagnostic_suite_section_md(context: dict) -> str:
     """Markdown for the "Diagnóstico cruzado IF-VAE" chapter.
 
@@ -667,6 +679,7 @@ def _build_markdown(context: dict, out_dir: str) -> str:
                                       headers=("Métrica", "Valor")))
 
     # -- IF-VAE diagnostic suite (optional, external cross-validation) ------- #
+    parts.append(_detector_evidence_md(context.get("detector_evidence")))
     parts.append(_diagnostic_suite_section_md(context))
     parts.append(_interpretation_section_md(context))
     parts.append(_sensitivity_section_md(context, out_dir))
@@ -2020,6 +2033,7 @@ def _build_html(context: dict, log, out_dir: str = paths.REPORTS_DIR) -> str:
     parts.append(_iforest_splits_section_html(context))
 
     # -- IF-VAE diagnostic suite (optional, external cross-validation) -------- #
+    parts.append(_detector_evidence_html(context.get("detector_evidence")))
     parts.append(_diagnostic_suite_section_html(context))
     parts.append(_interpretation_section_html(context))
     parts.append(_sensitivity_section_html(context, out_dir))

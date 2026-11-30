@@ -142,3 +142,4 @@ Architecture and release evidence: docs/production_review_2026-11-25.md.
 Investigative strategy: docs/ai_triage_strategy.md. Multiagent log: docs/wiki/README.md.
 Second pass and dominance: second_pass.py, src/evaluation/{pattern_dominance,second_pass}.py,
 configs/second_pass.example.yaml, docs/second_pass.md. Modelling review: docs/modeling_review_2026-11-30.md.
+Score fusion (default ensemble): src/models/fusion.py, docs/score_fusion.md, tools/score_fusion_benchmark.py.

@@ -49,9 +49,18 @@ Ejemplo: el VAE puede aprender que cierto saldo, ingreso y número de productos
 suelen aparecer juntos. Una combinación nueva puede tener valores individuales
 razonables y aun así ser difícil de reconstruir.
 
-### Stacking IF → VAE: una segunda opinión que recibe la primera
+### Fusión de puntajes IF + VAE (opción por defecto)
 
-Con `--stack-iforest-into-vae`, el score IF se añade como una entrada del VAE.
+Cada modelo puntúa por separado. Cada puntaje se convierte en "qué fracción de
+las filas de validación puntuó por debajo" (una probabilidad entre 0 y 1), y la
+cola final usa el promedio de las dos (`--fusion-rule mean`; también `max` y
+`fisher`). Así un saldo raro que solo ve el bosque y una combinación rara que
+solo ve el VAE compiten en la misma escala. Cada caso de la cola se explica con
+el modelo que lo empujó. Detalle y mediciones: `docs/score_fusion.md`.
+
+### Stacking IF → VAE: una segunda opinión que recibe la primera (opcional)
+
+Con `--stack-iforest-into-vae` (ya no es la opción por defecto), el score IF se añade como una entrada del VAE.
 No es una votación automática: el VAE puede usar mucho, poco o nada esa señal.
 Por eso el dashboard conserva ambos rankings y muestra su intersección.
 

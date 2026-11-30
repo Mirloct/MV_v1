@@ -1,0 +1,107 @@
+# Within-entity panel features: configuration, robust `own_z`, contextual residual
+
+Gap review of 2026-11-30 (items R-10, R-11, contextual anomalies, local-density
+references). Code: `src/preprocessing/pipeline.py::PanelFeatureEngineer`.
+Benchmark: `tools/score_fusion_benchmark.py`. Statistics:
+`src/evaluation/benchmark_stats.py` (paired t interval, exact sign test,
+Wilcoxon, Holm across each family of arms).
+
+## What changed
+
+| Item | Before | Now |
+|---|---|---|
+| R-11 Columns | Hard-coded synthetic names (`_DEFAULT_PANEL_FEATURE_COLS`); a real panel silently got no panel features | `features.panel_columns` in `configs/pipeline.yaml`. Empty means the built-in list |
+| R-10 `own_z` | Mean/std of prior periods. Defined from 2 prior values (the std of two numbers is mostly noise). Returns **0** when the prior std is 0, so a spike after a flat history was invisible | `own_z_method: robust` (default): `(x − median) / max(1.4826·MAD, floor)` over strictly-prior periods, only from `own_z_min_history` (3) prior values. The floor is `scale_floor_fraction` (0.01) × the column's robust scale on the **fit window**. `classic` is kept for A/B |
+| Contextual | Only month sin/cos | `contextual_residual: period \| peer` adds `{col}_ctx_z`: robust deviation from the same month's cross-section, or from the entity's peer cell (`peer_group_column`) in that month. Cells with fewer than 20 rows fall back (peer → month → neutral 0). Off by default |
+
+Everything stays **off by default**: `features.panel_features: false`, because
+on real data these variables come from an upstream flow. Turning them on is a
+per-panel decision; see "Re-check on the real data" below.
+
+Leakage: `own_z` uses only strictly-prior periods. `ctx_z` uses the same
+period's cross-section, which is known when that period is scored. The only
+estimated statistic, the scale floor, is fitted on `fit_window_mask` rows.
+
+## Measured: seeds 401–420 (registered, read once)
+
+`python tools/score_fusion_benchmark.py --seeds 20 --seed-start 401`. JSON:
+`docs/validation/2026-11-30_gap_review/score_fusion_benchmark_seeds401-420.json`.
+2,000 entities × 16 months, OOT P95 entity queue (k = 100). Chance recall
+0.05. Panel arms use the forest's shipped numeric view (robust scaling equals
+the untransformed view up to a per-column affine map, to which the forest is
+invariant), so their reference is `if_robust`.
+
+| Arm | All-types recall | Contextual | Local | Global | Entity PR-AUC |
+|---|---|---|---|---|---|
+| `if_robust` (forest, no panel features) | 0.413 | 0.032 | 0.055 | 0.740 | 0.380 |
+| `if_panel_classic` | 0.440 | 0.064 | 0.050 | 0.796 | 0.424 |
+| `if_panel_robust` | 0.443 | 0.071 | 0.052 | 0.800 | 0.428 |
+| `if_panel_robust_ctx` | **0.451** | **0.080** | 0.054 | **0.816** | **0.433** |
+| `knn` (k = 5, PyOD default) | 0.190 | 0.040 | 0.046 | 0.495 | 0.167 |
+| `lof` (k = 20) | 0.088 | 0.070 | **0.076** | 0.052 | 0.094 |
+| `ecod` | 0.245 | 0.060 | 0.041 | 0.202 | 0.243 |
+
+Paired differences, all-types recall [95% CI], wins/ties/losses, Holm p:
+
+* vs `if_robust`: panel classic +0.028 [+0.011, +0.044] 15/3/2 p=0.002;
+  panel robust +0.031 [+0.014, +0.048] 16/2/2 p=0.001; panel robust + month
+  residual +0.038 [+0.023, +0.053] 18/0/2 p=0.0003. Entity PR-AUC +0.044 to
+  +0.053, 19–20 of 20 seeds.
+* Robust vs classic `own_z`: +0.003 [−0.003, +0.009], p=0.21. **Not
+  significant on this panel.** Month residual vs classic: +0.011 [−0.001,
+  +0.022], p=0.12; on contextual recall +0.016 [+0.000, +0.032], p=0.15.
+* kNN and LOF lose to the forest on every metric (20/20 seeds, Holm p<0.001).
+  LOF has the best local recall of any arm (0.076) but loses everything else.
+
+**What this says.**
+
+1. Panel contrast features help the forest, and the gain is significant.
+2. The robust `own_z` is a **correctness fix**, not a measured accuracy gain
+   on the synthetic panel. Its value is in the cases the tests pin down: a
+   spike after a flat history (classic gives 0), and no z from 2 prior points.
+   The synthetic generator does not plant those cases, so this benchmark could
+   not show them. That is a limit of the benchmark, stated rather than hidden.
+3. The month residual is the best arm on every headline metric, but its edge
+   over the classic features is not significant after Holm on 20 seeds. It
+   stays an option, off by default.
+4. **Local anomalies stay at chance (≈0.05) for every forest arm.** This is
+   not a missing feature. On an unregistered development seed (999),
+   `account_balance_own_z` alone ranks the planted local anomalies at AUC 0.93,
+   but the forest receives it among ~70 columns and dilutes it. The
+   pre-registered follow-up below tests whether a dedicated own-history
+   detector fixes this.
+
+## Pre-registered follow-up: seeds 501–520
+
+Hypothesis, fixed before the run: an own-history detector (`own_z_max` =
+largest robust |own_z| of the row) and its Cauchy fusion with the panel forest
+(`fusion_if_panel_ownz`, both calibrated on validation) raise local recall over
+`if_panel_robust`, without losing all-types recall. Holm across the family vs
+`if_panel_robust`.
+
+RESULT_501_520
+
+## Re-check on the real data
+
+Per AGENTS.md rule 9 ("default, then re-check on the real data"): before
+turning panel features on for a real panel, run the planted-anomaly default
+check (`artifacts/real_data_default_check.json`) with `features.panel_features`
+on and off, and keep the setting that wins on that panel. The synthetic
+numbers above are a prior, not a verdict.
+
+## Observation
+
+With panel features on and a short fit window (8 months), `lag6`/`diff6` hold
+real history on only a quarter of the fit rows. Under `robust` scaling their
+IQR is 0, so sklearn leaves them in raw units (the run warns: values up to
+4.5e8). The forest is invariant to that; the VAE's Yeo-Johnson matrix is not
+the forest's input. Logged, not changed.
+
+## References
+
+Breunig, Kriegel, Ng & Sander (2000), LOF, SIGMOD. Ramaswamy, Rastogi & Shim
+(2000), kNN distance outliers, SIGMOD. Rousseeuw & Croux (1993), MAD and its
+1.4826 consistency constant, JASA. Song, Wu, Jermaine & Ranka (2007),
+conditional (contextual) anomaly detection, IEEE TKDE. Han et al. (2022),
+ADBench, NeurIPS. Holm (1979). Horvitz & Thompson (1952), JASA (audit
+estimator in `src/evaluation/error_taxonomy.py`).

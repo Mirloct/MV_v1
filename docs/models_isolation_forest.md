@@ -320,8 +320,8 @@ share one matrix and want opposite treatment; resolving that needs a per-model
 shape transform, not a new shared default.
 
 **Resolved 2026-11-30 (PR #12).** The forest now has its own numeric view
-(`src/preprocessing/iforest_view.py`, config `iforest_numeric_view:
-untransformed`, the default): imputed values with no learned transform, same
+(`src/preprocessing/iforest_view.py`, the default config
+`iforest_numeric_view: untransformed`): imputed values with no learned transform, same
 panel features, one-hot withheld. `yeo-johnson` remains the default of the
 shared matrix, which only the VAE consumes. On 20 fresh seeds (201–220) the
 untransformed view raised OOT P95 entity recall by +0.247 [95% CI +0.228,

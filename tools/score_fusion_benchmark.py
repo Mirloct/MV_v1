@@ -59,6 +59,9 @@ Gap-review additions (2026-11-30, docs/panel_features.md):
 * ``knn`` and ``lof``: local-density references (PyOD defaults) on the
   standardised (Yeo-Johnson) matrix, where distances are comparable across
   columns, fitted on the forest's rows. Registered seeds 401-420.
+* ``own_z_max`` and ``fusion_if_panel_ownz``: an own-history detector alone and
+  fused (Cauchy) with the panel forest; pre-registered hypothesis, confirmed or
+  refuted on seeds 501-520 against ``if_panel_robust``.
 
 Nothing here is imported by the pipeline.
 """
@@ -175,6 +178,24 @@ def _if_panel_arms(df, schema, train, val, seed):
     return out
 
 
+def _own_history_arms(df, schema, train, val, seed, s_if_panel):
+    """Own-history detector (gap review, pre-registered on seeds 501-520).
+
+    Diagnostic on an unregistered seed: ``account_balance_own_z`` alone ranks
+    the planted local anomalies at AUC 0.93, yet the forest that receives it
+    among ~70 columns finds them at chance. ``own_z_max`` scores each row by
+    its largest robust |own_z|; ``fusion_if_panel_ownz`` combines it with the
+    panel forest by the shipped Cauchy rule, both calibrated on validation.
+    """
+    Xt, _k, nt = fit_transform_panel(df, schema, fit_mask=train, numeric_transform="passthrough",
+                                     impute_numeric="zero", add_panel_features=True, random_state=seed)
+    cols = [i for i, n in enumerate(nt) if n.endswith("_own_z")]
+    own = np.abs(np.asarray(Xt, dtype=float)[:, cols]).max(axis=1)
+    cal = ScoreCalibrator.fit({"iforest": s_if_panel[val], "own": own[val]})
+    fused = fuse_surprisals(cal.transform_surprisal({"iforest": s_if_panel, "own": own}), "cauchy")
+    return {"own_z_max": own, "fusion_if_panel_ownz": fused}
+
+
 def _local_arms(X_if, fit_rows):
     """Local-density references (Breunig et al. 2000 LOF; Ramaswamy et al. 2000 kNN distance).
 
@@ -274,6 +295,7 @@ def run_once(seed: int, n_individuals: int, workdir: str) -> dict:
     arms["ecod"] = ecod_scores(X, train)
     arms.update(_if_transform_arms(df, schema, train, val, seed))
     arms.update(_if_panel_arms(df, schema, train, val, seed))
+    arms.update(_own_history_arms(df, schema, train, val, seed, arms["if_panel_robust"]))
     arms.update(_local_arms(X_if, train | val))
     out = _arm_metrics(arms, types, oot, ents)
     out["round_robin"], chosen = _round_robin(s_if, s_vae_std, types, oot, ents)
@@ -291,7 +313,7 @@ def run_once(seed: int, n_individuals: int, workdir: str) -> dict:
             "exceedance_above_val_p95": drift_null}
 
 
-REFERENCES = ("stacked_vae", "if_only", "ecod", "if_robust")
+REFERENCES = ("stacked_vae", "if_only", "ecod", "if_robust", "if_panel_robust")
 
 
 def _per_seed(runs, metric):

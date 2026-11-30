@@ -15,6 +15,8 @@ import pytest
 
 from src.reporting.flow_visualization import _LiveFlowHandler
 
+pytestmark = pytest.mark.browser
+
 
 _BROWSER_ORACLE = r"""
 const fs = require('fs');
@@ -122,8 +124,7 @@ const scenarios = {
 
 async function main() {
   const browser = await chromium.launch({headless: true,
-    executablePath: process.env.CHROME_PATH || (process.platform === 'win32'
-      ? 'C:/Program Files/Google/Chrome/Application/chrome.exe' : undefined)});
+    executablePath: process.env.CHROME_PATH || undefined});
   try {
     const page = await browser.newPage();
     const errors = [];

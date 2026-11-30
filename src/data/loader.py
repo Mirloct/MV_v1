@@ -100,14 +100,27 @@ class PanelSchema:
     ground_truth_path: Optional[str] = None
     is_synthetic: bool = False
     identification_columns: tuple = ()
+    # Model features removed by a human second-pass decision (see
+    # src/evaluation/second_pass.py). Kept apart from `identification_columns`
+    # on purpose: those *identify* a record (and feed the identity health
+    # check / dashboard card); these are ordinary variables deliberately
+    # withheld from modelling, with a logged reason.
+    excluded_feature_columns: tuple = ()
 
 
 def key_columns(schema: "PanelSchema") -> set:
-    """Every column no modelling phase may see: the structural keys, the target (if inline) and
-    `schema.identification_columns`. The one place this set is assembled -- see `PanelSchema.identification_columns`.
+    """Every column no modelling phase may see: the structural keys, the target (if inline),
+    `schema.identification_columns` and the second-pass `schema.excluded_feature_columns`.
+    The one place this set is assembled -- see `PanelSchema.identification_columns`.
     """
     return {c for c in (schema.entity_col, schema.time_col, schema.target_col,
-                       *getattr(schema, "identification_columns", ())) if c}
+                       *getattr(schema, "identification_columns", ()),
+                       *_column_names(getattr(schema, "excluded_feature_columns", ()))) if c}
+
+
+def _column_names(value) -> tuple:
+    """A column-name collection as a tuple; anything else (e.g. a duck-typed schema stub) as empty."""
+    return tuple(value) if isinstance(value, (tuple, list, set, frozenset)) else ()
 
 
 def _infer_time_col(df: pd.DataFrame, logger: logging.Logger) -> Optional[str]:

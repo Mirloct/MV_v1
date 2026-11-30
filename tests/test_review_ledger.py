@@ -15,6 +15,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 LEDGER = ROOT / "docs" / "score_fusion_review_ledger.md"
 WIKI = ROOT / "docs" / "wiki" / "score-fusion-issues.md"
+STAT_WIKI = ROOT / "docs" / "wiki" / "statistical-audit-issues.md"
 RECURRENCE = ROOT / "docs" / "wiki" / "recurrence-log.md"
 ISSUE_LOG = ROOT / "docs" / "wiki" / "issue-log.md"
 SECTIONS = ("Context", "Symptom", "Diagnostics", "Root cause", "Fix", "Proof", "Replay", "Recurrence")
@@ -68,13 +69,17 @@ def test_every_ledger_step_has_a_definition_of_done_and_a_live_proof():
 
 
 def _wiki_entries():
-    text = WIKI.read_text(encoding="utf-8")
-    return dict(re.findall(r"^## (FUS-\d{3}) .*?\n(.*?)(?=^## FUS-|\Z)", text, flags=re.M | re.S))
+    entries = {}
+    for path, prefix in ((WIKI, "FUS"), (STAT_WIKI, "STAT")):
+        text = path.read_text(encoding="utf-8")
+        entries.update(re.findall(rf"^## ({prefix}-\d{{3}}) .*?\n(.*?)(?=^## {prefix}-|\Z)", text, flags=re.M | re.S))
+    return entries
 
 
 def test_issue_wiki_entries_are_complete_and_cite_real_tests():
     entries = _wiki_entries()
     assert len(entries) >= 9
+    assert sum(k.startswith("STAT-") for k in entries) >= 9, "statistical audit wiki failed to parse"
     patterns = set(re.findall(r"^\| (P-\d{2}) \|", RECURRENCE.read_text(encoding="utf-8"), flags=re.M))
     for issue, body in entries.items():
         for section in SECTIONS:

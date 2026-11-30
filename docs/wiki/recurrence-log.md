@@ -20,6 +20,10 @@ repeated pattern has no deep dive.
 | P-09 | A documented statistical meaning that the computation does not have | FUS-010 | 1 | — |
 | P-10 | Fixed pixel minimums in responsive layouts | FUS-012 | 1 | — |
 | P-11 | A default chosen on one benchmark that another benchmark (or the real data) contradicts | FUS-013 | 1 | — |
+| P-12 | An evidence claim is stated without its uncertainty, chance level or a naive baseline | STAT-001, STAT-003, STAT-005, STAT-008 | 4 | [DD-04](#dd-04-claims-without-a-null) |
+| P-13 | A synthetic generator or benchmark defect silently removes what it claims to test | STAT-002, STAT-009 | 2 | [DD-05](#dd-05-benchmark-construct-validity) |
+| P-14 | A preprocessing choice made for one model degrades another that shares it | STAT-006 | 1 | — |
+| P-15 | A threshold or calibration reference is set without a stated null or an out-of-sample check | STAT-004, STAT-007 | 2 | [DD-04](#dd-04-claims-without-a-null) |
 
 ## DD-01 Closed detector lists
 
@@ -60,3 +64,32 @@ every label source runs as a test. **Research question for the next
 recurrence:** Should every generated page pass a shared checker (dead
 anchors, overflow at 390 px, console errors, unlabeled buttons) in CI? The
 walk script in the ledger is that checker.
+
+## DD-04 Claims without a null
+
+**Shared cause:** Benchmarks and alarms printed point values (means, win
+counts, a fixed 15%) and the text interpreted them. Nothing said what a random
+queue, a trivial rule or no drift would have produced, or how large the
+seed-to-seed noise is (STAT-001, -003, -004, -005, -007, -008).
+
+**Systemic fix applied now:** `src/evaluation/benchmark_stats.py` (paired CI,
+exact tests, Holm, chance recall, binomial alarm rates) and
+`src/evaluation/exceedance_alarm.py`; the AGENTS.md statistical-claims rule
+(architecture PR #9) makes CIs, Holm, chance levels, naive baselines and fresh
+confirmation seeds mandatory. **Research question for the next recurrence:**
+should `tests/test_review_ledger.py` refuse a `doc:` proof whose cited number
+has no interval next to it?
+
+## DD-05 Benchmark construct validity
+
+**Shared cause:** The synthetic panel is both the test bed and the evidence. A
+defect in it (STAT-002: collective never in OOT) or a benchmark that inherits
+it (STAT-009) changes every conclusion, and nothing checks that each planted
+type actually reaches the evaluated block.
+
+**Systemic fix applied now:** a generator test that collective groups reach the
+last months; every benchmark run records `population.n_anomalous_entities` per
+type. **Research question for the next recurrence:** should each benchmark
+refuse to report a type with fewer than 20 OOT entities, and should the
+synthetic panel add multivariate-only anomalies (today every type is visible on
+one or two columns, which favours marginal detectors such as ECOD and robust z)?

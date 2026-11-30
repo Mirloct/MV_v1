@@ -812,23 +812,42 @@ def _detector_models(models: dict) -> dict:
     return {name: spec for name, spec in models.items() if name in ("iforest", "vae")}
 
 
-_DRIFT_FACTOR = 3.0   # OOT share above validation P95 this many times the expected 5% => alarm
+def _fusion_drift_alarm(scorer, oot_mask, logger, design_effect: float = 1.0, verdicts_out: dict | None = None) -> dict:
+    """Per-detector OOT tail exceedance; WARNING when it is materially and significantly off 5%.
 
-
-def _fusion_drift_alarm(scorer, oot_mask, logger) -> dict:
-    """Per-detector OOT tail exceedance; WARNING when one detector calls most of OOT extreme."""
+    ``high``: the detector calls far more of OOT extreme than validation (scale
+    shift, new category) -- the fused queue is then ranked by the other detector
+    and 'driver' attributions to this one are unreliable. ``low``: its OOT scores
+    collapsed toward the bulk (broken or constant feature) and it has stopped
+    contributing. Rule and false-alarm rate: ``src/evaluation/exceedance_alarm.py``
+    (replaces the fixed 15% cut, audit STAT-004). ``design_effect`` is the number
+    of OOT rows per entity (their rows are correlated).
+    """
+    from src.evaluation.exceedance_alarm import exceedance_verdict
     from src.models.fusion import tail_exceedance
 
     shares = tail_exceedance(scorer.surprisals, oot_mask, 0.95)
+    n_rows = int(np.sum(oot_mask))
     for name, share in shares.items():
-        if share > _DRIFT_FACTOR * 0.05:
+        verdict = exceedance_verdict(share, n_rows, 0.95, design_effect=design_effect)
+        if verdicts_out is not None:
+            verdicts_out[name] = verdict.as_dict()
+        if verdict.status in ("high", "low"):
             logger.warning(
-                "[fusion] %s puts %.0f%% of OOT rows above its own validation P95 (expected ~5%%): its "
-                "scores drifted, so the fused queue is ranked mostly by the other detector and per-row "
-                "'driver' attributions to %s are unreliable. Check new categories or scale shifts in OOT "
-                "and retrain/recalibrate before trusting this queue.", name, 100 * share, name,
+                "[fusion] %s puts %.1f%% of OOT rows above its own validation P95 (expected 5%%; 99.8%% interval "
+                "%.1f-%.1f%%, %d effective rows): drift %s. %s Check new categories, scale shifts or broken "
+                "features in OOT and retrain/recalibrate before trusting this queue.", name, 100 * share,
+                100 * verdict.ci_low, 100 * verdict.ci_high, verdict.n_effective, verdict.status,
+                _DRIFT_CONSEQUENCE[verdict.status].format(name=name),
             )
     return shares
+
+
+_DRIFT_CONSEQUENCE = {
+    "high": "Its tail saturated, so the fused queue is ranked mostly by the other detector and per-row "
+            "'driver' attributions to {name} are unreliable.",
+    "low": "Its OOT scores collapsed toward the bulk, so {name} has stopped contributing to the fused queue.",
+}
 
 
 def _fusion_entry(config, models: dict, val_mask, logger, oot_mask=None) -> dict:
@@ -857,7 +876,10 @@ def _fusion_entry(config, models: dict, val_mask, logger, oot_mask=None) -> dict
                     config.fusion_rule, int(np.sum(val_mask)), drivers)
         params = {**scorer.params(), "driver_share_all_rows": drivers}
         if oot_mask is not None:
-            params["oot_share_above_val_p95"] = _fusion_drift_alarm(scorer, oot_mask, logger)
+            verdicts: dict = {}
+            params["oot_share_above_val_p95"] = _fusion_drift_alarm(
+                scorer, oot_mask, logger, design_effect=max(1, int(config.n_oot_periods)), verdicts_out=verdicts)
+            params["oot_exceedance_verdict"] = verdicts
     return {"fusion": (scorer, fused, params, models["iforest"][3], models["iforest"][4])}
 
 

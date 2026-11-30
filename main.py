@@ -156,6 +156,9 @@ class PipelineConfig:
     # on gaps, which a Gaussianising transform compresses); "shared": the VAE's
     # `numeric_transform` output, the behaviour before 2026-11-30.
     iforest_numeric_view: str = "untransformed"
+    # Ledger 9.8: planted-anomaly re-check of defaults on every run (diagnostic only).
+    run_default_check: bool = True
+    default_check_plantings: int = 10
     categorical_encoding: str = "onehot"
     # Categories below this fraction of rows collapse into one "infrequent"
     # bucket before encoding (`fit_transform_panel`'s own default, previously
@@ -1145,6 +1148,86 @@ def _detector_comparison_phase(models, train_mask, val_mask, oot_mask, keys, sch
         )
 
 
+def _scoring_context(config, stack_detector, stack_scaler, vae_input_scaler, iforest_view, vae_builder):
+    """Everything needed to score a new or perturbed frame exactly like the trained detectors."""
+    return {
+        **({"detector": stack_detector, "scaler": stack_scaler}
+           if config.stack_iforest_into_vae else {}),
+        # Parallel/fusion: the VAE was trained on standardised input.
+        **_input_scaler_context(vae_input_scaler),
+        # IF re-derives its own numeric view from the frame.
+        "iforest_view": iforest_view,
+        # Mixed VAE view: frames are re-encoded with the SAME vocabularies (nulls -> MISSING,
+        # unseen levels -> UNKNOWN); only the score column is scaled.
+        **({"vae_view": vae_builder, "score_only_scaler": True} if vae_builder is not None else {}),
+    }
+
+
+def _default_check_arms(config, ctx):
+    """Arms fitted on TRAIN rows only; returns ``score_frame(frame) -> {arm: val-row scores}``."""
+    from src.evaluation.default_check import build_panel
+    from src.evaluation.sensitivity import _ModelRuntime, _score_frame
+    from src.models import IsolationForestDetector
+    from src.models.ecod import ECODDetector
+    from src.preprocessing.iforest_view import IForestView
+    from src.utils.reuse_contract import iforest_parameters
+
+    panel = build_panel(ctx["df"], ctx["schema"], ctx["train_mask"], ctx["val_mask"])
+    pre, names, train = ctx["preprocessor"], ctx["feature_names"], np.asarray(ctx["train_mask"], bool)
+    X_full = pre.transform(ctx["df"])
+    views = {v: IForestView(v).fit(pre, names) for v in ("untransformed", "shared")}
+    params = {**iforest_parameters(ctx["if_detector"]), "random_state": config.seed}
+    forests = {v: IsolationForestDetector(**params).fit(view.transform(ctx["df"], X_full)[train])
+               for v, view in views.items()}
+    ecod = ECODDetector().fit(views["untransformed"].transform(ctx["df"], X_full)[train])
+    vae_runtime = {"vae": _ModelRuntime(ctx["vae_detector"], np.zeros(0), 0.0)}
+
+    def score_frame(frame):
+        X = pre.transform(frame)
+        rows = panel.val_rows
+        x_u = views["untransformed"].transform(frame, X)[rows]
+        return {"iforest_untransformed": forests["untransformed"].score_samples(x_u),
+                "iforest_shared": forests["shared"].score_samples(views["shared"].transform(frame, X)[rows]),
+                "ecod": ecod.score_samples(x_u),
+                "vae": _score_frame(frame, pre, names, vae_runtime, ctx["scoring_context"], rows)["vae"]}
+
+    return panel, score_frame
+
+
+def _default_check_phase(config, ctx, logger):
+    """Plant anomalies in a copy of the validation block; say whether each default should switch."""
+    if not config.run_default_check:
+        logger.info("Default re-check (ledger 9.8) skipped: --no-default-check.")
+        return
+    from src.evaluation.default_check import run_check, write_check
+
+    with log_phase("Phase 7d: re-check defaults with planted anomalies"):
+        try:
+            panel, score_frame = _default_check_arms(config, ctx)
+            decisions = {
+                "iforest_numeric_view": (f"iforest_{config.iforest_numeric_view}",
+                                         ["iforest_untransformed", "iforest_shared"]),
+                "second_detector": ("vae", ["vae", "ecod"]),
+            }
+            result = run_check(panel, score_frame, decisions, n_plantings=config.default_check_plantings)
+            json_path, md_path = write_check(result, REPORTS_DIR)
+            for name, d in result["decisions"].items():
+                logger.info("Default re-check %s: %s%s. %s (%s)", name, d["verdict"].upper(),
+                            f" -> {d['recommend']}" if d.get("recommend") else "", d["why"], md_path)
+            ok, observed = True, {n: d["verdict"] for n, d in result["decisions"].items()}
+        except Exception as exc:  # noqa: BLE001 - diagnostic must be loud but must not sink the run
+            logger.error("Default re-check failed: %s: %s", type(exc).__name__, exc)
+            ok, observed, json_path = False, {"error": f"{type(exc).__name__}: {exc}"}, None
+        observability.check(
+            name="evaluation.default_recheck", category="training",
+            definition="Planted-anomaly re-check of the IF view and the VAE-vs-ECOD choice on this panel.",
+            expected="each decision reported as keep / switch / inconclusive with its numbers",
+            severity="warning", passed=ok, observed=observed,
+            failure_action="Read the error above; the queue is unaffected (diagnostic only).",
+            evidence=json_path or "src/evaluation/default_check.py",
+        )
+
+
 @serialized_artifacts
 @_finalize_failed_pipeline
 def run_pipeline(config: PipelineConfig) -> dict:
@@ -1923,7 +2006,7 @@ def run_pipeline(config: PipelineConfig) -> dict:
     # preprocessing, plus ONE integer index per categorical variable (MISSING / UNKNOWN tokens;
     # vocabularies learned on the train rows only) -- no one-hot column enters the VAE.
     vae_layout = vae_builder = vae_mixed_cfg = None
-    _stack_scaler = None
+    _stack_scaler = stack_detector = None
     if config.vae_categorical_representation == "embedding":
         with log_phase("Phase 6a: VAE mixed-type view (embeddings)"):
             from src.preprocessing.mixed_view import (
@@ -2180,6 +2263,14 @@ def run_pipeline(config: PipelineConfig) -> dict:
     models.update(_fusion_entry(config, models, val_mask, logger, oot_mask))
     # VAE vs ECOD side by side on every run (user's choice, 2026-11-30); never changes the queue.
     _detector_comparison_phase(models, train_mask, val_mask, oot_mask, keys, schema, labels, logger)
+    # How a NEW frame reaches each detector on the scale it was trained on (sensitivity, 9.8 check).
+    scoring_context = _scoring_context(config, stack_detector, _stack_scaler, _vae_input_scaler,
+                                       iforest_view, vae_builder)
+    # Ledger 9.8: re-check the IF view and the VAE-vs-ECOD choice on THIS panel (planted anomalies).
+    _default_check_phase(config, dict(df=df, schema=schema, train_mask=train_mask, val_mask=val_mask,
+                                      preprocessor=fitted_preprocessor, feature_names=feature_names,
+                                      if_detector=if_detector, vae_detector=vae_detector,
+                                      scoring_context=scoring_context), logger)
     _fusion_rule_review(config, models, {"val": val_mask, "test": test_mask, "oot": oot_mask},
                         event_prepared, logger)
     # Headline "flagged for review" count for the report's hero figure --
@@ -2776,20 +2867,7 @@ def run_pipeline(config: PipelineConfig) -> dict:
                     train_mask=train_mask,
                     test_mask=test_mask,
                     labels=(labels if n_pos > 0 else None),
-                    stack_context=(
-                        {
-                            **({"detector": stack_detector, "scaler": _stack_scaler}
-                               if config.stack_iforest_into_vae else {}),
-                            # Parallel/fusion: the VAE was trained on standardised input.
-                            **_input_scaler_context(_vae_input_scaler),
-                            # Mixed VAE view: perturbed frames are re-encoded with the SAME vocabularies
-                            # (nulls -> MISSING, unseen levels -> UNKNOWN); only the score column is scaled.
-                            # IF re-derives its own numeric view from the perturbed frame.
-                            "iforest_view": iforest_view,
-                            **({"vae_view": vae_builder, "score_only_scaler": True}
-                               if vae_builder is not None else {}),
-                        } or None
-                    ),
+                    stack_context=scoring_context,
                     max_test_rows=config.sensitivity_max_test_rows,
                     combination_top_k=config.sensitivity_combination_top_k,
                     random_subsets_per_level=config.sensitivity_random_subsets_per_level,
@@ -3224,6 +3302,11 @@ def build_arg_parser() -> argparse.ArgumentParser:
                         help="Isolation Forest numeric scale: 'untransformed' (default; imputed "
                              "source values) or 'shared' (the VAE's --numeric-transform output). "
                              "Each run logs a tail-compression diagnostic to re-check this choice.")
+    parser.add_argument("--no-default-check", dest="run_default_check", action="store_false",
+                        default=True,
+                        help="Skip the per-run planted-anomaly re-check of defaults (ledger 9.8).")
+    parser.add_argument("--default-check-plantings", type=int, default=10,
+                        help="Independent plantings for the default re-check (default 10).")
     parser.add_argument("--categorical-encoding", default="onehot",
                         help="Categorical encoding for preprocessing (default 'onehot').")
     parser.add_argument("--rare-min-frequency", type=float, default=0.001,
@@ -3656,6 +3739,8 @@ def config_from_args(args: argparse.Namespace) -> PipelineConfig:
         seed=args.seed,
         numeric_transform=args.numeric_transform,
         iforest_numeric_view=args.iforest_numeric_view,
+        run_default_check=args.run_default_check,
+        default_check_plantings=args.default_check_plantings,
         categorical_encoding=args.categorical_encoding,
         rare_min_frequency=args.rare_min_frequency,
         impute_numeric=("median" if args.no_zero_impute else "zero"),

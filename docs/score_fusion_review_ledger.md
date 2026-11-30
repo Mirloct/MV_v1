@@ -70,7 +70,7 @@ in the suite, CI re-proves each `done` row on every push.
 | 9.4 | Stats audit: chance level and naive baselines (STAT-003) | Random-queue recall matches simulation; ECOD and robust z pass known-answer tests | `test:tests/test_benchmark_stats.py::test_chance_recall_agrees_with_simulated_random_queues` | done |
 | 9.5 | Stats audit: drift alarm with a stated null (STAT-004) | Moderate shift alarms, collapse alarms, no-drift false-alarm rate < 0.5% | `test:tests/test_benchmark_stats.py::test_alarm_false_alarm_rate_under_no_drift_is_near_its_nominal_level` | done |
 | 9.6 | Stats audit: second-pass routes on fresh seeds (STAT-009) | Paired route table in the audit doc | `doc:docs/statistical_audit_2026-11-30.md::## 7\. Second-pass route rerun[\s\S]*Holm` | done |
-| 9.7 | Per-model IF transform confirmed on seeds 201–220 (STAT-006) | Benchmark JSON for seeds 201–220 with the option in place | `cmd:test -s docs/validation/2026-11-30_statistical_audit/score_fusion_benchmark_seeds201-220.json` | open |
+| 9.7 | Per-model IF transform confirmed on seeds 201–220 (STAT-006) | Benchmark JSON for seeds 201–220 with the option in place | `cmd:test -s docs/validation/2026-11-30_statistical_audit/score_fusion_benchmark_seeds201-220.json` | done — 2026-11-30, seeds 201–220: IF untransformed (if_robust) vs IF on Yeo-Johnson +0.247 all-types recall [95% CI +0.228, +0.267], 20/20 seeds, Holm p<0.001; default set in #12 |
 | 9.8 | Semi-synthetic re-check of defaults on each real-data run | Planted-anomaly check runs on the real validation block and reports per-arm recall | `cmd:test -s artifacts/real_data_default_check.json` | open |
 
 Resume point: rows U.x (user reviews).

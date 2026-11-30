@@ -131,3 +131,18 @@ def test_direct_pipeline_failure_releases_context_and_allows_retry(tmp_path, mon
         active = obs.current_run()
         if active is not None:
             obs.end_run(active, "cancelled")
+
+
+def test_run_pipeline_keeps_its_lock_and_failure_finalizer_decorators():
+    # Regression (2026-11-30): a helper inserted right above `def run_pipeline(` took
+    # both decorators with it; run_pipeline then ran unlocked and unfinalized.
+    import inspect
+
+    import main as pipeline
+
+    layers, fn = [], pipeline.run_pipeline
+    while hasattr(fn, "__wrapped__"):
+        layers.append(fn)
+        fn = fn.__wrapped__
+    assert len(layers) == 2, "run_pipeline must be wrapped by serialized_artifacts and _finalize_failed_pipeline"
+    assert fn.__name__ == "run_pipeline" and inspect.signature(fn).parameters.keys() == {"config"}

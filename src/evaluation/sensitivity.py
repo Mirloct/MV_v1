@@ -211,7 +211,8 @@ def _score_frame(frame: pd.DataFrame, preprocessor, feature_names: Sequence[str]
                  runtimes: dict[str, _ModelRuntime], stack_context: Optional[dict],
     eval_local_mask: np.ndarray) -> dict[str, np.ndarray]:
     X = preprocessor.transform(frame)
-    X_if = _iforest_matrix(X, feature_names)
+    if_view = (stack_context or {}).get("iforest_view")
+    X_if = if_view.transform(frame, X) if if_view is not None else _iforest_matrix(X, feature_names)
     vae_view = (stack_context or {}).get("vae_view")
     X_vae_base = vae_view.transform(frame, X) if vae_view is not None else X
     matrices = {"iforest": X_if, "vae": _stacked_matrix(X_vae_base, X_if, stack_context)}

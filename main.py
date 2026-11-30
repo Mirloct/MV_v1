@@ -1003,10 +1003,16 @@ def _oot_rows_by_score_desc(oot_mask: np.ndarray, scores: np.ndarray) -> np.ndar
     return oot_idx[np.argsort(-scores[oot_idx])]
 
 
-def _model_metrics(supervised, labels, scores, oot_mask, X, label_types=None) -> dict:
-    """Assemble supervised (OOT + overall) and unsupervised metrics into one dict.
+def _model_metrics(supervised, labels, scores, test_mask, X, label_types=None) -> dict:
+    """Assemble supervised (test block + in-sample) and unsupervised metrics into one dict.
 
-    When ``label_types`` is given, also attaches ``by_type`` / ``oot_by_type``
+    ``test_*`` keys are computed on the TEST block (``eval_mask``), which is
+    later than validation and earlier than the genuine OOT block; they were
+    historically named ``oot_*``, which described the wrong rows (review R-03).
+    ``in_sample_*`` keys use every row, training rows included, so they are
+    optimistic by construction and are kept only as a fit diagnostic.
+
+    When ``label_types`` is given, also attaches ``by_type`` / ``test_by_type``
     recall breakdowns: an aggregate PR-AUC cannot say *which* anomaly geometry
     a detector is blind to, and the four injected types call for different
     remedies.
@@ -1020,20 +1026,20 @@ def _model_metrics(supervised, labels, scores, oot_mask, X, label_types=None) ->
     metrics: dict = {}
     if supervised:
         with log_phase("evaluation.supervised_metrics"):
-            oot = supervised_metrics(labels[oot_mask], scores[oot_mask])
-            overall = supervised_metrics(labels, scores)
+            test = supervised_metrics(labels[test_mask], scores[test_mask])
+            in_sample = supervised_metrics(labels, scores)
         for k in (
             "roc_auc", "pr_auc", "best_f1", "mcc",
             "precision_at_10pct", "recall_at_10pct", "lift_at_10pct",
         ):
-            metrics[f"oot_{k}"] = oot.get(k)
-        metrics["overall_pr_auc"] = overall.get("pr_auc")
-        metrics["overall_roc_auc"] = overall.get("roc_auc")
+            metrics[f"test_{k}"] = test.get(k)
+        metrics["in_sample_pr_auc"] = in_sample.get("pr_auc")
+        metrics["in_sample_roc_auc"] = in_sample.get("roc_auc")
         if label_types is not None:
             with log_phase("evaluation.metrics_by_anomaly_type"):
                 metrics["by_type"] = metrics_by_anomaly_type(labels, label_types, scores)
-                metrics["oot_by_type"] = metrics_by_anomaly_type(
-                    labels[oot_mask], np.asarray(label_types)[oot_mask], scores[oot_mask]
+                metrics["test_by_type"] = metrics_by_anomaly_type(
+                    labels[test_mask], np.asarray(label_types)[test_mask], scores[test_mask]
                 )
     with log_phase("evaluation.unsupervised_metrics"):
         unsup = unsupervised_metrics(X, scores)
@@ -1163,6 +1169,36 @@ def _scoring_context(config, stack_detector, stack_scaler, vae_input_scaler, ifo
     }
 
 
+def _transform_diagnostics_phase(df, train_mask, schema, config, figures, logger) -> None:
+    """Per-feature transform recommendation and before/after plots, from TRAIN rows only.
+
+    Both the recommendation and the plots read ``df[train_mask]`` (review
+    R-12: the plots used the full panel, so the figure justifying a transform
+    showed validation, test and OOT rows the transform never saw). Evidence,
+    not load-bearing: a failure is logged and the run continues.
+    """
+    from src.preprocessing import (
+        compute_transform_diagnostics,
+        plot_transform_diagnostics,
+        recommend_transform,
+    )
+
+    train_df = df[np.asarray(train_mask, dtype=bool)]
+    try:
+        diagnostics = compute_transform_diagnostics(train_df, schema, random_state=config.seed)
+        rec = recommend_transform(diagnostics)
+        logger.info(
+            "Transform recommendation (per feature, train rows only):\n%s",
+            rec.to_string(index=False) if len(rec) else "(none)",
+        )
+        # Static PNGs only, linked from model_documentation.md: one interactive
+        # chart per raw column would not scale to a 50+ column feature mart.
+        for p in plot_transform_diagnostics(train_df, schema, random_state=config.seed):
+            _add_fig(figures, f"Preprocessing diagnostics: {os.path.basename(p)}", p)
+    except Exception as exc:  # diagnostics are evidence, not load-bearing
+        logger.warning("Transform diagnostics/plots failed (%s); continuing.", exc)
+
+
 def _default_check_arms(config, ctx):
     """Arms fitted on TRAIN rows only; returns ``score_frame(frame) -> {arm: val-row scores}``."""
     from src.evaluation.default_check import build_panel
@@ -1195,10 +1231,15 @@ def _default_check_arms(config, ctx):
 
 
 def _default_check_phase(config, ctx, logger):
-    """Plant anomalies in a copy of the validation block; say whether each default should switch."""
+    """Plant anomalies in a copy of the validation block; say whether each default should switch.
+
+    Returns the check's result (``None`` when skipped or failed) so the report
+    can headline each model's planted-anomaly recall (review R-05).
+    """
     if not config.run_default_check:
         logger.info("Default re-check (ledger 9.8) skipped: --no-default-check.")
-        return
+        return None
+    result = None
     from src.evaluation.default_check import run_check, write_check
 
     with log_phase("Phase 7d: re-check defaults with planted anomalies"):
@@ -1226,6 +1267,7 @@ def _default_check_phase(config, ctx, logger):
             failure_action="Read the error above; the queue is unaffected (diagnostic only).",
             evidence=json_path or "src/evaluation/default_check.py",
         )
+    return result
 
 
 @serialized_artifacts
@@ -1521,7 +1563,7 @@ def run_pipeline(config: PipelineConfig) -> dict:
         oot_mask, oot_periods = split.oot_mask, split.oot_periods
         # Preprocessing may only learn from train; tuning may see train+val.
         in_mask = train_mask | val_mask     # everything the models may touch
-        # `eval_mask` feeds every "OOT ROC-AUC"/"OOT PR-AUC"/threshold-alert
+        # `eval_mask` feeds every `test_*` ROC-AUC/PR-AUC/threshold-alert
         # metric below -- historically named for this block ("test is read
         # exactly once, at the end") and kept on `test_mask` so those numbers
         # are unaffected by adding the separate `oot_mask` block above.
@@ -1550,35 +1592,9 @@ def run_pipeline(config: PipelineConfig) -> dict:
     # (Preprocessing runs before ground-truth labels because the labels are
     # joined onto the keys that preprocessing produces.)
     with log_phase("Phase 4: preprocessing + statistical justification"):
-        from src.preprocessing import (
-            compute_transform_diagnostics,
-            fit_transform_panel,
-            plot_transform_diagnostics,
-            recommend_transform,
-        )
+        from src.preprocessing import fit_transform_panel
 
-        try:
-            # Diagnostics are computed on the in-time rows only, for the same
-            # reason the transforms are fitted there: a recommendation informed
-            # by the OOT month is a recommendation informed by the future.
-            diagnostics = compute_transform_diagnostics(
-                df[train_mask], schema, random_state=config.seed
-            )
-            rec = recommend_transform(diagnostics)
-            logger.info(
-                "Transform recommendation (per feature):\n%s",
-                rec.to_string(index=False) if len(rec) else "(none)",
-            )
-            diag_paths = plot_transform_diagnostics(df, schema, random_state=config.seed)
-            for p in diag_paths:
-                _add_fig(figures, f"Preprocessing diagnostics: {os.path.basename(p)}", p)
-            # NOTE: deliberately not collected into chart_static for the HTML
-            # report -- one interactive chart per raw column does not scale to
-            # a real feature mart (50+ columns), and would saturate the page.
-            # The static PNGs above are still written and are linked (not
-            # embedded) from model_documentation.md.
-        except Exception as exc:  # diagnostics are evidence, not load-bearing
-            logger.warning("Transform diagnostics/plots failed (%s); continuing.", exc)
+        _transform_diagnostics_phase(df, train_mask, schema, config, figures, logger)
 
         # `fit_mask` fits the estimated stage (imputers, scalers, encoders, the
         # "auto" per-column choice) on in-time rows only, while the causal panel
@@ -2133,6 +2149,9 @@ def run_pipeline(config: PipelineConfig) -> dict:
                     early_stopping_min_delta=config.vae_tuning_early_stopping["min_delta"],
                     early_stopping_min_trials=config.vae_tuning_early_stopping["min_trials"],
                     feature_names=vae_feature_names,
+                    # Review R-04: the tuned VAE ships only if it beats this default
+                    # by > 1 paired SE on the validation months; the gain is logged.
+                    reference_params=config.vae_params,
                     **_vae_kwargs,
                 )
                 vae_detector = VAEDetector.load(VAE_MODEL, expect_architecture=_vae_arch,
@@ -2267,7 +2286,7 @@ def run_pipeline(config: PipelineConfig) -> dict:
     scoring_context = _scoring_context(config, stack_detector, _stack_scaler, _vae_input_scaler,
                                        iforest_view, vae_builder)
     # Ledger 9.8: re-check the IF view and the VAE-vs-ECOD choice on THIS panel (planted anomalies).
-    _default_check_phase(config, dict(df=df, schema=schema, train_mask=train_mask, val_mask=val_mask,
+    default_check_result = _default_check_phase(config, dict(df=df, schema=schema, train_mask=train_mask, val_mask=val_mask,
                                       preprocessor=fitted_preprocessor, feature_names=feature_names,
                                       if_detector=if_detector, vae_detector=vae_detector,
                                       scoring_context=scoring_context), logger)
@@ -2299,10 +2318,10 @@ def run_pipeline(config: PipelineConfig) -> dict:
                 model_specs[name]["latent_health"] = model_latent_diagnostics[name]
             # Headline KPIs for the console dashboard, published the moment
             # each model's evaluation finishes rather than only at the end.
-            if supervised and metrics.get("oot_roc_auc") is not None:
+            if supervised and metrics.get("test_roc_auc") is not None:
                 console_ui.set_stat(
-                    f"{name} ROC-AUC / PR-AUC (OOT)",
-                    f"{metrics['oot_roc_auc']:.3f} / {metrics.get('oot_pr_auc', float('nan')):.3f}",
+                    f"{name} ROC-AUC / PR-AUC (test)",
+                    f"{metrics['test_roc_auc']:.3f} / {metrics.get('test_pr_auc', float('nan')):.3f}",
                 )
             else:
                 sil, ch = metrics.get("unsup_silhouette"), metrics.get("unsup_calinski_harabasz")
@@ -2341,11 +2360,11 @@ def run_pipeline(config: PipelineConfig) -> dict:
                 "supervised": bool(supervised),
             }
 
-            oot_by_type = metrics.get("oot_by_type") or {}
-            for type_name in sorted(k for k in oot_by_type if k != "__overall__"):
-                block = oot_by_type[type_name]
+            test_by_type = metrics.get("test_by_type") or {}
+            for type_name in sorted(k for k in test_by_type if k != "__overall__"):
+                block = test_by_type[type_name]
                 logger.info(
-                    "[%s] OOT recall by type -- %-11s n_pos=%3d  recall@1%%=%.3f  "
+                    "[%s] Test-block recall by type -- %-11s n_pos=%3d  recall@1%%=%.3f  "
                     "recall@5%%=%.3f  recall@10%%=%.3f  mean_pctile=%.3f",
                     name, type_name, int(block["n_positive"]),
                     block["recall_at_1pct"], block["recall_at_5pct"],
@@ -2842,6 +2861,12 @@ def run_pipeline(config: PipelineConfig) -> dict:
                     "will be omitted. Review the auto-install result and vendored "
                     "suite path in execution.log.", exc,
                 )
+
+    # Review R-05: the unsupervised headline is refit stability + planted recall,
+    # never silhouette / CH / jitter stability (shown apart as shape diagnostics).
+    from src.evaluation.validity_headline import attach_validity
+    attach_validity(model_specs, (diagnostic_suite_result or {}).get("stability"),
+                    default_check_result, config.iforest_numeric_view)
 
     # -- Phase 9d: post-training sensitivity and data-quality stress test --- #
     # Reuses the fitted preprocessor and fitted detectors. Labels are allowed

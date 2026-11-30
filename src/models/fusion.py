@@ -1,0 +1,180 @@
+"""Score-level fusion of the Isolation Forest and the VAE.
+
+Why score fusion and not feature stacking
+-----------------------------------------
+Stacking appends the forest's score to the VAE's input. The VAE's anomaly
+score is a reconstruction error summed over every column, so a row the forest
+finds extremely isolated contributes one unusual value out of ~130: the
+forest's *ranking* does not survive (measured: PR-AUC -12%, top-50 overlap with
+the forest unchanged; ``docs/leakage_free_pipeline.md``, appendix).
+Score-level combination keeps each detector's ranking intact and combines the
+rankings (Aggarwal & Sathe 2017, *Outlier Ensembles*, ch. 5; Zimek, Campello &
+Sander 2014, SIGKDD Explorations; Kriegel, Kröger, Schubert & Zimek 2011,
+*Interpreting and unifying outlier scores*).
+
+Common scale
+------------
+Raw scores are not comparable (path length vs reconstruction error, different
+tails). Each model's score is mapped to its **empirical CDF on the validation
+rows** -- a tail probability ``p`` in (0, 1) that answers "what share of
+validation rows score below this one". Validation is the block the thresholds
+are already calibrated on; no label, test or OOT row enters the scale. Scores
+beyond the validation range get an exponential tail so ``p`` stays strictly
+inside (0, 1) and strictly monotone (no ties among the most extreme rows,
+which are exactly the ones the queue is made of).
+
+Rules (chosen by ``tools/score_fusion_benchmark.py``; see docs/score_fusion.md)
+* ``mean``   -- ``(p_if + p_vae) / 2``: consensus; a row needs both models.
+* ``max``    -- ``max(p_if, p_vae)``: union; either model alone can queue a row.
+* ``fisher`` -- ``-log(1 - p_if) - log(1 - p_vae)``: Fisher's combination of
+  tail probabilities; a very extreme score from one model counts more than in
+  the mean, while agreement still adds up.
+"""
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass, field
+from typing import Mapping, Sequence
+
+import numpy as np
+
+__all__ = ["FUSION_RULES", "FusionError", "FusedScorer", "ScoreCalibrator", "fuse_detectors", "fuse_scores",
+           "round_robin_order"]
+
+FUSION_RULES = ("mean", "max", "fisher")
+_MIN_REFERENCE = 50
+
+
+class FusionError(ValueError):
+    """Fusion inputs are unusable (message names the model and the fix)."""
+
+
+def _tail_scale(ref: np.ndarray, upper: bool) -> float:
+    """Spread of the outer 1% of the reference, with fallbacks so it is never 0."""
+    q_hi, q_lo = (np.percentile(ref, [100.0, 99.0]) if upper else np.percentile(ref, [1.0, 0.0]))
+    for value in (q_hi - q_lo, float(np.subtract(*np.percentile(ref, [75, 25]))), float(np.std(ref))):
+        if value > 1e-12:
+            return float(value)
+    return 1.0
+
+
+@dataclass
+class _Reference:
+    sorted_scores: np.ndarray
+    upper_scale: float
+    lower_scale: float
+
+    def cdf(self, s: np.ndarray) -> np.ndarray:
+        ref, n = self.sorted_scores, len(self.sorted_scores)
+        below = np.searchsorted(ref, s, side="left")
+        at_or_below = np.searchsorted(ref, s, side="right")
+        p = (below + 0.5 * (at_or_below - below) + 0.5) / (n + 1.0)   # mid-rank, in (0, 1)
+        hi, lo = s > ref[-1], s < ref[0]
+        p[hi] = 1.0 - np.exp(-(s[hi] - ref[-1]) / self.upper_scale) / (n + 1.0)
+        p[lo] = np.exp(-(ref[0] - s[lo]) / self.lower_scale) / (n + 1.0)
+        return p
+
+
+@dataclass
+class ScoreCalibrator:
+    """Per-model empirical CDF fitted on reference (validation) scores."""
+
+    references: dict = field(default_factory=dict)
+
+    @classmethod
+    def fit(cls, reference_scores: Mapping[str, Sequence[float]]) -> "ScoreCalibrator":
+        refs = {}
+        for name, raw in reference_scores.items():
+            arr = np.asarray(raw, dtype=float)
+            arr = arr[np.isfinite(arr)]
+            if arr.size < _MIN_REFERENCE:
+                raise FusionError(f"[{name}] only {arr.size} finite reference scores; need >= {_MIN_REFERENCE} "
+                                  "validation rows to build a calibrated scale")
+            refs[name] = _Reference(np.sort(arr), _tail_scale(arr, True), _tail_scale(arr, False))
+        if len(refs) < 2:
+            raise FusionError(f"fusion needs two models, got {sorted(refs)}")
+        return cls(refs)
+
+    def transform(self, scores: Mapping[str, Sequence[float]]) -> dict:
+        out = {}
+        for name, raw in scores.items():
+            if name not in self.references:
+                raise FusionError(f"no calibration for model {name!r}; calibrated: {sorted(self.references)}")
+            arr = np.asarray(raw, dtype=float)
+            if not np.isfinite(arr).all():
+                raise FusionError(f"[{name}] {int((~np.isfinite(arr)).sum())} non-finite scores; fusion would "
+                                  "silently rank them -- fix the detector output first")
+            out[name] = self.references[name].cdf(arr)
+        return out
+
+    def summary(self) -> dict:
+        return {n: {"n_reference": int(r.sorted_scores.size), "reference_min": float(r.sorted_scores[0]),
+                    "reference_max": float(r.sorted_scores[-1]), "upper_tail_scale": r.upper_scale}
+                for n, r in self.references.items()}
+
+    def to_json(self) -> str:
+        return json.dumps(self.summary(), indent=2)
+
+
+def fuse_scores(probabilities: Mapping[str, np.ndarray], rule: str) -> np.ndarray:
+    """Combine calibrated tail probabilities with ``rule`` (higher = more anomalous)."""
+    if rule not in FUSION_RULES:
+        raise FusionError(f"unknown fusion rule {rule!r}; choose from {FUSION_RULES}")
+    P = np.vstack([np.asarray(v, dtype=float) for v in probabilities.values()])
+    if P.shape[0] < 2:
+        raise FusionError("fusion needs at least two models")
+    if rule == "mean":
+        return P.mean(axis=0)
+    if rule == "max":
+        return P.max(axis=0)
+    return -np.log1p(-np.clip(P, 0.0, 1.0 - 1e-15)).sum(axis=0)
+
+
+def round_robin_order(*queues: Sequence) -> list:
+    """Interleave ranked queues (first of each, then second of each, ...), dropping repeats."""
+    seen, out = set(), []
+    for tier in range(max((len(q) for q in queues), default=0)):
+        for q in queues:
+            if tier < len(q) and q[tier] not in seen:
+                seen.add(q[tier])
+                out.append(q[tier])
+    return out
+
+
+@dataclass
+class FusedScorer:
+    """The fused 'model' the pipeline ships: both detectors, their calibration, the rule.
+
+    Holds references (not copies) so per-row explanations can ask the detector
+    that drove each row (``driver``: the model with the larger tail probability).
+    """
+
+    rule: str
+    calibrator: ScoreCalibrator
+    probabilities: dict
+    detectors: dict
+    matrices: dict
+    feature_names: dict
+    layout: None = None   # read by main._metric_matrix; the fused view is numeric
+
+    def driver(self) -> np.ndarray:
+        """Per row, the name of the model whose calibrated tail probability is larger."""
+        names = list(self.probabilities)
+        P = np.vstack([self.probabilities[n] for n in names])
+        return np.asarray(names, dtype=object)[np.argmax(P, axis=0)]
+
+    def params(self) -> dict:
+        return {"rule": self.rule, "calibration": "empirical CDF on validation rows",
+                "references": self.calibrator.summary()}
+
+
+def fuse_detectors(rule: str, scores: Mapping[str, np.ndarray], reference_mask: np.ndarray,
+                   detectors: Mapping, matrices: Mapping, feature_names: Mapping) -> tuple:
+    """Calibrate each model on ``reference_mask`` rows, fuse with ``rule``; returns ``(fused, FusedScorer)``."""
+    mask = np.asarray(reference_mask, dtype=bool)
+    if not mask.any():
+        raise FusionError("empty reference (validation) block: cannot calibrate the fused scale")
+    cal = ScoreCalibrator.fit({n: np.asarray(s, dtype=float)[mask] for n, s in scores.items()})
+    probs = cal.transform(scores)
+    fused = fuse_scores(probs, rule)
+    return fused, FusedScorer(rule, cal, probs, dict(detectors), dict(matrices), dict(feature_names))

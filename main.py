@@ -240,7 +240,7 @@ class PipelineConfig:
     # Mutually exclusive with stacking. None = automatic: on unless stacking
     # was asked for. See src/models/fusion.py.
     score_fusion: Optional[bool] = None
-    fusion_rule: str = "mean"
+    fusion_rule: str = "cauchy"
     # Standardise the VAE's one-hot input on the train rows when not stacking.
     # Stacking always did this implicitly (build_stacked_matrix rescales every
     # column); measured to be what made the stacked VAE beat the parallel one.
@@ -863,6 +863,45 @@ def _fusion_entry(config, models: dict, val_mask, logger, oot_mask=None) -> dict
         if oot_mask is not None:
             params["oot_share_above_val_p95"] = _fusion_drift_alarm(scorer, oot_mask, logger)
     return {"fusion": (scorer, fused, params, models["iforest"][3], models["iforest"][4])}
+
+
+def _review_labels(event_prepared) -> tuple:
+    """Reviewed labels for the rule recheck: only when gate 4.5 authorises them."""
+    if not event_prepared or event_prepared.get("status") != "loaded":
+        return None, "esta corrida no tiene etiquetas revisadas (ver Phase 5b / compuerta 4.5)"
+    gate = event_prepared["gate"]
+    if not gate.get("supervised_challengers_allowed"):
+        return None, f"la compuerta 4.5 en nivel {gate.get('level')!r} no autoriza usar etiquetas"
+    return event_prepared["labels"], "la compuerta 4.5 autoriza las etiquetas"
+
+
+def _fusion_rule_review(config, models: dict, masks: dict, event_prepared, logger) -> Optional[dict]:
+    """Re-check the configured fusion rule on this run's data (src/models/fusion_review.py).
+
+    Writes ``fusion_rule_review.{json,md}``. It never switches the rule: a
+    recommendation to change is logged as a WARNING, with its evidence, for a
+    person to act on. Non-blocking, because the queue was already produced with
+    the configured rule.
+    """
+    if "fusion" not in models:
+        return None
+    from src.models.fusion_review import review_fusion_rule, write_review
+
+    try:
+        labels, note = _review_labels(event_prepared)
+        review = review_fusion_rule(models["fusion"][0].surprisals, config.fusion_rule,
+                                    val_mask=masks["val"], eval_mask=masks["test"] | masks["oot"],
+                                    oot_mask=masks["oot"], labels=labels, labels_note=note)
+        paths = write_review(review, REPORTS_DIR)
+    except Exception as exc:  # noqa: BLE001 - diagnostic only; the queue is already built
+        logger.warning("[fusion] rule recheck failed (%s); the fused queue is unaffected.", exc)
+        return None
+    rec = review["recommendation"]
+    log = logger.warning if rec["action"] != "keep" else logger.info
+    log("[fusion] rule recheck on this run's data: %s -> %s (%s evidence): %s. See %s",
+        rec["action"], rec["recommended"], rec["evidence"], rec["why"], paths["markdown"])
+    models["fusion"][2]["rule_review"] = {**rec, "report": paths["markdown"]}
+    return review
 
 
 def _metric_matrix(detector, X_model):
@@ -2037,6 +2076,8 @@ def run_pipeline(config: PipelineConfig) -> dict:
     }
     # Score fusion (default): a third, shipped "model" built from the two scores.
     models.update(_fusion_entry(config, models, val_mask, logger, oot_mask))
+    _fusion_rule_review(config, models, {"val": val_mask, "test": test_mask, "oot": oot_mask},
+                        event_prepared, logger)
     # Headline "flagged for review" count for the report's hero figure --
     # deliberately NOT the ground-truth positive count (`n_pos` above): that
     # answers "how many are truly anomalous," which is unknowable on real,
@@ -3147,10 +3188,13 @@ def build_arg_parser() -> argparse.ArgumentParser:
                         help="Ship one queue from the fused IF+VAE score (default unless "
                              "--stack-iforest-into-vae). --no-score-fusion with no stacking "
                              "ships one queue per detector (parallel).")
-    parser.add_argument("--fusion-rule", choices=["mean", "max", "fisher"], default="mean",
-                        help="How calibrated scores are combined: mean = both models must agree "
-                             "(default, best in the benchmark); max = either model alone; "
-                             "fisher = in between.")
+    parser.add_argument("--fusion-rule", choices=["mean", "max", "fisher", "cauchy"], default="cauchy",
+                        help="How calibrated scores are combined: cauchy (default) = Cauchy combination, "
+                             "the only rule whose fused tail stays calibrated when the detectors are "
+                             "correlated, best fusion rule on 11 public datasets; mean = both models "
+                             "must agree (best on the synthetic panel); max = either model alone; "
+                             "fisher = in between. Every run re-checks the rule on its own data "
+                             "(fusion_rule_review.md) and recommends a change when the data disagree.")
     parser.add_argument("--vae-standardize-input", action=argparse.BooleanOptionalAction, default=True,
                         help="Standardise the VAE's one-hot input on the train rows when not "
                              "stacking (default on; stacking always did this).")

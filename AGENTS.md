@@ -84,7 +84,7 @@ scientifically correct. For every feature and every modelling decision:
    context and the reason; it never switches silently. Record the default, the
    check and its outcome per run, so a later reader can see why the choice stood
    or changed.
-   Reference pattern (lands with PR #8): `src/models/fusion_review.py`, hook
+   Reference pattern: `src/models/fusion_review.py`, hook
    `main._fusion_rule_review`, per-run `fusion_rule_review.{json,md}` in the reports
    dir, tests `tests/test_fusion_review.py`, docs `docs/score_fusion.md` ("Default
    rule and the per-run recheck").

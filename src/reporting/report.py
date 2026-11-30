@@ -41,6 +41,7 @@ from __future__ import annotations
 import base64
 import html
 import os
+import re
 import textwrap
 from datetime import datetime
 from typing import Iterable, Optional, Sequence
@@ -117,8 +118,8 @@ _MODEL_TITLES = {
             "reconstrucción"),
     "fusion": ("Fusión de puntajes (IF + VAE)",
                "Cola entregada - cada puntaje se calibra con su distribución en "
-               "validación y se combinan; el puntaje es la sorpresa -ln(cola), "
-               "p. ej. 4.6 = 1% superior"),
+               "validación y se combinan en escala de sorpresa -ln(cola); sirve "
+               "para ordenar, y el umbral de alerta se calibra en validación"),
 }
 
 
@@ -844,7 +845,7 @@ p { color: var(--text-secondary); }
   font-size: .7rem; text-transform: uppercase; letter-spacing: .06em;
   color: var(--text-muted); font-weight: 650; margin: 1.35rem 0 .45rem;
 }
-.tile-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+.tile-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(160px, 100%), 1fr));
   gap: .75rem; margin: 0 0 1.1rem; }
 .tile {
   background: var(--surface-1); border: 1px solid var(--border); border-radius: 10px;
@@ -872,12 +873,13 @@ p { color: var(--text-secondary); }
 .chip.serious { color: var(--serious); background: var(--serious-bg); }
 
 /* -- model cards ------------------------------------------------------------*/
-.model-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr));
+.model-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr));
   gap: 1rem; }
 .model-card { border-top: 4px solid var(--accent, var(--series-1)); }
 .model-card h3.model-name { color: var(--text-primary); font-size: 1.05rem; margin: 0 0 .1rem; }
 .model-card .subtitle { font-size: .82rem; color: var(--text-muted); margin: 0 0 .8rem; }
 .two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 0 1.2rem; }
+.two-col > *, .model-grid > * { min-width: 0; }
 @media (max-width: 640px) { .two-col { grid-template-columns: 1fr; } }
 details.metrics-more summary {
   cursor: pointer; color: var(--series-1); font-size: .85rem; font-weight: 500;
@@ -915,7 +917,7 @@ details.fig-group summary::-webkit-details-marker { display: none; }
 details.fig-group summary .count { color: var(--text-muted); font-weight: 400; font-size: .8rem; }
 details.fig-group summary::after { content: '+'; color: var(--text-muted); font-size: 1.1rem; }
 details.fig-group[open] summary::after { content: '\\2212'; }
-.fig-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+.fig-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr));
   gap: 1rem; padding: 0 1rem 1rem; }
 figure.fig-item { margin: 0; }
 figure.fig-item figcaption { font-size: .82rem; color: var(--text-secondary);
@@ -944,7 +946,7 @@ figure.chart:last-child { margin-bottom: 0; }
 /* Two-up grid for the small diagnostic histograms. `minmax(0, 1fr)` rather
    than `1fr`: a grid child defaults to min-content width, which lets a wide
    Plotly SVG push the row into horizontal scroll instead of shrinking. */
-.chart-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+.chart-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr));
   gap: 1rem 1.25rem; padding: 0 1rem 1rem; }
 .chart-grid > figure.chart { margin: 0; min-width: 0; }
 @media (max-width: 700px) { .chart-grid { grid-template-columns: minmax(0, 1fr); } }
@@ -1851,6 +1853,24 @@ def _incidents_section_html(context: dict) -> str:
     )
 
 
+def _prune_jump_nav(document: str) -> str:
+    """Drop jump-nav links whose section did not render on this run.
+
+    Optional chapters (cross diagnostics, interpretation, sensitivity) are
+    skipped by flags such as ``--no-suite``; their nav links then scrolled
+    nowhere. Found by the live Playwright walk of a ``--no-suite`` run."""
+    nav = re.search(r"<nav class='jump'>(.*?)</nav>", document, flags=re.S)
+    if nav is None:
+        return document
+    present = set(re.findall(r"""\bid=['"]([^'"]+)['"]""", document))
+    links = re.findall(r"<a href='#([^']+)'>[^<]*</a>", nav.group(1))
+    kept = "".join(m.group(0) for m in re.finditer(r"<a href='#([^']+)'>[^<]*</a>", nav.group(1))
+                   if m.group(1) in present)
+    if len(links) == kept.count("<a "):
+        return document
+    return document[:nav.start(1)] + kept + document[nav.end(1):]
+
+
 def _build_html(context: dict, log, out_dir: str = paths.REPORTS_DIR) -> str:
     title = context.get("title", "Reporte de Detección de Anomalías")
     generated_at = context.get("generated_at", "")
@@ -1993,7 +2013,7 @@ def _build_html(context: dict, log, out_dir: str = paths.REPORTS_DIR) -> str:
     from src.reporting.diagnostic_section import DIAGNOSTIC_JS
     parts.append(f"<script>{DIAGNOSTIC_JS}</script>")
     parts.append("</body></html>")
-    return "\n".join(parts)
+    return _prune_jump_nav("\n".join(parts))
 
 
 # --------------------------------------------------------------------------- #

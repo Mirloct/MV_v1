@@ -1,7 +1,7 @@
 # Score fusion of Isolation Forest and VAE (default since 2026-11-30)
 
 **Status:** default. `--score-fusion` (auto: on whenever stacking is off),
-`--fusion-rule {mean,max,fisher}` (default `mean`), `--vae-standardize-input`
+`--fusion-rule {mean,max,fisher,cauchy}` (default `cauchy` since the real-data review; `mean` before), `--vae-standardize-input`
 (default on). `--stack-iforest-into-vae` restores the old arrangement and turns
 fusion off; the two are mutually exclusive and the pipeline refuses both at
 once with a `ValueError`.
@@ -60,14 +60,22 @@ default-on switch, and fusion uses the standardised VAE.
    above the validation maximum `1 − p` underflows to 0 in float64 once a
    score is ~37 tail scales out, so with `p` the most extreme rows tied at
    1.0 (measured: all four test outliers tied with a bimodal reference). The
-   fused score is a surprisal too.
-   * `mean` (default): `−ln(mean(1 − p))`, same order as the average of the
+   fused score is on the same log scale, but only `cauchy` keeps its tail
+   meaning (see "Is the fused scale calibrated?" below). For the other rules
+   it orders rows, and the alert threshold, calibrated on validation, gives it
+   meaning.
+   * `mean` (default until the real-data review): `−ln(mean(1 − p))`, same order as the average of the
      calibrated probabilities. Rewards rows both detectors find unusual; a row
      is ranked by its *weaker* detector, so one model alone cannot lift it.
    * `max`: `max(z)`, same order as the larger probability. Lets either
      detector alone put a row on top.
    * `fisher`: `Σ z = Σ −ln(1 − p)`. Behaves like `max` at the extreme tail and
      like `mean` elsewhere.
+   * `cauchy` (default): Cauchy combination test (Liu & Xie 2020) on the tail p-values
+     `q = 1 − p`: `T = mean(cot(π q))`, fused `q = ½ − arctan(T)/π`. Like
+     `fisher` it lets one extreme detector dominate, but its tail stays
+     calibrated however correlated the detectors are. Computed in log space
+     beyond z = 30, so it never overflows or ties.
 4. **Downstream is unchanged.** The fused score goes through the same POT
    threshold on validation, the same entity-deduplicated OOT P95 queue
    (`oot_p95_fusion.xlsx`), Phase 8d pattern dominance, agent triage evidence
@@ -81,6 +89,28 @@ non-finite scores and uncalibrated models, with a `FusionError` that names the
 cause. The run log reports the split of rows by driving model
 (e.g. `rows driven by {'vae': 0.553, 'iforest': 0.447}`), so a fusion that has
 quietly become one detector is visible.
+
+## Is the fused scale calibrated?
+
+Each detector's surprisal is calibrated on validation by construction (it is a
+conformal p-value; Bates et al. 2023). The fused score is a different statistic,
+and earlier versions of this page and the report said "4.6 = 1% tail" for it.
+That claim is false for three of the rules. Measured on 400,000 null rows with
+uniform tail p-values at a given correlation between the two detectors
+(`tests/test_score_fusion.py`):
+
+| Rule | Share above 4.6, ρ = 0 | ρ = 0.5 | ρ = 0.9 | Reading |
+|---|---|---|---|---|
+| mean | 0.02% | 0.21% | 0.72% | conservative; depends on ρ |
+| max | 2.0% | 1.9% | 1.4% | about 2× too many |
+| fisher | 5.6% | 8.0% | 9.6% | assumes independent detectors, which IF and VAE are not |
+| **cauchy** | **1.02%** | **1.07%** | **1.05%** | calibrated at any ρ (ρ = 0.99: 1.01%) |
+
+Nothing downstream relied on the absolute value: the POT threshold and the
+P95 cutoff are both computed from the fused scores of the validation rows.
+The wording is fixed in the report and the docstrings. If a fused score has
+to be read as a tail probability (for example "flag below 1 in 1,000"), use
+`--fusion-rule cauchy`.
 
 ## Contracts (inputs, outputs, types)
 
@@ -165,6 +195,115 @@ of the forest-alone P95 queue that the arm's queue also contains.
 
 Reproduce: `python tools/score_fusion_benchmark.py --seeds 10 --n-individuals 2000 --out <dir>`.
 
+**Confirmatory run (statistical audit, `docs/statistical_audit_2026-11-30.md`).**
+The table above chose the default from about 11 arms on the same 10 seeds it
+reports, with no intervals. The audit reran the panel benchmark on 20 fresh
+seeds (101–120), with paired intervals and Holm correction across arms:
+
+* Fusion (mean, standardised VAE) **does beat the stacked VAE**: +0.066 macro
+  recall [+0.048, +0.083], 19 of 20 seeds. That claim holds.
+* Fusion **does not beat the forest alone**: recall −0.018 [−0.049, +0.014],
+  and entity-level PR-AUC is worse, −0.035 [−0.060, −0.010] (Holm p = 0.03).
+  This agrees with the public-data result below.
+* Contextual and local recall are **at chance for every arm**, so the
+  per-type differences in those columns are noise.
+
+## Measured on real public data (ADBench Classical, 11 datasets × 3 seeds)
+
+The synthetic panel plants its own anomaly types, so this section checks
+fusion on labelled data nobody designed for it. `tools/public_dataset_benchmark.py`
+runs the repo's own `IsolationForestDetector` and `VAEDetector` (default
+hyperparameters) on 11 ADBench "Classical" datasets: credit-card fraud (the
+Kaggle/ULB set, subsampled to 40k rows), mammography, Pima, annthyroid,
+satimage-2, shuttle, thyroid, vowels, Wilt, breastw and cardio. The protocol is
+an unsupervised, contaminated, stratified 60/20/20 split, with calibration on
+validation and metrics on test only. Raw results:
+`docs/validation/2026-11-30_score_fusion/public_dataset_benchmark.json`.
+
+| Arm | PR-AUC | ROC-AUC | P@n | Recall top 5% | Avg rank (PR-AUC) |
+|---|---|---|---|---|---|
+| **Isolation Forest alone** | **0.494** | **0.847** | **0.488** | **0.413** | **1.61** |
+| VAE alone | 0.277 | 0.741 | 0.287 | 0.236 | 5.64 |
+| fusion `mean` (current default) | 0.349 | 0.807 | 0.341 | 0.313 | 4.24 |
+| fusion `max` | 0.416 | 0.832 | 0.417 | 0.369 | 2.91 |
+| fusion `fisher` | 0.389 | 0.823 | 0.384 | 0.351 | 3.36 |
+| fusion `cauchy` | 0.410 | 0.821 | 0.407 | 0.367 | 3.24 |
+
+Paired over 33 dataset × seed pairs (Wilcoxon signed-rank, Holm-adjusted over 8
+comparisons per metric):
+
+* **Every fusion rule loses to the forest alone** on all four metrics (PR-AUC:
+  4 wins and 29 losses for each rule, Holm p ≤ 2e-5). **Every fusion rule beats
+  the VAE alone** (PR-AUC 30–32 wins of 33, Holm p < 1e-4).
+* **`mean` is the worst fusion rule here.** It needs both detectors to agree, so
+  a weak detector pulls every row down. `cauchy` beats `mean` on PR-AUC (22
+  wins, 11 losses, p = 3e-4), P@n (p = 0.001) and recall in the top 5%
+  (p = 6e-4). The ROC-AUC difference is not significant (p = 0.09).
+* **Why:** on these datasets the default VAE is much weaker than the forest
+  (shuttle 0.09 vs 0.98 PR-AUC, satimage-2 0.30 vs 0.88). Fusion averages a
+  strong signal with a weak one. Where the two are close (Pima, vowels,
+  breastw, fraud), fusion is within 0.02 of the forest and sometimes above it
+  (vowels).
+
+**What this does and does not show.** These are static tables, not person-month
+panels. They have no contextual or temporal anomalies, and the VAE ran with
+default settings instead of the Optuna-tuned ones `main.py` uses. So this does
+not overturn the panel benchmark. It does show that the fusion gain depends on
+both detectors being competent, and that `mean` is the most fragile rule when
+one is not. The panel benchmark's "fusion beats the forest by ~2 points" is
+therefore specific to that data generator. Before relying on fusion on a new
+panel, compare it with the forest alone on reviewed cases (gate 4.5).
+
+## Default rule and the per-run recheck
+
+**Decision (2026-11-30, Pablo):** the default rule is `cauchy`. The evidence:
+
+| Evidence | `mean` | `cauchy` | Verdict |
+|---|---|---|---|
+| Public data, PR-AUC (33 pairs) | 0.349 | 0.410 | cauchy, 22–11, p = 3e-4 |
+| Public data, recall in top 5% | 0.313 | 0.367 | cauchy, 17–3, p = 6e-4 |
+| Synthetic panel, recall at P95 (10 seeds) | 0.152 | 0.134 | mean, 7–3, p = 0.29 (not significant) |
+| Synthetic panel, OOT PR-AUC | 0.055 | 0.047 | mean, 7–3, p = 0.08 (not significant) |
+| Fused tail calibrated under correlation | no (0.02–0.7%) | yes (1.0–1.1%) | cauchy |
+
+The synthetic rerun reused the seeds the earlier arms were selected on, so it is
+exploratory, not confirmatory. The statistical audit (separate PR) runs fresh
+seeds. The benchmarks disagree, which is the reason for the recheck below: a
+fixed default cannot be right for every dataset.
+
+**Per-run recheck (`src/models/fusion_review.py`).** Every fusion run writes
+`fusion_rule_review.json` and `fusion_rule_review.md` and logs one line with
+the recommendation. It never changes the rule on its own. A person decides
+with the evidence in front of them.
+
+1. **Label-free, every run:** IF–VAE rank agreement on OOT; the share of
+   validation rows above 4.6 for each rule (about 1% means the scale is
+   calibrated on this data); each detector's OOT share above its own
+   validation P95 (drift); and how much of each detector's P95 queue every
+   rule keeps. These describe the data. They do not choose a rule, because
+   detectors agreeing is not detectors being right.
+2. **With reviewed labels that gate 4.5 authorises:** every rule and each
+   single detector is scored on the labelled test + OOT rows. These rows are
+   out of sample for both the detectors and the calibration. The primary
+   metric is AP, with recall at 5% capacity alongside. A change is recommended
+   only when (a) there are at least 20 independent positive episodes, and (b)
+   the best alternative's paired AP gain over the configured rule has a
+   Holm-adjusted entity-cluster bootstrap p-value below 0.05 and an interval
+   above zero (1,000 resamples of whole entities, because panel rows are not
+   independent). Each arm is also compared with a random queue of the same
+   capacity (AP = prevalence).
+3. **Possible outcomes:** `keep` (the reason is given), `switch_rule` to a
+   named rule, `disable_fusion` when one detector alone beats the fused queue
+   on this data, or `no_signal` when no arm beats a random queue. In that case
+   changing the rule cannot help, and the features, the labels or the
+   detectors need review. Any outcome other than `keep` is logged as a WARNING
+   with the AP of both arms and the interval.
+
+When real data arrives, read `fusion_rule_review.md` from the first run that
+has authorised labels. If it says `switch_rule` or `disable_fusion`, rerun
+with the recommended `--fusion-rule` or `--no-score-fusion`, and record the
+decision in the ledger.
+
 ## Trade-offs and limits (read before relying on this)
 
 * **Drift makes "driver" attributions wrong, so it is alarmed.** Simulated:
@@ -175,18 +314,22 @@ Reproduce: `python tools/score_fusion_benchmark.py --seeds 10 --n-individuals 20
   validation P95 (expected ~5%) and raises a WARNING above 15% naming the
   detector. Up to a +4 shift the queue stayed mixed (VAE drove 51–61%).
 
-* **The forest alone is close.** `if_only` reaches 0.131 recall and the same
-  PR-AUC as fusion (0.054 vs 0.055). Fusion's gain over the forest alone is
-  about +2 points of recall, driven by global anomalies. On real data with a
-  different mix the ordering could change; the parallel arrangement
-  (`--no-score-fusion`) is kept so both single-model queues remain available.
-* **`mean` and `fisher` are statistically tied** (0.152 vs 0.149, PR-AUC
-  equal). `mean` is the default because it is the simpler rule to explain;
-  `fisher` keeps more of the forest's queue (0.57 vs 0.45) if that matters to
-  the business.
-* **Contextual anomalies get slightly worse** with `mean` (0.033 vs 0.053
-  stacked). `max` and round robin hold them (0.068). Contextual recall is low
-  for every arm; it is not a reason to prefer stacking.
+* **The forest alone is not beaten.** The original 10-seed table showed a +2
+  point recall gain for fusion over `if_only`. The confirmatory fresh-seed run
+  does not reproduce it (−0.018 [−0.049, +0.014], with PR-AUC significantly
+  worse; `docs/statistical_audit_2026-11-30.md`), and on 11 public datasets the
+  forest alone wins on every metric. Fusion's case rests on keeping the VAE's
+  signal for anomaly kinds the forest misses, which neither benchmark shows
+  yet. That is why every run re-checks the rule (and fusion itself) on its
+  own labelled data, and why `--no-score-fusion` keeps both single-model
+  queues available.
+* **On the panel, `mean` and `fisher` are statistically tied** (0.152 vs
+  0.149, PR-AUC equal), and `cauchy` is not significantly different (0.134,
+  p = 0.29). On public data, `cauchy` beats `mean`. The default is `cauchy`;
+  see "Default rule and the per-run recheck".
+* **Contextual and local recall are at chance for every arm** (statistical
+  audit). The earlier "contextual gets slightly worse with `mean`" was noise
+  and is withdrawn.
 * **Local (own-history) anomalies stay near-invisible** for every arm
   (0.05–0.08). Fusion does not address R-11; within-entity features do.
 * **The forest's validation scores are in-sample; the VAE's are not.** The
@@ -265,3 +408,31 @@ applies (see `docs/state_machine_inventory.md`, "Patrones considerados").
 * Fisher, R. A. (1932). *Statistical Methods for Research Workers*, 4th ed.
   Combination of independent probabilities (`−2 Σ log p`), used here on the
   upper tail.
+* Liu, Y. & Xie, J. (2020). Cauchy combination test: a powerful test with
+  analytic p-value calculation under arbitrary dependency structures. *JASA*
+  115(529), 393–402. The `cauchy` rule. Its tail is calibrated when the
+  combined p-values are dependent, which IF and VAE always are.
+* Wilson, D. J. (2019). The harmonic mean p-value for combining dependent
+  tests. *PNAS* 116(4), 1195–1200. Alternative with the same goal. Not
+  added: it needs a multilevel correction for exact calibration with
+  few tests (here k = 2), and Cauchy is closed-form.
+* Vovk, V. & Wang, R. (2020). Combining p-values via averaging. *Biometrika*
+  107(4), 791–808. The arithmetic mean of p-values is valid only after a
+  factor of 2. It explains why `mean` is conservative in the table above.
+* Bates, S., Candès, E., Lei, L., Romano, Y. & Sesia, M. (2023). Testing for
+  outliers with conformal p-values. *Annals of Statistics* 51(1), 149–178.
+  The per-detector calibration is a conformal p-value. It is valid when the
+  validation rows are exchangeable with the scored rows. The forest's
+  in-sample validation scores break this slightly (see Trade-offs).
+* Zhao, Y., Nasrullah, Z. & Li, Z. (2019). PyOD: a Python toolbox for scalable
+  outlier detection. *JMLR* 20(96). Standard combination baselines (average,
+  maximisation, AOM, MOA). `mean` and `max` here are the first two, after
+  calibration instead of z-scoring.
+* Han, S., Hu, X., Huang, H., Jiang, M. & Zhao, Y. (2022). ADBench: anomaly
+  detection benchmark. *NeurIPS Datasets and Benchmarks*. No unsupervised
+  detector dominates across datasets, and Isolation Forest is a strong
+  baseline. Its "Classical" datasets are used in
+  `tools/public_dataset_benchmark.py`.
+* Demšar, J. (2006). Statistical comparisons of classifiers over multiple data
+  sets. *JMLR* 7, 1–30. Average ranks and paired Wilcoxon signed-rank tests
+  across datasets. This is the protocol of the public-data benchmark.

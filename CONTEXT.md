@@ -191,6 +191,16 @@ Produced by `src/data`, consumed by every downstream module:
   fallbacks below, so without the name hint it would not be inferred as
   `time_col` at all. Tests: `tests/test_schema_inference.py`. `time_col`/`entity_col` can be
   `None` for arbitrary inputs; callers must handle that.
+- **Declared keys and drift guard (2026-11-30)**: `data.time_column` /
+  `data.entity_column` in `configs/pipeline.yaml` declare the keys (exact name,
+  must exist, else `PanelKeyError`). Undeclared keys are inferred by tier: exact
+  name, then whole token (`entity_id` -> `id`), then substring; two candidates in
+  the same tier raise `AmbiguousPanelKeyError` naming both.
+  `assumptions.validate_key_plausibility` (called by `validate_panel`) stops on
+  null keys, a time key outside 1980-2100, an entity key whose median entity
+  spans < 2 periods, and warns on missing months (`schema.no_period_gaps`).
+  Numeric `yyyyMM` is parsed through text (pandas 4 epoch change). Tests:
+  `tests/test_source_drift_contracts.py`; review: `docs/architecture_review_2026-11-30.md`.
 - **Identification columns**: `data.identification_columns` (config file) /
   `--identification-columns` names panel columns that only identify a record
   (job title, name, internal ref, a segment column used elsewhere, ...) and

@@ -11,6 +11,24 @@ the later one says so, but earlier numbers are not deleted.
 
 ---
 
+## 2026-11-30 — Architecture review: panel keys under source drift; lint gate blind spots
+
+* **Drift probe.** One drift at a time injected into a valid 30x6 monthly panel,
+  run through `load_or_generate_panel` + `validate_panel`. Silent wrong outcomes
+  before the fix: a varying `grace_period_days` placed first became the time key;
+  `paid_amount` became the entity key (contains "id"); with the period renamed,
+  a day count parsed as 1970 was used as time; a per-row value as entity passed.
+  Misleading stops: null ids reported as duplicate keys; 3 malformed periods
+  reported as 240/240 unparseable. Full table: `docs/architecture_review_2026-11-30.md` §3.
+* **Fix.** Declared keys (`data.time_column`/`data.entity_column`), tiered name
+  inference with an ambiguity stop, `validate_key_plausibility`, best-format parse
+  count with examples, numeric `yyyyMM` parsed through text. 13 tests; two mutants
+  (old key rule, gate removed) fail 3 and 5 of them.
+* **Lint gate.** `tools/` was outside the complexity scope (two benchmark entry
+  points at 11 and 12, now split). Assertion-free tests and 9 more tautology
+  shapes are rejected; `test_present_or_disabled_segment_is_silent` asserted
+  nothing and now uses `assertNoLogs` (fails on a warning mutant).
+
 ## 2026-11-30 — Analyst dashboard UX for fusion runs; review ledger and issue wiki
 
 * **Fusion runs showed no explanations.** In fusion mode only the fused

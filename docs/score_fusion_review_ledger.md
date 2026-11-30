@@ -64,5 +64,13 @@ in the suite, CI re-proves each `done` row on every push.
 | 7.4 | Merge #7 after #6 | PR #7 head is an ancestor of main | `cmd:git fetch -q origin main && git merge-base --is-ancestor origin/claude/score-fusion origin/main` | done — 2026-11-30, merge commit c22c767 on main |
 | U.1 | User review: UX changes on the analyst dashboard | Pablo accepts or requests changes on PR #7 | `cmd:gh api repos/Mirloct/MV_v1/pulls/7/reviews --jq '[.[].state] \| index("APPROVED")' \| grep -qv null` | open |
 | U.2 | User review: policy for fusion-only cases | Investigator confirms fusion-only cases belong in the agent's candidate set | `cmd:grep -q "fusion-only approved by" triage/CONTEXT.md` | open |
+| 9.1 | Stats audit: paired CIs, exact tests and Holm for arm comparisons (STAT-001) | Hand-computed t interval, sign and Holm values reproduced | `test:tests/test_benchmark_stats.py::test_paired_comparison_matches_hand_computed_t_interval` | done |
+| 9.2 | Stats audit: confirm the default on fresh seeds | 20-seed confirmatory JSON (seeds 101–120) with paired tests committed | `doc:docs/validation/2026-11-30_statistical_audit/score_fusion_benchmark_seeds101-120.json::"seed_start": 101[\s\S]*"paired_tests"` | done |
+| 9.3 | Stats audit: collective anomalies reach OOT (STAT-002) | Generator spreads groups over all periods | `test:tests/test_benchmark_stats.py::test_collective_anomalies_can_land_outside_the_first_periods` | done |
+| 9.4 | Stats audit: chance level and naive baselines (STAT-003) | Random-queue recall matches simulation; ECOD and robust z pass known-answer tests | `test:tests/test_benchmark_stats.py::test_chance_recall_agrees_with_simulated_random_queues` | done |
+| 9.5 | Stats audit: drift alarm with a stated null (STAT-004) | Moderate shift alarms, collapse alarms, no-drift false-alarm rate < 0.5% | `test:tests/test_benchmark_stats.py::test_alarm_false_alarm_rate_under_no_drift_is_near_its_nominal_level` | done |
+| 9.6 | Stats audit: second-pass routes on fresh seeds (STAT-009) | Paired route table in the audit doc | `doc:docs/statistical_audit_2026-11-30.md::## 7\. Second-pass route rerun[\s\S]*Holm` | done |
+| 9.7 | Per-model IF transform confirmed on seeds 201–220 (STAT-006) | Benchmark JSON for seeds 201–220 with the option in place | `cmd:test -s docs/validation/2026-11-30_statistical_audit/score_fusion_benchmark_seeds201-220.json` | open |
+| 9.8 | Semi-synthetic re-check of defaults on each real-data run | Planted-anomaly check runs on the real validation block and reports per-arm recall | `cmd:test -s artifacts/real_data_default_check.json` | open |
 
 Resume point: rows U.x (user reviews).

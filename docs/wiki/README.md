@@ -10,6 +10,7 @@ Este directorio es el log solicitado; no necesita una extensión `.wiki` especia
 - [ADR-001: exportación y priorización en sombra](ADR-001-ai-triage.md).
 - [Registro de discrepancias y soluciones](issue-log.md).
 - [Score fusion: issue wiki FUS-### (context, diagnostics, fix, proof, replay)](score-fusion-issues.md).
+- [Statistical audit: issue wiki STAT-### (benchmarks, metrics, alarms, generator)](statistical-audit-issues.md).
 - [Recurrence log and deep dives for repeated patterns](recurrence-log.md).
 - [Score-fusion review ledger: steps, definition of done and falsifiable proofs](../score_fusion_review_ledger.md).
 - [Plan y punto de reanudación](../ai_triage_task_ledger.md).

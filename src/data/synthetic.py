@@ -805,9 +805,15 @@ def _inject_anomalies(
         candidate_periods = np.arange(1, n_periods)
         # Spread groups over distinct periods where possible, so each
         # synchronised event stays identifiable.
+        # The draw must be over ALL candidate periods. Until 2026-11-30 the
+        # array was truncated to its first n_groups entries *before* the
+        # shuffle, so with the default budget (5 groups) every collective
+        # anomaly landed in periods 1-5: always training months, never
+        # validation, test or OOT. Every OOT benchmark silently had no
+        # collective type, and the detectors were trained on all of them
+        # (statistical audit STAT-002). Shuffle first, then truncate.
         reps = int(np.ceil(n_groups / len(candidate_periods)))
-        group_periods = np.tile(candidate_periods, reps)[:n_groups].copy()
-        rng.shuffle(group_periods)
+        group_periods = np.concatenate([rng.permutation(candidate_periods) for _ in range(reps)])[:n_groups]
 
         for period_idx in track(group_periods, desc="collective anomaly groups", unit="group"):
             group_size = int(rng.integers(group_min, group_max + 1))

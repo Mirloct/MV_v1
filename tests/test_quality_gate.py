@@ -105,6 +105,63 @@ class QualityGateTests(unittest.TestCase):
         result = self.run_gate(source, filename="test_real.py")
         self.assertEqual(result.returncode, 0, result.stdout)
 
+    def test_new_tautology_shapes_are_rejected(self):
+        # Each statement passes whatever the code under test does (found while
+        # red-teaming the gate on 2026-11-30).
+        fixtures = ["assert value or True", "assert not False", "assert True and True",
+                    "assert value == pytest.approx(value)", "assert len(rows) >= 0",
+                    "assert 0 <= len(rows)", "assert isinstance(value, object)",
+                    "assert frame.equals(frame)", "assert value >= value",
+                    "np.testing.assert_array_equal(arr, arr)",
+                    "pd.testing.assert_frame_equal(frame, frame)",
+                    "assert_allclose(arr, arr)"]
+        for statement in fixtures:
+            with self.subTest(statement=statement):
+                result = self.run_gate(f"def test_bad():\n    {statement}\n", filename="test_bad.py")
+                self.assertEqual(result.returncode, 1, result.stdout)
+                self.assertRegex(result.stdout, r"REJECT test_bad.py: line 2: (tautological|self-equality)")
+
+    def test_non_tautological_neighbours_pass(self):
+        # Same shapes with an independent expected value must not be rejected.
+        for statement in ["assert value or other", "assert value == pytest.approx(0.7)",
+                          "assert len(rows) >= 1", "assert isinstance(value, int)",
+                          "assert frame.equals(expected)", "self.assertNotEqual(value, value)",
+                          "np.testing.assert_array_equal(arr, expected)"]:
+            with self.subTest(statement=statement):
+                result = self.run_gate(f"def test_ok():\n    {statement}\n", filename="test_ok.py")
+                self.assertEqual(result.returncode, 0, result.stdout)
+
+    def test_assertion_free_test_is_rejected(self):
+        source = "def test_runs():\n    result = compute(3)\n    print(result)\n"
+        result = self.run_gate(source, filename="test_bad.py")
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("line 1: assertion-free test test_runs cannot fail", result.stdout)
+
+    def test_checks_through_raises_and_transitive_helpers_count(self):
+        source = ("import pytest\n"
+                  "def _expect(v):\n    assert v == 3\n"
+                  "def run_case(v):\n    _expect(v)\n"
+                  "class T:\n    def _run(self, v):\n        run_case(v)\n"
+                  "    def test_helper(self):\n        self._run(compute())\n"
+                  "def test_raises():\n    with pytest.raises(ValueError):\n        compute(-1)\n"
+                  "def test_logs(self):\n    with self.assertLogs('x'):\n        compute()\n")
+        result = self.run_gate(source, filename="test_ok.py")
+        self.assertEqual(result.returncode, 0, result.stdout)
+
+    def test_tools_are_scanned_and_build_dirs_are_not(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "scripts").mkdir()
+            (root / "scripts/complexity_baseline.json").write_text("{}", encoding="utf-8")
+            (root / "tools/pkg/build").mkdir(parents=True)
+            (root / "tools/bench.py").write_text(branching_source(11, "main"), encoding="utf-8")
+            (root / "tools/pkg/build/gen.py").write_text(branching_source(11, "gen"), encoding="utf-8")
+            result = subprocess.run([sys.executable, str(GATE), "--root", str(root)],
+                                    capture_output=True, text=True, check=False)
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("REJECT tools/bench.py::main: complexity 12 exceeds 10", result.stdout)
+        self.assertNotIn("gen.py", result.stdout)
+
     def test_syntax_error_fails_closed(self):
         result = self.run_gate("def broken(:")
         self.assertEqual(result.returncode, 1)

@@ -85,7 +85,8 @@ def _vae(X, train, val, seed, workdir, tag):
     return det.score_samples(X)
 
 
-def run_once(seed: int, n_individuals: int, workdir: str) -> dict:
+def _load_case(seed: int, n_individuals: int, workdir: str):
+    """Synthetic panel, its schema, per-row anomaly types and the chronological split."""
     res = generate_synthetic_panel(n_individuals=n_individuals, n_periods=16,
                                    out_path=os.path.join(workdir, f"d{seed}.csv"),
                                    ground_truth_path=os.path.join(workdir, f"g{seed}.parquet"), seed=seed)
@@ -97,6 +98,21 @@ def run_once(seed: int, n_individuals: int, workdir: str) -> dict:
         on=["entity_id", "period"], how="left")
     types = gt["anomaly_type"].fillna("none").to_numpy(dtype=object)
     split = chronological_split(df, time_col=schema.time_col, n_val_periods=2, n_test_periods=3, n_oot_periods=3)
+    return df, schema, types, split
+
+
+def _round_robin_arm(s_if, s_vae_std, oot, ents, types):
+    """Each model's own entity queue, alternated, at the IF queue's capacity k."""
+    k = _entity_queue_rows(s_if, oot, ents)[1]
+    full_if, _ = _entity_queue_rows(s_if, oot, ents, 0.0)
+    full_vae, _ = _entity_queue_rows(s_vae_std, oot, ents, 0.0)
+    chosen = set(round_robin_order([ents[r] for r in full_if], [ents[r] for r in full_vae])[:k])
+    rr_rows = [r for r in full_if if ents[r] in chosen]  # one row per entity; recall is entity-level
+    return chosen, {**_recall(rr_rows, types, oot, ents), "oot_pr_auc": float("nan")}
+
+
+def run_once(seed: int, n_individuals: int, workdir: str) -> dict:
+    df, schema, types, split = _load_case(seed, n_individuals, workdir)
     train, val, oot = split.train_mask, split.val_mask, split.oot_mask
     ents = df[schema.entity_col].astype(str).to_numpy()
 
@@ -131,13 +147,8 @@ def run_once(seed: int, n_individuals: int, workdir: str) -> dict:
     for name, s in arms.items():
         q, k = _entity_queue_rows(s, oot, ents)
         out[name] = {**_recall(q, types, oot, ents), "oot_pr_auc": float(average_precision_score(y[oot], s[oot]))}
-    # Round robin: each model's own entity queue, alternated, same capacity k.
     k = _entity_queue_rows(s_if, oot, ents)[1]
-    full_if, _ = _entity_queue_rows(s_if, oot, ents, 0.0)
-    full_vae, _ = _entity_queue_rows(s_vae_std, oot, ents, 0.0)
-    chosen = set(round_robin_order([ents[r] for r in full_if], [ents[r] for r in full_vae])[:k])
-    rr_rows = [r for r in full_if if ents[r] in chosen]  # one row per entity; recall is entity-level
-    out["round_robin"] = {**_recall(rr_rows, types, oot, ents), "oot_pr_auc": float("nan")}
+    chosen, out["round_robin"] = _round_robin_arm(s_if, s_vae_std, oot, ents, types)
     if_entities = {ents[r] for r in _entity_queue_rows(s_if, oot, ents)[0]}
     queues = {n: {ents[r] for r in _entity_queue_rows(s, oot, ents)[0]} for n, s in arms.items()}
     queues["round_robin"] = chosen

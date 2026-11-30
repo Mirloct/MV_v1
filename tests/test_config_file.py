@@ -335,7 +335,8 @@ class TestSegmentValidation(unittest.TestCase):
         for name in ("Region", "", None):
             cfg = main.PipelineConfig(diagnostic_segment_column=name)
             cfg.config_sources = {"diagnostic_segment_column": "file"}
-            main._validate_segment_column(cfg, self.df, self.log)
+            with self.subTest(segment=name), self.assertNoLogs(self.log, level="WARNING"):
+                main._validate_segment_column(cfg, self.df, self.log)
 
     def test_default_segment_falls_back_to_a_known_alternate_name(self):
         # "segment" (the built-in default) is absent, but this project's own real-data

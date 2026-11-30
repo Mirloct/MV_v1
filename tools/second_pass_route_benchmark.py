@@ -188,6 +188,19 @@ def run_once(seed: int, n_individuals: int, frac: float, workdir: str) -> dict:
             "routes": results}
 
 
+def _summary_table(runs: list[dict]) -> tuple[pd.DataFrame, list[str]]:
+    """Mean and sample sd over seeds for every route metric, plus the display column order."""
+    rows = []
+    for r in runs[0]["routes"].keys():
+        vals = pd.DataFrame([run["routes"][r] for run in runs])
+        rows.append({"route": r, **{f"{c}_mean": vals[c].mean() for c in vals.columns},
+                     **{f"{c}_sd": vals[c].std(ddof=1) for c in vals.columns}})
+    table = pd.DataFrame(rows)
+    lead = ("queue_share_pattern_mean", "other_total_mean")
+    cols = ["route", *lead, "other_total_sd"] + [c for c in table.columns if c.endswith("_mean") and c not in lead]
+    return table, cols
+
+
 def main(argv=None) -> None:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--seeds", type=int, default=3)
@@ -197,15 +210,7 @@ def main(argv=None) -> None:
     args = ap.parse_args(argv)
     with tempfile.TemporaryDirectory() as tmp:
         runs = [run_once(s, args.n_individuals, args.pattern_frac, tmp) for s in range(1, args.seeds + 1)]
-    routes = runs[0]["routes"].keys()
-    rows = []
-    for r in routes:
-        vals = pd.DataFrame([run["routes"][r] for run in runs])
-        rows.append({"route": r, **{f"{c}_mean": vals[c].mean() for c in vals.columns},
-                     **{f"{c}_sd": vals[c].std(ddof=1) for c in vals.columns}})
-    table = pd.DataFrame(rows)
-    cols = ["route", "queue_share_pattern_mean", "other_total_mean", "other_total_sd"] + \
-        [c for c in table.columns if c.endswith("_mean") and c not in ("queue_share_pattern_mean", "other_total_mean")]
+    table, cols = _summary_table(runs)
     pd.set_option("display.width", 200)
     print(table[cols].round(3).to_string(index=False))
     for run in runs:

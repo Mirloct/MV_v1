@@ -14,7 +14,8 @@ Protocol (unsupervised, as deployed: no labels in training or calibration):
 * metrics on test only: average precision (PR-AUC), ROC-AUC, precision at
   n = number of test anomalies (ADBench), recall in the top 5%.
 Across datasets x seeds: average rank (Demsar 2006) and a paired Wilcoxon
-signed-rank test of each fused arm against each single detector.
+signed-rank test of each fused arm against each single detector, Holm-adjusted
+within each metric (8 comparisons).
 
 Data: download the ``.npz`` files from
 https://github.com/Minqi824/ADBench/tree/main/adbench/datasets/Classical
@@ -102,7 +103,19 @@ def summarise(runs: list[dict], metric: str = "pr_auc") -> dict:
             p = float(wilcoxon(d).pvalue) if np.any(d != 0) else 1.0
             out["wilcoxon"][f"{a} vs {b}"] = {"median_diff": float(np.median(d)), "wins": int((d > 0).sum()),
                                               "losses": int((d < 0).sum()), "p_value": round(p, 5)}
+    for key, p_holm in holm(out["wilcoxon"]).items():
+        out["wilcoxon"][key]["p_holm"] = round(p_holm, 5)
     return out
+
+
+def holm(tests: dict) -> dict:
+    """Holm-Bonferroni adjusted p-values over one metric's family of comparisons."""
+    keys = sorted(tests, key=lambda k: tests[k]["p_value"])
+    m, running, adjusted = len(keys), 0.0, {}
+    for i, key in enumerate(keys):
+        running = max(running, min(1.0, (m - i) * tests[key]["p_value"]))
+        adjusted[key] = running
+    return adjusted
 
 
 def main(argv=None) -> None:

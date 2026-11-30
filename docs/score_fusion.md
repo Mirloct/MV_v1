@@ -195,6 +195,52 @@ of the forest-alone P95 queue that the arm's queue also contains.
 
 Reproduce: `python tools/score_fusion_benchmark.py --seeds 10 --n-individuals 2000 --out <dir>`.
 
+## Measured on real public data (ADBench Classical, 11 datasets × 3 seeds)
+
+The synthetic panel plants its own anomaly types, so this section checks
+fusion on labelled data nobody designed for it. `tools/public_dataset_benchmark.py`
+runs the repo's own `IsolationForestDetector` and `VAEDetector` (default
+hyperparameters) on 11 ADBench "Classical" datasets: credit-card fraud (the
+Kaggle/ULB set, subsampled to 40k rows), mammography, Pima, annthyroid,
+satimage-2, shuttle, thyroid, vowels, Wilt, breastw and cardio. The protocol is
+an unsupervised, contaminated, stratified 60/20/20 split, with calibration on
+validation and metrics on test only. Raw results:
+`docs/validation/2026-11-30_score_fusion/public_dataset_benchmark.json`.
+
+| Arm | PR-AUC | ROC-AUC | P@n | Recall top 5% | Avg rank (PR-AUC) |
+|---|---|---|---|---|---|
+| **Isolation Forest alone** | **0.494** | **0.847** | **0.488** | **0.413** | **1.61** |
+| VAE alone | 0.277 | 0.741 | 0.287 | 0.236 | 5.64 |
+| fusion `mean` (current default) | 0.349 | 0.807 | 0.341 | 0.313 | 4.24 |
+| fusion `max` | 0.416 | 0.832 | 0.417 | 0.369 | 2.91 |
+| fusion `fisher` | 0.389 | 0.823 | 0.384 | 0.351 | 3.36 |
+| fusion `cauchy` | 0.410 | 0.821 | 0.407 | 0.367 | 3.24 |
+
+Paired over 33 dataset × seed pairs (Wilcoxon signed-rank, Holm-adjusted over 8
+comparisons per metric):
+
+* **Every fusion rule loses to the forest alone** on all four metrics (PR-AUC:
+  4 wins and 29 losses for each rule, Holm p ≤ 2e-5). **Every fusion rule beats
+  the VAE alone** (PR-AUC 30–32 wins of 33, Holm p < 1e-4).
+* **`mean` is the worst fusion rule here.** It needs both detectors to agree, so
+  a weak detector pulls every row down. `cauchy` beats `mean` on PR-AUC (22
+  wins, 11 losses, p = 3e-4), P@n (p = 0.001) and recall in the top 5%
+  (p = 6e-4). The ROC-AUC difference is not significant (p = 0.09).
+* **Why:** on these datasets the default VAE is much weaker than the forest
+  (shuttle 0.09 vs 0.98 PR-AUC, satimage-2 0.30 vs 0.88). Fusion averages a
+  strong signal with a weak one. Where the two are close (Pima, vowels,
+  breastw, fraud), fusion is within 0.02 of the forest and sometimes above it
+  (vowels).
+
+**What this does and does not show.** These are static tables, not person-month
+panels. They have no contextual or temporal anomalies, and the VAE ran with
+default settings instead of the Optuna-tuned ones `main.py` uses. So this does
+not overturn the panel benchmark. It does show that the fusion gain depends on
+both detectors being competent, and that `mean` is the most fragile rule when
+one is not. The panel benchmark's "fusion beats the forest by ~2 points" is
+therefore specific to that data generator. Before relying on fusion on a new
+panel, compare it with the forest alone on reviewed cases (gate 4.5).
+
 ## Trade-offs and limits (read before relying on this)
 
 * **Drift makes "driver" attributions wrong, so it is alarmed.** Simulated:

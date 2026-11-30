@@ -897,6 +897,35 @@ def _fusion_entry(config, models: dict, val_mask, logger, oot_mask=None) -> dict
     return {"fusion": (scorer, fused, params, models["iforest"][3], models["iforest"][4])}
 
 
+def _model_card_phase(context: dict, config, run_id: str, synthetic: bool, logger) -> Optional[str]:
+    """Write ``model_card.md`` (Mitchell et al. 2019) from this run's evidence; None on failure.
+
+    A run without a model card is not reportable (AGENTS.md): the failure is an
+    critical health check and the report shows a "no reportable" banner
+    instead of the card link. It never blocks the OOT deliverables.
+    """
+    from src.reporting.model_card import write_model_card
+
+    deliverable = config.deliverable_models[-1]
+    try:
+        path = write_model_card(context, REPORTS_DIR, deliverable=deliverable, run_id=run_id,
+                                synthetic=bool(synthetic))
+        observed: dict = {"path": path, "deliverable": deliverable}
+    except Exception as exc:  # noqa: BLE001 - reported as a critical check and a report banner
+        logger.error("Model card failed (%s: %s): this run is NOT reportable until it is written.",
+                     type(exc).__name__, exc)
+        path, observed = None, {"error": f"{type(exc).__name__}: {exc}"}
+    observability.check(
+        name="artifact.model_card_written", category="artifact",
+        definition="model_card.md (Mitchell et al. 2019 sections) was written for this run.",
+        expected="model_card.md exists in the reports directory", severity="critical",
+        passed=path is not None, observed=observed,
+        failure_action="Fix the cause in the log and rerun; do not circulate the report without a model card.",
+        evidence=path or "src/reporting/model_card.py",
+    )
+    return path
+
+
 def _review_labels(event_prepared) -> tuple:
     """Reviewed labels for the rule recheck: only when gate 4.5 authorises them."""
     if not event_prepared or event_prepared.get("status") != "loaded":
@@ -3128,6 +3157,7 @@ def run_pipeline(config: PipelineConfig) -> dict:
                 f"tuning={'activado' if config.tune else ('reutiliza modelo ya entrenado' if config.reuse_trained else 'desactivado')}."
             ),
         }
+        context["model_card"] = _model_card_phase(context, config, ctx.run_id, schema.is_synthetic, logger)
         try:
             report_paths = build_report(
                 context, out_dir=REPORTS_DIR, basename="anomaly_report",
@@ -3664,7 +3694,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--top-fraction", type=float, default=0.10,
                         help="OOT top fraction exported to Excel (default 0.10 = top decile).")
     parser.add_argument("--quick", action="store_true",
-                        help="Tiny fast smoke run (800 individuals, 6 periods, 5 trials, 5 epochs).")
+                        help="Tiny fast smoke run (500 individuals, 13 periods, 5 trials, 5 epochs).")
     parser.add_argument("--full", action="store_true",
                         help="Spec-scale run (100000 individuals, 10 periods, more trials).")
     return parser

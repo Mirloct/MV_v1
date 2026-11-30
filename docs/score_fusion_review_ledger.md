@@ -72,5 +72,9 @@ in the suite, CI re-proves each `done` row on every push.
 | 9.6 | Stats audit: second-pass routes on fresh seeds (STAT-009) | Paired route table in the audit doc | `doc:docs/statistical_audit_2026-11-30.md::## 7\. Second-pass route rerun[\s\S]*Holm` | done |
 | 9.7 | Per-model IF transform confirmed on seeds 201–220 (STAT-006) | Benchmark JSON for seeds 201–220 with the option in place | `cmd:test -s docs/validation/2026-11-30_statistical_audit/score_fusion_benchmark_seeds201-220.json` | done — 2026-11-30, seeds 201–220: IF untransformed (if_robust) vs IF on Yeo-Johnson +0.247 all-types recall [95% CI +0.228, +0.267], 20/20 seeds, Holm p<0.001; default set in #12 |
 | 9.8 | Semi-synthetic re-check of defaults on each real-data run | Planted-anomaly check runs on the real validation block and reports per-arm recall | `cmd:test -s artifacts/real_data_default_check.json` | open |
+| 10.1 | Model card per run (Mitchell et al. 2019), linked from the report | `model_card.md` has every required section in order, numbers only from this run's evidence, blind spots derived from planted recall vs chance | `test:tests/test_model_card.py::test_card_cites_the_evidence` | done |
+| 10.2 | A run is not reportable without its model card | A failed card is a critical health check and the report shows a "NO reportable" banner | `test:tests/test_model_card.py::test_pipeline_hook_records_an_error_check_when_the_card_cannot_be_written` | done |
+| 10.3 | Datasheets (Gebru et al. 2021): real-mart template and filled synthetic sheet | Synthetic sheet states each planted type and where it is visible (DD-05) | `doc:docs/datasheets/datasheet_synthetic_generator.md::## 4\. Planted anomaly types and their visibility \(DD-05\)` | done |
+| 10.4 | Real-mart datasheet filled by the mart owner | One filled copy per mart version | `cmd:ls docs/datasheets/datasheet_real_mart_2*.md` | open |
 
 Resume point: rows U.x (user reviews).

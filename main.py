@@ -348,6 +348,12 @@ class PipelineConfig:
     # row is exported. See CONTEXT.md "Panel features default OFF..." / P95
     # section for why the threshold is fitted on in-time rows only.
     p95_percentile: float = 95.0
+    # Second pass: path to a spec (configs/second_pass.example.yaml). Set by
+    # second_pass.py, which also redirects every output under
+    # artifacts/passes/<run_label>/. None = ordinary first pass.
+    second_pass_spec: Optional[str] = None
+    # Largest-pattern share of the OOT queue reported as "dominated" (Phase 8d).
+    dominance_threshold: float = 0.5
     # Isolation Forest params. `contamination` here is the single source of
     # truth for BOTH paths: the tuned path passes it explicitly to
     # `tune_iforest` and the untuned fallback constructs the detector with it
@@ -949,6 +955,15 @@ def run_pipeline(config: PipelineConfig) -> dict:
         df, zero_filter_stats = drop_exact_zero_rows(
             df, schema, logger, cutoff=config.exact_zero_row_cutoff,
         )
+        # -- second pass (human-authorised exclusion of a known pattern) ----- #
+        # No-op unless --second-pass-spec is given (normally via second_pass.py,
+        # which isolates the outputs). Validates the spec, removes the named
+        # variables/rows BEFORE the split and every fit, and appends the
+        # decision, with its reasons, to artifacts/modeling_decisions.{jsonl,md}.
+        # Any problem raises SecondPassError here, before anything is fitted.
+        from src.evaluation.second_pass import apply_second_pass_phase
+
+        df, second_pass_decision = apply_second_pass_phase(config, df, schema, logger)
         entity_col = schema.entity_col or "entity_id"
         time_col = schema.time_col or "period"
         n_entities = int(df[entity_col].nunique()) if entity_col in df.columns else -1
@@ -2085,6 +2100,20 @@ def run_pipeline(config: PipelineConfig) -> dict:
                 "so its queue already reflects this detector's score.", name,
             )
 
+    # -- Phase 8d: pattern dominance (label-free diagnostic, never a gate) --- #
+    # Does one pattern own each model's OOT P95 queue? Writes
+    # pattern_dominance_<model>.{json,md}, a non-destructive diversified queue
+    # and, when dominated, a *suggested* second-pass spec. Nothing is excluded
+    # automatically. See src/evaluation/pattern_dominance.py.
+    with log_phase("Phase 8d: pattern dominance"):
+        from src.evaluation.pattern_dominance import dominance_phase
+
+        pattern_dominance = dominance_phase(
+            config, df, schema, keys, models,
+            {"train": train_mask, "oot": oot_mask}, REPORTS_DIR, logger,
+        )
+        # Kept out of model_specs (iterated as {model: {metrics, ...}} by the report).
+
     # -- Phase 8c: reviewed event labels, gate 4.5, challengers ------------- #
     # data.csv carries no target; a separate reviewed-labels CSV is read HERE,
     # after both detectors are fitted and scored, so labels can never touch
@@ -2768,6 +2797,8 @@ def run_pipeline(config: PipelineConfig) -> dict:
         )
     artifacts["run_id"] = ctx.run_id
     artifacts["events_log"] = ctx.events_path
+    artifacts["pattern_dominance"] = pattern_dominance
+    artifacts["second_pass_decision"] = second_pass_decision
 
     # -- Phase 12b: flow visualization --------------------------------------- #
     # Best-effort by design (like the report above): a visualization bug must
@@ -3156,6 +3187,14 @@ def build_arg_parser() -> argparse.ArgumentParser:
                              "column, analyst identity columns, experiment grids). Default: "
                              "configs/pipeline.yaml next to main.py if it exists. Precedence: "
                              "CLI flag > value set in code > file > built-in default.")
+    parser.add_argument("--second-pass-spec", type=str, default=None, metavar="PATH",
+                        help="Second modelling pass: YAML spec of variables/rows to exclude, each "
+                             "with a written reason (see configs/second_pass.example.yaml). Use "
+                             "`python second_pass.py --spec PATH`, which isolates the outputs "
+                             "under artifacts/passes/<run_label>/; main.py refuses it otherwise.")
+    parser.add_argument("--dominance-threshold", type=float, default=0.5, metavar="SHARE",
+                        help="Phase 8d: share of the OOT queue held by its largest pattern above "
+                             "which the queue is reported as dominated (default 0.5).")
     parser.add_argument("--threshold-method", default="pot", choices=["pot", "percentile"],
                         help="Threshold calibration on validation scores (default 'pot').")
     parser.add_argument("--threshold-percentile", type=float, default=99.0,
@@ -3407,6 +3446,8 @@ def config_from_args(args: argparse.Namespace) -> PipelineConfig:
         config.iforest_params["contamination"] = args.contamination
     if args.p95_percentile is not None:
         config.p95_percentile = args.p95_percentile
+    config.second_pass_spec = args.second_pass_spec
+    config.dominance_threshold = args.dominance_threshold
     return _enforce_model_training_contract(config)
 
 

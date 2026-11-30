@@ -11,6 +11,38 @@ the later one says so, but earlier numbers are not deleted.
 
 ---
 
+## 2026-11-30 — Score fusion replaces IF → VAE stacking as the default
+
+* **Decision (Pablo, on the R-01 decision card): score fusion instead of
+  stacking.** `src/models/fusion.py`; `docs/score_fusion.md` holds the method,
+  numbers, trade-offs and literature.
+* **Confound found first.** `build_stacked_matrix` standardises every column
+  (scaler fitted on train), while the parallel VAE trained on raw input. A
+  standardised VAE without the forest column matches the stacked VAE (all-types
+  recall at P95 0.116 vs 0.107, 5/10 seeds), so stacking's apparent gain was the
+  standardisation. New `--vae-standardize-input` (default on) keeps that gain
+  without the column.
+* **Fusion.** Each detector's score is mapped to its mid-rank empirical CDF on
+  the validation rows, with exponential tails beyond the reference range, and
+  combined by `mean` (default), `max` or `fisher`. Downstream (POT threshold,
+  entity-deduplicated OOT P95 queue, pattern dominance, agent evidence, second
+  pass) is unchanged and now runs on `fusion`. Rows are explained by the
+  detector that drove them.
+* **Benchmark** (`tools/score_fusion_benchmark.py`, 10 seeds × 2,000
+  entities; `docs/validation/2026-11-30_score_fusion/`): recall 0.107 (stacked)
+  → 0.152 (fusion mean, std VAE), +0.045 paired, 8/10 seeds; OOT PR-AUC 0.033 →
+  0.055. Forest alone 0.131 / 0.054; fisher 0.149 / 0.055 (tied with mean).
+* **Defaults changed.** `stack_iforest_into_vae` True → False; `score_fusion`
+  auto (on unless stacking); stacking + fusion together raise. The
+  `--reuse-trained` fingerprint now includes `vae_standardize_input`, so models
+  trained before this change must be retrained once.
+* **Verified.** `tests/test_score_fusion.py` (12 tests); full suite 730 passed,
+  18 failed, all 18 pre-existing on #5 and #6 in this environment (15
+  Playwright/browser, 3 under pandas 3.0.5); end-to-end `main.py --quick
+  --no-suite --n-individuals 1500` succeeded, shipping `oot_p95_fusion.xlsx`
+  (75 individuals at P95; rows driven 55% VAE / 45% forest). Complexity gate:
+  `run_pipeline` 194 → 192.
+
 ## 2026-11-30 — Pattern dominance, second modelling pass, modelling review
 
 * **Phase 8d (new, diagnostic):** `src/evaluation/pattern_dominance.py` reports

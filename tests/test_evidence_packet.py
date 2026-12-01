@@ -4,6 +4,7 @@ Data sources / inputs: small generated panels and artifact trees written in tmp_
 Created: 2026-11-30
 Last modified: 2026-11-30
 Changelog: 2026-11-30 — first version.
+           2026-12-01 — next steps printed by build and scan, per outcome.
 """
 import hashlib
 import json
@@ -179,3 +180,36 @@ def test_missing_panel_stops_instead_of_generating_one(tmp_path):
     with pytest.raises(SystemExit, match="not found"):
         tool.main(["build", "--artifacts", str(tmp_path), "--panel", str(tmp_path / "none.csv")])
     assert not (tmp_path / "none.csv").exists()
+
+
+def test_build_prints_the_handover_steps_on_success(tmp_path, capsys):
+    art = _artifacts(tmp_path / "artifacts")
+    panel, config = _panel(tmp_path / "data" / "data.csv"), _config(tmp_path / "pipeline.yaml")
+    tool.main(["build", "--artifacts", str(art), "--panel", str(panel), "--config", str(config),
+               "--out", str(tmp_path / "pkt")])
+    steps = " ".join(json.loads(capsys.readouterr().out)["next_steps"])
+    assert "PROMPT.md" in steps and "scan" in steps and "results" in steps
+    assert "9.12" in steps and "10.4" in steps and "section 6" in steps
+
+
+def test_next_steps_after_a_failed_run_say_no_default_may_be_decided(tmp_path):
+    manifest = {"missing_expected": ["reports/real_data_default_check.json"]}
+    steps = " ".join(tool.build_next_steps(tmp_path, manifest, 1))
+    assert "no default may be decided" in steps and "real_data_default_check" in steps
+    assert "PROMPT.md" not in steps
+
+
+def test_next_steps_after_a_refusal_keep_the_packet_inside(tmp_path, monkeypatch, capsys):
+    art = _artifacts(tmp_path / "artifacts")
+    panel, config = _panel(tmp_path / "data" / "data.csv"), _config(tmp_path / "pipeline.yaml")
+    monkeypatch.setattr(ep, "_redact_file", lambda src, redactor: src.read_text(encoding="utf-8"))
+    rc = tool.main(["build", "--artifacts", str(art), "--panel", str(panel), "--config", str(config),
+                    "--out", str(tmp_path / "pkt")])
+    steps = " ".join(json.loads(capsys.readouterr().out)["next_steps"])
+    assert rc == 2 and "Do not move" in steps and "REFUSED" in steps
+
+
+def test_scan_next_steps_depend_on_the_findings(tmp_path):
+    assert "may leave" in " ".join(tool.scan_next_steps(tmp_path, {}))
+    blocked = " ".join(tool.scan_next_steps(tmp_path, {"a.md": {"identifier": 1}}))
+    assert "Do not move" in blocked and "may leave" not in blocked

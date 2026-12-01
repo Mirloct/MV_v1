@@ -2,7 +2,7 @@
 
 Fuentes/inputs: main.py, configs/pipeline.yaml, paquetes de artifacts/reports/agent_triage,
 triage/*.md/json, resultados externos y documentación Microsoft enlazada.
-Creado: 2026-11-29. Modificado: 2026-11-30. Estado: ML/exportación/validación/publicación locales;
+Creado: 2026-11-29. Modificado: 2026-12-01 (sección 6: re-chequeo en datos reales). Estado: ML/exportación/validación/publicación locales;
 integración del tenant Copilot descrita para configurar, no desplegada.
 
 ## 1. Responsabilidades y orden completo
@@ -37,6 +37,11 @@ flowchart TD
     P -->|no| Q[Pendiente sin candidatos en dashboard]
     P -->|sí y review aprobado| R[Sólo selected_for_review true]
     R --> S[Analista: revisar, cerrar, descargar historia]
+    V --> W[Paquete de evidencia sin identificadores]
+    W --> X[Revisión independiente en el entorno aislado]
+    X --> Y{Scan limpio}
+    Y -->|sí| Z[Decisión de defaults por el responsable vía PR]
+    Y -->|no| W
 ```
 
 Main invalida la vista anterior al iniciar una corrida bajo lock. El registro
@@ -243,14 +248,76 @@ actualización, ejecutar main una vez; un paquete antiguo puede revisarse con --
 separado. Si el registro está corrupto o la corrida quedó preparing, corregir la
 causa y repetir main. No publicar desde un entrenamiento que no terminó.
 
-## 6. Primera vez, uso diario, semanal y mensual
+## 6. Re-chequeo en datos reales y revisión independiente (entorno aislado)
+
+Los defaults (transformación del IF, segundo detector, regla de fusión y fusión
+frente a cada detector) se eligieron con datos sintéticos y públicos. La regla 9 de
+`AGENTS.md` exige re-chequearlos con el panel real en cada corrida. El panel no sale
+del entorno aislado, así que el re-chequeo y su revisión ocurren allí. Detalle del
+paquete y de cómo quita identificadores: [paquete de evidencia](real_data_evidence_packet.md).
+
+**Cuándo:** primera instalación; cada reentrenamiento mensual (cambia la ventana
+in-time); cuando el veredicto de deriva de un detector sea `high` o `low`; y cuando
+lleguen etiquetas revisadas.
+
+**Paso 1. Correr y empaquetar** desde la raíz del repositorio, en PowerShell:
+
+```powershell
+py tools/real_data_evidence_packet.py build --run
+# con etiquetas revisadas (compuerta 4.5):
+py tools/real_data_evidence_packet.py build --run -- --labels-path RUTA_LOCAL/etiquetas.xlsx
+```
+
+Corre `main.py` (sin vista en vivo) y arma `artifacts/evidence_packet/FECHA/` con
+`PROMPT.md`, `manifest.json`, `evidence/` y un `.zip`. La salida JSON trae
+`next_steps` con estos mismos pasos según el resultado.
+
+| Código de salida | Significa | Acción |
+|---|---|---|
+| 0 | Paquete completo, sin identificadores | Paso 2 |
+| 1 | La corrida falló o falta un diagnóstico central (`missing_expected`) | Corregir con `evidence/logs/execution_warnings.log` y repetir. No decidir defaults con este paquete |
+| 2 | Quedó un identificador tras la redacción | No mover la carpeta. Si el archivo es nuevo, agregarlo al `ALLOWLIST` sólo como agregado; si falta una columna identificadora, usar `--extra-sensitive-columns`. Repetir |
+
+**Paso 2. Revisión independiente.** Entregar `PROMPT.md`, la carpeta del paquete
+y el checkout del repositorio a la instancia de Claude del entorno aislado. Escribe
+`results/EVAL_RESULTS.md` y `results/eval_results.json` (resumen, tabla de
+decisiones, puntos ciegos, model card, recomendaciones). No modifica código ni defaults.
+
+**Paso 3. Escanear lo que sale.**
+
+```powershell
+py tools/real_data_evidence_packet.py scan artifacts/evidence_packet/FECHA/results
+```
+
+Debe decir `"findings": "clean"`. Sólo `results/` sale del entorno; `evidence/` se
+queda salvo aprobación del dueño de los datos.
+
+**Paso 4. Decidir.** El responsable del modelo (Pablo) lee `results/`. Un default
+cambia sólo por su decisión, mediante PR, con los números de esa corrida; un
+`switch` exige IC 95% sobre cero, p de Holm < 0,05, ganancia ≥ 0,02 y un brazo sobre
+el azar. Registrar el resultado en la fila 9.12 del
+[ledger](score_fusion_review_ledger.md) y en `CHANGELOG.md`.
+
+**Paso 5. Datasheet del mart.** Por cada versión del mart, su dueño copia
+`docs/datasheets/datasheet_template_real_mart.md` a
+`docs/datasheets/datasheet_real_mart_AAAA-MM.md` y la completa, sin datos
+individuales (fila 10.4).
+
+Este flujo no bloquea las secciones 3–5. Un veredicto de deriva `high` o `low`
+(en `evidence/reports/anomaly_report.md`, `oot_exceedance_verdict`) sí se lee antes
+de publicar el dashboard: la cola de ese detector no es confiable hasta recalibrar
+o reentrenar. Los anómalos plantados miden sensibilidad a los tipos definidos,
+no detección de fraude real.
+
+## 7. Primera vez, uso diario, semanal y mensual
 
 | Escenario | Acción y verificación | Límite |
 |---|---|---|
 | Primera instalación | Validar dependencias, panel/diccionario, entrenar, revisar health y paquete; ensayar agente en shadow | Datos sintéticos y tests no acreditan detección real |
 | Diario, panel congelado | Reuse compatible; nueva corrida reemplaza propiedad actual; importar sólo respuesta de esa corrida | No implica que el modelo aprendió de revisiones nuevas |
 | Semanal, nuevos labels | Evaluar madurez/gate y métricas separadas; no convertir no investigados en negativos | Estado de casos en navegador no es etiqueta validada compartida |
-| Mensual, ventanas avanzan | In-time cambia: aceptar rechazo de reuse y reentrenar cuando corresponda; producir paquete nuevo | No saltar hashes/fingerprints para reutilizar un modelo incompatible |
+| Mensual, ventanas avanzan | In-time cambia: aceptar rechazo de reuse y reentrenar cuando corresponda; producir paquete nuevo y paquete de evidencia real (sección 6) | No saltar hashes/fingerprints para reutilizar un modelo incompatible |
+| Re-chequeo de defaults | `build --run`, revisión independiente, `scan` limpio, decisión por PR (sección 6) | Los plantados miden sensibilidad, no fraude real; sin etiquetas, el acuerdo entre detectores no prueba acierto |
 | Reintento del agente | Corregir un lote, consolidar cobertura total, publicar sobre corrida actual | Política/paquete/corte deben quedar congelados |
 | Auditoría histórica | Render --out separado; conservar origen y decisión | No reemplazar la cola operativa por accidente |
 
@@ -263,10 +330,12 @@ computadoras ni expediente transaccional compartido; localStorage no garantiza
 seguridad frente a escrituras simultáneas. HTML abierto previamente requiere recarga
 para ver una nueva generación de datos.
 
-## 7. Dónde queda cada parte
+## 8. Dónde queda cada parte
 
 Código/config/instrucciones/wiki: repositorio GitHub. Modelos, Optuna SQLite,
-paquetes y HTML: `artifacts/` local, ignorado por Git. Vista viva: servidor HTTP
+paquetes y HTML: `artifacts/` local, ignorado por Git. El paquete de evidencia
+(`artifacts/evidence_packet/`) también queda local; sólo `results/` sale del
+entorno aislado, tras un `scan` limpio. Vista viva: servidor HTTP
 local de lectura que muere con el proceso. Dashboard: archivo HTML, sin backend
 de casos. No se encontró Pages ni despliegue cloud del proyecto. Copilot y su
 Dataverse pertenecen al tenant que debe configurar el operador; no son la base

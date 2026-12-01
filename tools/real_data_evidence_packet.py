@@ -5,6 +5,7 @@ default, read only to learn identifier values) and ``configs/pipeline.yaml``.
 Created: 2026-11-30
 Last modified: 2026-11-30
 Changelog: 2026-11-30 — first version.
+           2026-12-01 — build and scan print the next steps for their outcome (runbook section 6).
 
 The real panel never leaves its isolated environment, so the evaluation happens there:
 
@@ -136,6 +137,54 @@ def write_prompt(out: Path, manifest: dict) -> Path:
     return path
 
 
+RUNBOOK = "docs/execution_ml_agents_copilot.md, section 6"
+
+
+def build_next_steps(out: Path, manifest: dict | None, run_rc) -> list:
+    """What the operator does after ``build``, for the outcome this run had.
+
+    The same steps are in the runbook; printing them here means the person at the
+    isolated environment's console does not need the repository docs open.
+    """
+    if manifest is None:
+        return [f"Do not move {out} or its contents: it still holds identifiers.",
+                "Read the REFUSED line: it names the file that still holds them.",
+                "If that file is new, add it to ALLOWLIST only as an aggregate; if an identifier "
+                "column is missing, add it with --extra-sensitive-columns. Then build again.",
+                f"Runbook: {RUNBOOK}."]
+    if run_rc not in (None, 0) or manifest["missing_expected"]:
+        return [f"The run did not finish (exit {run_rc}) or a core diagnostic is missing "
+                f"({', '.join(manifest['missing_expected']) or 'none'}).",
+                "Fix the cause from evidence/logs/execution_warnings.log and build again with --run. "
+                "The reviewer can still read this packet, but no default may be decided from it.",
+                f"Runbook: {RUNBOOK}."]
+    return [f"Give {out / 'PROMPT.md'} to the Claude instance in this environment, with this "
+            "repository checkout and the packet folder. It writes results/EVAL_RESULTS.md and "
+            "results/eval_results.json and changes nothing.",
+            f"When it is done, run: {Path(sys.executable).name} tools/real_data_evidence_packet.py "
+            f"scan {out / 'results'}",
+            "Only results/ may leave this environment, and only after a clean scan. evidence/ stays "
+            "unless the data owner approves.",
+            "Bring results/ to the model owner (Pablo). A default changes only by that decision "
+            "(AGENTS.md rule 9); "
+            "record the outcome in ledger row 9.12.",
+            "If this mart version has no filled datasheet yet (ledger 10.4), ask the mart owner to "
+            "copy docs/datasheets/datasheet_template_real_mart.md to "
+            "docs/datasheets/datasheet_real_mart_<YYYY-MM>.md and fill it (no individual data).",
+            f"Runbook: {RUNBOOK}."]
+
+
+def scan_next_steps(directory: Path, findings: dict) -> list:
+    """What the operator does after ``scan``."""
+    if findings:
+        return [f"Do not move {directory} out of this environment.",
+                "Remove or aggregate what each finding names (identifiers, e-mails, home paths, "
+                "non-text files), then scan again until it prints clean.",
+                f"Runbook: {RUNBOOK}."]
+    return [f"{directory} may leave this environment. Hand it to Pablo for the decision on defaults.",
+            f"Runbook: {RUNBOOK}."]
+
+
 def cmd_build(args) -> int:
     config = _load_config(args.config)
     run_rc = _run_main(args.config, args.main_args) if args.run else None
@@ -147,13 +196,15 @@ def cmd_build(args) -> int:
         manifest = ep.build_packet(args.artifacts, out, tokens, _context(args, run_rc, cols, synthetic))
     except ep.PacketLeak as exc:
         print(f"REFUSED: {exc}", file=sys.stderr)
+        print(json.dumps({"next_steps": build_next_steps(out, None, run_rc)}, indent=2))
         return 2
     prompt = write_prompt(out, manifest)
     archive = shutil.make_archive(str(out), "zip", root_dir=out)
     print(json.dumps({"packet": str(out), "zip": archive, "prompt": str(prompt),
                       "files": len(manifest["files"]), "redactions": manifest["redactions"],
                       "missing_expected": manifest["missing_expected"],
-                      "pipeline_exit_code": run_rc}, indent=2))
+                      "pipeline_exit_code": run_rc,
+                      "next_steps": build_next_steps(out, manifest, run_rc)}, indent=2))
     return 0 if run_rc in (None, 0) and not manifest["missing_expected"] else 1
 
 
@@ -165,7 +216,8 @@ def cmd_scan(args) -> int:
                                      args.min_numeric_id_length)
     findings = ep.scan(args.directory, tokens)
     print(json.dumps({"directory": str(args.directory), "checked_identifiers": len(tokens),
-                      "findings": findings or "clean"}, indent=2))
+                      "findings": findings or "clean",
+                      "next_steps": scan_next_steps(args.directory, findings)}, indent=2))
     return 2 if findings else 0
 
 

@@ -10,6 +10,10 @@ independent Claude instance in that environment to evaluate the results.
 
 ## Use
 
+Operator steps, exit codes and the decision step are in the runbook,
+[section 6 of the execution manual](execution_ml_agents_copilot.md). `build` and `scan` also
+print them as `next_steps` for the outcome they had.
+
 ```
 # 1. Run the pipeline on the real panel (artifacts/data/data.csv) and build the packet.
 python tools/real_data_evidence_packet.py build --run

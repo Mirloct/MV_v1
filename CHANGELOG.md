@@ -11,6 +11,18 @@ the later one says so, but earlier numbers are not deleted.
 
 ---
 
+## 2026-12-01 — Real-data re-check in the runbook; next steps printed by the packet tool
+
+* **Runbook.** `docs/execution_ml_agents_copilot.md` gains section 6: when to run the
+  real-data re-check, the PowerShell commands, what each exit code means, the
+  independent review, the scan before anything leaves, the decision by PR (recorded
+  in ledger 9.12) and the mart datasheet (10.4). The flowchart and the cadence table
+  include it. `docs/documentation.html` regenerated, which also picks up earlier
+  edits to that manual that had not been rebuilt.
+* **Script.** `tools/real_data_evidence_packet.py build` and `scan` print
+  `next_steps` for their outcome: handover on success, fix-first after a failed run
+  or a missing diagnostic, keep-inside after a refusal or a scan finding.
+
 ## 2026-11-30 — Real-data evidence packet; planted re-check covers fusion; red-team fixes
 
 * **Evidence packet** (`tools/real_data_evidence_packet.py`, `docs/real_data_evidence_packet.md`).

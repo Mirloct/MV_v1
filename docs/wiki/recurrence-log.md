@@ -14,17 +14,18 @@ repeated pattern has no deep dive.
 | P-03 | An attribution/summary statistic disagrees with what actually drives the ranking | FUS-003 | 1 | — |
 | P-04 | Machine-specific paths or tools hardcoded in tests or scripts | FUS-004 | 1 | — |
 | P-05 | Dependency major-version behaviour change (pandas 3, Arrow strings) | FUS-005, TRIAGE-013 | 2 | [DD-02](#dd-02-pandas-3-string-semantics) |
-| P-06 | User-facing labels drift from the data they describe | FUS-007, FUS-011 | 2 | [DD-03](#dd-03-static-chrome-over-dynamic-content) |
+| P-06 | User-facing labels drift from the data they describe | FUS-007, FUS-011, FUS-016 | 3 | [DD-03](#dd-03-static-chrome-over-dynamic-content) |
 | P-07 | Complexity ratchet rejects inline feature growth | FUS-008 | 1 | — |
 | P-08 | Asynchronous UI updates race with browser assertions | FUS-009 | 1 | — |
-| P-09 | A documented statistical meaning that the computation does not have | FUS-010 | 1 | — |
+| P-09 | A documented statistical meaning that the computation does not have | FUS-010, FUS-014 | 2 | [DD-06](#dd-06-meaning-versus-computation) |
 | P-10 | Fixed pixel minimums in responsive layouts | FUS-012 | 1 | — |
 | P-11 | A default chosen on one benchmark that another benchmark (or the real data) contradicts | FUS-013 | 1 | — |
 | P-12 | An evidence claim is stated without its uncertainty, chance level or a naive baseline | STAT-001, STAT-003, STAT-005, STAT-008, STAT-010, STAT-013 | 6 | [DD-04](#dd-04-claims-without-a-null) |
-| P-13 | A synthetic generator or benchmark defect silently removes what it claims to test | STAT-002, STAT-009 | 2 | [DD-05](#dd-05-benchmark-construct-validity) |
+| P-13 | A synthetic generator or benchmark defect silently removes what it claims to test | STAT-002, STAT-009, FUS-017 | 3 | [DD-05](#dd-05-benchmark-construct-validity) |
 | P-14 | A preprocessing choice made for one model degrades another that shares it | STAT-006 | 1 | — |
 | P-15 | A threshold or calibration reference is set without a stated null or an out-of-sample check | STAT-004, STAT-007, STAT-012 | 3 | [DD-04](#dd-04-claims-without-a-null) |
 | P-16 | Labels are collected only where the model already alerted, then used to tune or evaluate it | STAT-011 | 1 | — |
+| P-17 | A synthetic-data assumption hard-coded in a production path | FUS-015 | 1 | — |
 
 ## DD-01 Closed detector lists
 
@@ -94,3 +95,18 @@ type. **Research question for the next recurrence:** should each benchmark
 refuse to report a type with fewer than 20 OOT entities, and should the
 synthetic panel add multivariate-only anomalies (today every type is visible on
 one or two columns, which favours marginal detectors such as ECOD and robust z)?
+
+## DD-06 Meaning versus computation
+
+**Shared cause:** A score was documented by what it is meant to say ("4.6 is
+the 1% tail", "deviation from the entity's own history"), and the code
+computed something that says it only in the easy case. FUS-010 failed under
+correlation between detectors; FUS-014 failed on flat or short histories.
+Both survived because no test checked the stated meaning on the hard case.
+
+**Systemic fix applied now:** each such score has a test that states the
+meaning as a measurable property on the hard case (calibrated tail mass under
+correlation; a spike after a flat history; no z before 3 prior periods).
+**Research question for the next recurrence:** should every docstring that
+gives a score a probabilistic or statistical meaning name the test that
+checks it, enforced by a lint over `src/`?

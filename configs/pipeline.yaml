@@ -123,3 +123,22 @@ vae:
     categorical: 1.0
   unknown_category_policy: explicit_token   # nivel no visto -> token UNKNOWN
   missing_category_policy: explicit_token   # nulo -> token MISSING
+
+# ---------------------------------------------------------------------------
+# Features de panel dentro de cada entidad (src/preprocessing/pipeline.py).
+# Apagadas por defecto: en datos reales estas variables vienen de un flujo
+# previo. Detalle y resultados medidos: docs/panel_features.md.
+# ---------------------------------------------------------------------------
+features:
+  # panel_features: false        # true = agrega lag/diff/ratio/own_z por entidad
+  # Columnas monetarias de las que se derivan. [] = lista del panel sintético.
+  # panel_columns: [saldo, monto_transacciones]
+  # own_z_method: robust         # robust: mediana/MAD; classic: media/desv. (comparación)
+  # own_z_min_history: 3         # periodos previos mínimos antes de dar un own_z
+  # scale_floor_fraction: 0.01   # piso de escala = fracción de la escala robusta de la columna
+  # Residual contextual (anomalía para su mes o su grupo, no para el total):
+  #   none   : no agrega nada (default)
+  #   period : desvío frente a las demás entidades del mismo mes
+  #   peer   : desvío frente a su grupo (peer_group_column) en el mismo mes
+  # contextual_residual: none
+  # peer_group_column: segment

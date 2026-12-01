@@ -30,6 +30,7 @@ persisted and reused unchanged at inference.
 from __future__ import annotations
 
 import logging
+import warnings
 from typing import Optional, Sequence
 
 import numpy as np
@@ -198,6 +199,25 @@ _DEFAULT_PANEL_FEATURE_COLS: tuple[str, ...] = (
     "monthly_transactions_count",
 )
 
+#: ``own_z`` methods. ``robust`` (default): median and 1.4826*MAD of the
+#: strictly-prior periods, scale floored, and only once ``own_z_min_history``
+#: prior values exist. ``classic``: the historical mean/std z kept for A/B
+#: comparison (it returns 0 whenever the prior std is 0, so a spike after a
+#: flat history is invisible, and it is defined from 2 prior periods, where the
+#: std of two numbers is mostly noise).
+OWN_Z_METHODS: tuple[str, ...] = ("robust", "classic")
+
+#: Contextual residual. ``none`` (default) adds nothing. ``period``: deviation
+#: of the value from the cross-section of the SAME period (median, 1.4826*MAD),
+#: which removes common month shocks and seasonality. ``peer``: the same, but
+#: against the entities of the same ``peer_group_col`` value in that period,
+#: falling back to the whole period when the peer cell has fewer than
+#: ``_MIN_CONTEXT_GROUP`` rows. A period with fewer rows than that gets the
+#: neutral 0: a median of a handful of entities is not a context.
+CONTEXTUAL_RESIDUALS: tuple[str, ...] = ("none", "period", "peer")
+_MIN_CONTEXT_GROUP = 20
+_MAD_TO_SD = 1.4826
+
 _RARE_BUCKET = "__rare__"
 
 
@@ -343,6 +363,50 @@ class FrequencyEncoder(BaseEstimator, TransformerMixin):
         return np.asarray([f"{c}_freq" for c in input_features], dtype=object)
 
 
+def _expanding_robust_z(values: np.ndarray, rank: np.ndarray, group: np.ndarray,
+                        min_history: int, floor: float) -> np.ndarray:
+    """Causal robust z of each value against its entity's strictly-prior values.
+
+    ``values``, ``rank`` (0-based position within the entity, time order) and
+    ``group`` (entity code) are aligned. The z is
+    ``(x - median(prior)) / max(1.4826 * MAD(prior), floor)`` and is NaN (the
+    caller fills the neutral 0) until ``min_history`` non-missing prior values
+    exist. Built on an entity x position matrix, one vectorised step per
+    position, so the cost is O(max_periods^2 x entities).
+    """
+    n_groups = int(group.max()) + 1 if len(group) else 0
+    width = int(rank.max()) + 1 if len(rank) else 0
+    grid = np.full((n_groups, width), np.nan)
+    grid[group, rank] = values
+    out = np.full((n_groups, width), np.nan)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)   # all-NaN slices -> NaN, by design
+        for k in range(int(min_history), width):
+            prior = grid[:, :k]
+            enough = np.sum(np.isfinite(prior), axis=1) >= min_history
+            if not enough.any():
+                continue
+            med = np.nanmedian(prior[enough], axis=1)
+            mad = np.nanmedian(np.abs(prior[enough] - med[:, None]), axis=1)
+            scale = np.maximum(_MAD_TO_SD * mad, floor)
+            out[enough, k] = (grid[enough, k] - med) / scale
+    return out[group, rank]
+
+
+def _group_robust_z(values: pd.Series, keys: list, floor: float, with_size: bool = False):
+    """Robust z of each value against the other rows sharing its ``keys`` (median, MAD)."""
+    frame = pd.concat([values.rename("_v"), *keys], axis=1)
+    by = [k.name for k in keys]
+    grp = frame.groupby(by, sort=False, dropna=False)["_v"]
+    med = grp.transform("median")
+    mad = (frame["_v"] - med).abs().groupby([frame[b] for b in by], sort=False, dropna=False).transform("median")
+    scale = np.maximum(_MAD_TO_SD * mad.to_numpy(dtype="float64"), floor)
+    z = (frame["_v"].to_numpy(dtype="float64") - med.to_numpy(dtype="float64")) / scale
+    if with_size:
+        return z, grp.transform("count").to_numpy(dtype="float64")
+    return z
+
+
 class PanelFeatureEngineer(BaseEstimator, TransformerMixin):
     """Clean keys/dtypes and (optionally) add within-entity panel features.
 
@@ -361,7 +425,13 @@ class PanelFeatureEngineer(BaseEstimator, TransformerMixin):
     * ``{col}_lag1``  -- previous-period value,
     * ``{col}_diff1`` -- change vs the previous period,
     * ``{col}_own_z`` -- deviation from the entity's own expanding history
-      (causal z-score using only strictly-prior periods),
+      (causal; strictly-prior periods only). Default ``own_z_method="robust"``:
+      median and 1.4826*MAD, defined only from ``own_z_min_history`` (3) prior
+      values, scale floored at ``scale_floor_fraction`` x the column's robust
+      scale on the fit window (R-10),
+    * ``{col}_ctx_z`` -- only with ``contextual_residual`` ``period``/``peer``:
+      robust deviation from the same period's cross-section (or the entity's
+      peer cell in that period). Off by default,
 
     plus a cyclical ``{time}_month_sin`` / ``{time}_month_cos`` seasonality
     encoding. These directly serve the "local" (own-history) and "contextual"
@@ -378,9 +448,12 @@ class PanelFeatureEngineer(BaseEstimator, TransformerMixin):
     Every feature produced here is **causal**: lags and diffs look strictly
     backwards, ``own_z`` uses only strictly-prior periods, ratios are
     within-row, and the seasonality encoding is a function of the timestamp
-    alone. Nothing is estimated from the data, so this step may -- and must --
-    run over the whole panel even when downstream steps are fitted on a
-    subset; see the ``fit_mask`` argument of :func:`fit_transform_panel`.
+    alone. ``ctx_z`` uses the same period's cross-section, which is known when
+    that period is scored, never a later one. The only estimated statistic is
+    the per-column scale floor, fitted on ``fit_window_mask`` rows, so this step
+    may -- and must -- run over the whole panel even when downstream steps are
+    fitted on a subset; see the ``fit_mask`` argument of
+    :func:`fit_transform_panel`.
     """
 
     def __init__(
@@ -393,7 +466,17 @@ class PanelFeatureEngineer(BaseEstimator, TransformerMixin):
         lag_horizons: Optional[Sequence[int]] = None,
         fit_window_mask: Optional[np.ndarray] = None,
         excluded_columns: Optional[Sequence[str]] = None,
+        own_z_method: str = "robust",
+        own_z_min_history: int = 3,
+        scale_floor_fraction: float = 0.01,
+        contextual_residual: str = "none",
+        peer_group_col: Optional[str] = None,
     ):
+        self.own_z_method = own_z_method
+        self.own_z_min_history = own_z_min_history
+        self.scale_floor_fraction = scale_floor_fraction
+        self.contextual_residual = contextual_residual
+        self.peer_group_col = peer_group_col
         self.entity_col = entity_col
         self.time_col = time_col
         self.add_panel_features = add_panel_features
@@ -407,6 +490,7 @@ class PanelFeatureEngineer(BaseEstimator, TransformerMixin):
     def fit(self, X: pd.DataFrame, y=None):
         if not isinstance(X, pd.DataFrame):
             raise TypeError("PanelFeatureEngineer requires a pandas DataFrame")
+        self._validate_options(X)
         # `keys`: every column dropped before feature building -- the panel keys plus
         # `excluded_columns` (target/identification-only columns; see `key_columns`).
         keys = {self.entity_col, self.time_col, *(self.excluded_columns or ())} - {None}
@@ -464,13 +548,8 @@ class PanelFeatureEngineer(BaseEstimator, TransformerMixin):
         if panel_cols and not horizons:
             horizons = [1]
 
-        engineered = [name for _, _, name in ratio_specs]
-        for col in panel_cols:
-            for h in horizons:
-                engineered += [f"{col}_lag{h}", f"{col}_diff{h}", f"{col}_ratio{h}"]
-            engineered.append(f"{col}_own_z")
-        if self.add_panel_features and self.time_col is not None:
-            engineered += [f"{self.time_col}_month_sin", f"{self.time_col}_month_cos"]
+        engineered = self._engineered_names(ratio_specs, panel_cols, horizons)
+        self.scale_floor_ = self._fit_scale_floors(X, panel_cols)
 
         self.kept_columns_ = kept
         self.panel_cols_ = panel_cols
@@ -508,6 +587,8 @@ class PanelFeatureEngineer(BaseEstimator, TransformerMixin):
 
         if self.panel_cols_:
             self._add_panel_features(df, res, n)
+            if self._context_active():
+                self._add_context_residuals(df, res)
         if self.add_panel_features and self.time_col is not None:
             months = pd.DatetimeIndex(pd.to_datetime(df[self.time_col], errors="coerce")).month.to_numpy(
                 dtype="float64"
@@ -549,23 +630,101 @@ class PanelFeatureEngineer(BaseEstimator, TransformerMixin):
                     ratio = np.where(lag_arr > 0, s_arr / lag_arr, 1.0)
                 self._scatter(res, pos, f"{col}_ratio{h}", ratio, fill=1.0)
 
-            v0 = s.fillna(0.0)
-            sq = v0 * v0
-            nn = s.notna().astype("float64")
-            work["_v0"], work["_sq"], work["_nn"] = v0.to_numpy(), sq.to_numpy(), nn.to_numpy()
-            g2 = work.groupby("_g", sort=False)
-            sum_prev = g2["_v0"].cumsum().to_numpy() - work["_v0"].to_numpy()
-            sq_prev = g2["_sq"].cumsum().to_numpy() - work["_sq"].to_numpy()
-            cnt_prev = g2["_nn"].cumsum().to_numpy() - work["_nn"].to_numpy()
-
-            with np.errstate(divide="ignore", invalid="ignore"):
-                mean_prev = np.where(cnt_prev > 0, sum_prev / cnt_prev, np.nan)
-                var_prev = np.where(cnt_prev > 1, sq_prev / cnt_prev - mean_prev**2, np.nan)
-                var_prev = np.clip(var_prev, 0.0, None)
-                std_prev = np.sqrt(var_prev)
-                own_z = np.where(std_prev > 0, (s.to_numpy() - mean_prev) / std_prev, 0.0)
-
+            if self.own_z_method == "classic":
+                own_z = self._classic_own_z(work, col)
+            else:
+                own_z = _expanding_robust_z(
+                    s_arr, grp.cumcount().to_numpy(), grp.ngroup().to_numpy(),
+                    int(self.own_z_min_history), self.scale_floor_.get(col, 1.0))
             self._scatter(res, pos, f"{col}_own_z", own_z)
+
+    @staticmethod
+    def _classic_own_z(work: pd.DataFrame, col: str) -> np.ndarray:
+        """The historical expanding mean/std z (kept as ``own_z_method="classic"``)."""
+        s = work[col]
+        v0 = s.fillna(0.0)
+        nn = s.notna().astype("float64")
+        work["_v0"], work["_sq"], work["_nn"] = v0.to_numpy(), (v0 * v0).to_numpy(), nn.to_numpy()
+        g2 = work.groupby("_g", sort=False)
+        sum_prev = g2["_v0"].cumsum().to_numpy() - work["_v0"].to_numpy()
+        sq_prev = g2["_sq"].cumsum().to_numpy() - work["_sq"].to_numpy()
+        cnt_prev = g2["_nn"].cumsum().to_numpy() - work["_nn"].to_numpy()
+        with np.errstate(divide="ignore", invalid="ignore"):
+            mean_prev = np.where(cnt_prev > 0, sum_prev / cnt_prev, np.nan)
+            var_prev = np.where(cnt_prev > 1, sq_prev / cnt_prev - mean_prev**2, np.nan)
+            std_prev = np.sqrt(np.clip(var_prev, 0.0, None))
+            return np.where(std_prev > 0, (s.to_numpy() - mean_prev) / std_prev, 0.0)
+
+    def _engineered_names(self, ratio_specs, panel_cols, horizons) -> list:
+        """Output names of the engineered columns, in the order ``transform`` writes them."""
+        engineered = [name for _, _, name in ratio_specs]
+        for col in panel_cols:
+            for h in horizons:
+                engineered += [f"{col}_lag{h}", f"{col}_diff{h}", f"{col}_ratio{h}"]
+            engineered.append(f"{col}_own_z")
+        if self._context_active():
+            engineered += [f"{col}_ctx_z" for col in panel_cols]
+        if self.add_panel_features and self.time_col is not None:
+            engineered += [f"{self.time_col}_month_sin", f"{self.time_col}_month_cos"]
+        return engineered
+
+    def _validate_options(self, X: pd.DataFrame) -> None:
+        if self.own_z_method not in OWN_Z_METHODS:
+            raise ValueError(f"own_z_method={self.own_z_method!r}; valid: {list(OWN_Z_METHODS)}")
+        if int(self.own_z_min_history) < 2:
+            raise ValueError("own_z_min_history must be >= 2 (a scale needs two prior values)")
+        if not float(self.scale_floor_fraction) > 0.0:
+            raise ValueError("scale_floor_fraction must be > 0 (a zero floor divides by a zero MAD)")
+        if self.contextual_residual not in CONTEXTUAL_RESIDUALS:
+            raise ValueError(f"contextual_residual={self.contextual_residual!r}; "
+                             f"valid: {list(CONTEXTUAL_RESIDUALS)}")
+        if self.contextual_residual == "peer" and (
+                not self.peer_group_col or self.peer_group_col not in X.columns):
+            raise ValueError(f"contextual_residual='peer' needs peer_group_col naming a panel column; "
+                             f"got {self.peer_group_col!r}")
+
+    def _context_active(self) -> bool:
+        return bool(self.add_panel_features and self.time_col is not None
+                    and self.contextual_residual != "none")
+
+    def _fit_scale_floors(self, X: pd.DataFrame, panel_cols: Sequence[str]) -> dict:
+        """Per column: ``scale_floor_fraction`` x the column's robust scale on the fit window.
+
+        This is the one statistic the engineer estimates, and only from the fit
+        window (``fit_window_mask``), so it cannot carry test/OOT information.
+        It puts the floor in the column's own units: without it a flat history
+        (MAD 0) makes any change an infinite z.
+        """
+        window = X
+        if self.fit_window_mask is not None:
+            mask = np.asarray(self.fit_window_mask, dtype=bool).ravel()
+            if mask.shape[0] == len(X) and mask.any():
+                window = X.loc[mask]
+        floors = {}
+        for col in panel_cols:
+            v = pd.to_numeric(window[col], errors="coerce").to_numpy(dtype="float64")
+            v = v[np.isfinite(v)]
+            scale = _MAD_TO_SD * float(np.median(np.abs(v - np.median(v)))) if v.size else 0.0
+            if not scale > 0 and v.size > 1:
+                scale = float(np.std(v))
+            floors[col] = float(self.scale_floor_fraction) * (scale if scale > 0 else 1.0)
+        return floors
+
+    def _add_context_residuals(self, df: pd.DataFrame, res: pd.DataFrame) -> None:
+        """``{col}_ctx_z``: robust deviation from the same-period cross-section (or peer cell)."""
+        period = pd.to_datetime(df[self.time_col], errors="coerce")
+        keys = [period.rename("_t")]
+        if self.contextual_residual == "peer":
+            keys.append(df[self.peer_group_col].astype("string").fillna("__na__").rename("_peer"))
+        for col in self.panel_cols_:
+            v = pd.to_numeric(df[col], errors="coerce").astype("float64")
+            floor = self.scale_floor_.get(col, 1.0)
+            z, n_period = _group_robust_z(v, [keys[0]], floor, with_size=True)
+            z = np.where(n_period >= _MIN_CONTEXT_GROUP, z, np.nan)   # a thin month is noise
+            if len(keys) == 2:
+                z_peer, n_peer = _group_robust_z(v, keys, floor, with_size=True)
+                z = np.where(n_peer >= _MIN_CONTEXT_GROUP, z_peer, z)
+            res[f"{col}_ctx_z"] = np.nan_to_num(z, nan=0.0, posinf=0.0, neginf=0.0)
 
     @staticmethod
     def _scatter(
@@ -897,6 +1056,11 @@ def build_preprocessing_pipeline(
     fit_window_mask: Optional[np.ndarray] = None,
     sparse_threshold: float = 0.3,
     random_state: int = 0,
+    own_z_method: str = "robust",
+    own_z_min_history: int = 3,
+    scale_floor_fraction: float = 0.01,
+    contextual_residual: str = "none",
+    peer_group_col: Optional[str] = None,
 ) -> Pipeline:
     """Assemble a fit/transform-able, picklable preprocessing pipeline.
 
@@ -930,6 +1094,9 @@ def build_preprocessing_pipeline(
         sparse_threshold: ColumnTransformer sparse/dense cut-over.
         random_state: Seed for the (stochastic) QuantileTransformer and for the
             ``"auto"`` transform diagnostics.
+        own_z_method, own_z_min_history, scale_floor_fraction,
+        contextual_residual, peer_group_col: see :class:`PanelFeatureEngineer`
+            (:data:`OWN_Z_METHODS`, :data:`CONTEXTUAL_RESIDUALS`).
 
     Returns:
         A two-step ``Pipeline`` (``panel_features`` then ``column_transform``).
@@ -948,6 +1115,11 @@ def build_preprocessing_pipeline(
         # "puesto"; anything else in configs/pipeline.yaml's data.identification_columns).
         # See src/data/loader.py::key_columns -- the one place that exclusion set is built.
         excluded_columns=key_columns(schema) - {schema.entity_col, schema.time_col},
+        own_z_method=own_z_method,
+        own_z_min_history=own_z_min_history,
+        scale_floor_fraction=scale_floor_fraction,
+        contextual_residual=contextual_residual,
+        peer_group_col=peer_group_col,
     )
 
     cat_selector = make_column_selector(dtype_include=list(CATEGORICAL_DTYPES))
@@ -1233,9 +1405,11 @@ def fit_transform_panel(
     -------------------------------------------------------------------------
     The pipeline has two stages, and only one of them can leak:
 
-    1. :class:`PanelFeatureEngineer` estimates **nothing**. Lags and diffs look
-       strictly backwards, ``own_z`` uses only strictly-prior periods, ratios
-       are within-row and the month encoding is a function of the timestamp.
+    1. :class:`PanelFeatureEngineer` estimates nothing from out-of-fit rows.
+       Lags and diffs look strictly backwards, ``own_z`` uses only
+       strictly-prior periods, ratios are within-row and the month encoding is
+       a function of the timestamp. Its one statistic, the per-column scale
+       floor of ``own_z``/``ctx_z``, is estimated on ``fit_window_mask`` only.
        It runs over the **whole panel**.
     2. The ``ColumnTransformer`` estimates everything that can leak: imputation
        medians, scaler means/variances, the Yeo-Johnson exponents, one-hot
@@ -1288,7 +1462,7 @@ def fit_transform_panel(
                 )
             if not mask.any():
                 raise ValueError("fit_mask selects no rows")
-            # Stage 1 over the full panel (causal, estimates nothing) ...
+            # Stage 1 over the full panel (causal; only its scale floor uses the fit window) ...
             features = engineer.fit_transform(df)
             # ... stage 2 estimated on the masked subset only.
             column_transform.fit(features.loc[mask])

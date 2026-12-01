@@ -88,7 +88,7 @@ _QUIET.setLevel(logging.WARNING)
 _MIN_FIT_ROWS = 200
 _MIN_OOT_ROWS = 30
 
-_RE_PANEL_HIST = re.compile(r"^num__.+_(lag|diff|ratio)\d+$|^num__.+_own_z$")
+_RE_PANEL_HIST = re.compile(r"^num__.+_(lag|diff|ratio)\d+$|^num__.+_(own|ctx)_z$")
 
 
 # --------------------------------------------------------------------------- #

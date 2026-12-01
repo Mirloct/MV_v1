@@ -277,7 +277,7 @@ FEATURE_FAMILY_PREFIXES = (
     ("cyc__", "Calendario / cíclico"),
     ("bool__", "Booleano de negocio"),
 )
-FEATURE_FAMILY_PANEL_MARKERS = ("_lag", "_diff", "_ratio", "_own_z")
+FEATURE_FAMILY_PANEL_MARKERS = ("_lag", "_diff", "_ratio", "_own_z", "_ctx_z")
 FEATURE_FAMILY_PANEL = "Panel / rezago"
 FEATURE_FAMILY_DERIVED = "Salida de otro modelo"
 FEATURE_FAMILY_UNKNOWN = "Sin familia declarada"

@@ -180,6 +180,15 @@ class PipelineConfig:
     # upstream flow, so generating them here would duplicate/conflict with that.
     # Still available for the synthetic-data workflow via --panel-features.
     panel_features: bool = False
+    # Panel-feature options (only used when panel_features is on); all set in the
+    # `features:` block of configs/pipeline.yaml. `panel_feature_cols` empty = the
+    # built-in synthetic column list (R-11: real panels name their own columns).
+    panel_feature_cols: tuple = ()
+    own_z_method: str = "robust"          # R-10: median/MAD, >= own_z_min_history prior periods
+    own_z_min_history: int = 3
+    panel_scale_floor_fraction: float = 0.01
+    contextual_residual: str = "none"     # "period" | "peer": same-month cross-section residual
+    peer_group_column: str = ""
     tune: bool = True
     # On-demand suite mode: load the already-tuned, already-fitted detectors
     # from `artifacts/models/` instead of tuning/fitting new ones (see
@@ -539,6 +548,24 @@ def _read_best_params(path: str) -> dict:
         return data.get("best_params", {}) or {}
     except Exception:
         return {}
+
+
+def _panel_feature_kwargs(config: "PipelineConfig") -> dict:
+    """The panel-feature arguments of ``fit_transform_panel``, one place for every caller."""
+    return {
+        "add_panel_features": config.panel_features,
+        "panel_feature_cols": tuple(config.panel_feature_cols) or None,
+        "own_z_method": config.own_z_method,
+        "own_z_min_history": config.own_z_min_history,
+        "scale_floor_fraction": config.panel_scale_floor_fraction,
+        "contextual_residual": config.contextual_residual,
+        "peer_group_col": config.peer_group_column or None,
+    }
+
+
+def _panel_feature_record(config: "PipelineConfig") -> Optional[dict]:
+    """The panel-feature options for run metadata; ``None`` when panel features are off."""
+    return _panel_feature_kwargs(config) if config.panel_features else None
 
 
 def _event_supervision_config(config: "PipelineConfig"):
@@ -969,6 +996,21 @@ def _fusion_rule_review(config, models: dict, masks: dict, event_prepared, logge
     models["fusion"][2]["rule_review"] = {**rec, "report": paths["markdown"]}
     return review
 
+
+
+def _error_taxonomy_phase(config, models: dict, df, keys, schema, oot_mask, run_id: str, logger) -> Optional[dict]:
+    """Gap review item 3 / R-07: ``error_taxonomy.{csv,md}`` plus the run's random audit draw.
+
+    Non-blocking: the queue is already final. See src/evaluation/error_taxonomy.py.
+    """
+    from src.evaluation.error_taxonomy import run_taxonomy
+
+    try:
+        return run_taxonomy(models, df, keys, schema, oot_mask, run_id=run_id,
+                            segment_col=config.diagnostic_segment_column, out_dir=REPORTS_DIR, logger=logger)
+    except Exception as exc:  # evidence, not load-bearing
+        logger.warning("Error taxonomy failed (%s); the queue is unaffected.", exc)
+        return None
 
 def _metric_matrix(detector, X_model):
     """Distance-based views (silhouette, PCA/UMAP) must not read category *indices* as magnitudes:
@@ -1781,9 +1823,9 @@ def run_pipeline(config: PipelineConfig) -> dict:
             categorical_encoding=config.categorical_encoding,
             rare_min_frequency=config.rare_min_frequency,
             impute_numeric=config.impute_numeric,
-            add_panel_features=config.panel_features,
             random_state=config.seed,
             return_pipeline=True,
+            **_panel_feature_kwargs(config),
         )
         n_features = len(feature_names)
         from src.utils.reuse_contract import (
@@ -2467,6 +2509,8 @@ def run_pipeline(config: PipelineConfig) -> dict:
     fusion_review = _fusion_rule_review(config, models, {"val": val_mask, "test": test_mask, "oot": oot_mask},
                                         event_prepared, logger)
     _add_figs(figures, _review_figures(fusion_review, models, oot_mask))
+    # Gap review item 3 / R-07: where the shipped queue errs, next to a random audit draw below its cut.
+    _error_taxonomy_phase(config, models, df, keys, schema, oot_mask, ctx.run_id, logger)
     # Headline "flagged for review" count for the report's hero figure --
     # deliberately NOT the ground-truth positive count (`n_pos` above): that
     # answers "how many are truly anomalous," which is unknowable on real,
@@ -2953,8 +2997,8 @@ def run_pipeline(config: PipelineConfig) -> dict:
                         "categorical_encoding": config.categorical_encoding,
                         "rare_min_frequency": config.rare_min_frequency,
                         "impute_numeric": config.impute_numeric,
-                        "add_panel_features": config.panel_features,
                         "random_state": config.seed,
+                        **_panel_feature_kwargs(config),
                     },
                 )
                 _experiment_settings = {
@@ -3316,6 +3360,7 @@ def run_pipeline(config: PipelineConfig) -> dict:
                 "iforest_numeric_view": config.iforest_numeric_view,
                 "categorical_encoding": config.categorical_encoding,
                 "panel_features": config.panel_features,
+                "panel_feature_options": _panel_feature_record(config),
                 "tuning": config.tune,
                 "threshold_method": config.threshold_method,
                 "threshold_percentile": config.threshold_percentile,

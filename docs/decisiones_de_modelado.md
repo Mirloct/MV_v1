@@ -268,7 +268,7 @@ decisión de pre-modelamiento más consecuente del proyecto.
 | `standard` | Solo ubicación/escala; forma intacta | Indiferente (invariante monótono) | Bien: gradientes acotados |
 | `robust` | Ídem, con mediana/IQR | **Mejor** (PR-AUC OOT 0.272) | **Rompe**: 100% NaN |
 | `log1p` | Comprime la cola derecha | Pierde algo de señal de cola | Bien |
-| `yeo-johnson` | Ajusta un exponente hacia normal | PR-AUC OOT 0.117 | Bien — **es el default** |
+| `yeo-johnson` | Ajusta un exponente hacia normal | PR-AUC OOT 0.117 | Bien — **default de la matriz del VAE** |
 | `quantile` | Normaliza por rangos | **Destructivo** | Bien |
 
 **Por qué `robust` rompe el VAE.** Deja intacta la cola pesada, que en unidades
@@ -286,6 +286,16 @@ modelos comparten una sola matriz. `robust` gana para el bosque pero deja al
 VAE inutilizable, así que el default es el compromiso que mantiene a ambos
 funcionando. Es una decisión consciente, no un descuido — está registrada en
 `CONTEXT.md` y en `docs/leakage_free_pipeline.md`.
+
+**Actualización 2026-11-30 (PR #12): el bosque ya no usa esta matriz.** El
+conflicto de arriba se resolvió con una vista propia para el Isolation Forest
+(`src/preprocessing/iforest_view.py`, `iforest_numeric_view: untransformed`):
+los valores imputados sin transformación, con las mismas features de panel.
+`yeo-johnson` sigue siendo el default **solo para el VAE**. Medido en 20
+semillas nuevas (201–220): recall OOT P95 por entidad +0.247 [IC 95 % +0.228,
++0.267] frente al bosque sobre Yeo-Johnson, 20/20 semillas, Holm p<0.001
+(`docs/statistical_audit_2026-11-30.md`). Cada corrida vuelve a medir la
+compresión de cola (`view_diagnostics`) para justificar un cambio con datos reales.
 
 ### 2.3 Los dos peligros de varianza cero
 

@@ -61,6 +61,8 @@ same family-wise error and is never less powerful.
 | 101–120 | This audit's confirmation; first sight of the IF-transform result | spent |
 | 201–220 | Reserved: confirm any default chosen from 101–120 (IF transform, fusion rule) | fresh |
 | 301–310 | Second-pass route benchmark rerun | spent |
+| 401–420 | Gap review: panel contrast arms (classic / robust own_z, month residual), kNN, LOF; read once (docs/panel_features.md) | spent |
+| 501–520 | Gap review, pre-registered: own-history detector (`own_z_max`, `fusion_if_panel_ownz`) vs `if_panel_robust` on local and all-types recall, Holm (docs/panel_features.md) | spent |
 
 ## 3. Results on 20 fresh seeds (101–120)
 

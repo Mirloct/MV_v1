@@ -244,3 +244,77 @@ Research behind these fixes is in [score_fusion.md](../score_fusion.md)
 - **Replay:** `python tools/public_dataset_benchmark.py --data-dir <npz> --seeds 3`,
   then read `fusion_rule_review.md` from any real run.
 - **Recurrence:** P-11
+
+## FUS-014 `own_z` hid a spike after a flat history and fired on two points
+
+- **Context:** Gap review R-10 of the within-entity panel features.
+- **Symptom:** An entity at 10, 10, 10, 10, 10, then 50 got `own_z = 0` on
+  the jump. An entity with only two prior months already got a z-score.
+- **Diagnostics:** Read the expanding mean/std code. `np.where(std_prev > 0,
+  …, 0.0)` maps a zero prior std to 0, and the count guard was `cnt_prev > 1`.
+- **Root cause:** A mean/std z with no scale floor and no minimum history.
+  "Deviation from the entity's own history" was the documented meaning, but
+  the computation does not have it on flat or short histories.
+- **Fix:** `own_z_method: robust` (default): median and 1.4826·MAD of at least
+  3 strictly-prior values, with a scale floor in the column's own units
+  (fitted on the fit window). `classic` is kept for A/B.
+- **Proof:** `tests/test_panel_contrast_features.py::test_robust_own_z_sees_a_spike_after_a_flat_history_that_classic_hides`,
+  `tests/test_panel_contrast_features.py::test_own_z_is_neutral_until_min_history_prior_periods`,
+  `tests/test_panel_contrast_features.py::test_scale_floor_is_in_the_columns_units_and_is_fitted_on_the_fit_window_only`
+- **Replay:** `pytest tests/test_panel_contrast_features.py -q`, then the
+  benchmark on seeds 401–420 (docs/panel_features.md).
+- **Recurrence:** P-09
+
+## FUS-015 Panel features only knew the synthetic column names
+
+- **Context:** Gap review R-11.
+- **Symptom:** With `--panel-features` on a real panel, no lag/diff/own_z
+  column appeared, and no warning said why.
+- **Diagnostics:** `PanelFeatureEngineer.fit` intersects the panel with
+  `_DEFAULT_PANEL_FEATURE_COLS`, which lists the generator's names
+  (`account_balance`, `income`, …). No config key could override it.
+- **Root cause:** A synthetic-data assumption was hard-coded in a production
+  path, with a silent skip for absent columns.
+- **Fix:** `features.panel_columns` (plus every other panel option) in
+  `configs/pipeline.yaml`, carried by `main._panel_feature_kwargs` to the
+  pipeline, the section-9 backtests and the run metadata.
+- **Proof:** `tests/test_panel_contrast_features.py::test_panel_columns_are_configurable_and_reach_the_engineer`,
+  `tests/test_panel_contrast_features.py::test_bad_features_values_in_the_config_file_stop_the_run`
+- **Replay:** set `features.panel_columns: [<real columns>]`, run, and check
+  `*_own_z` in the feature list of `execution.log`.
+- **Recurrence:** P-17
+
+## FUS-016 Docs still said the forest reads the Yeo-Johnson matrix
+
+- **Context:** The course thread reran main after PR #12.
+- **Symptom:** `docs/decisiones_de_modelado.md`, `docs/models_isolation_forest.md`
+  and the README presented `yeo-johnson` as the forest's input and default.
+- **Diagnostics:** `main.PipelineConfig.iforest_numeric_view` is
+  `"untransformed"` since PR #12; the docs predate it.
+- **Root cause:** A default changed in code; prose describing it was not part
+  of the change.
+- **Fix:** All three docs now say the Yeo-Johnson matrix is the VAE's and
+  cite the 20-seed evidence for the forest's own view. The models doc example
+  builds the forest's view.
+- **Proof:** `tests/test_docs_forest_view.py::test_docs_name_the_forests_shipped_view_and_never_call_yeo_johnson_its_default`
+- **Replay:** `grep -n "yeo-johnson" docs/decisiones_de_modelado.md docs/models_isolation_forest.md README.md`
+- **Recurrence:** P-06
+
+## FUS-017 The benchmark cannot see the `own_z` fix
+
+- **Context:** Seeds 401–420, robust vs classic `own_z`.
+- **Symptom:** Robust `own_z` vs classic: +0.003 all-types recall [−0.003,
+  +0.009], Holm p=0.21. The fix that the unit tests prove made no measurable
+  difference.
+- **Diagnostics:** The generator plants local anomalies as a 6× jump from the
+  entity's mean on noisy histories. It never plants a flat history followed
+  by a spike, or a jump at month 2 or 3, which are the two cases the fix
+  changes.
+- **Root cause:** The test bed does not contain the failure mode being fixed,
+  so the benchmark cannot confirm or refute the fix.
+- **Fix:** The fix is justified by unit tests, not by the benchmark, and
+  `docs/panel_features.md` states that limit. Open: add flat-history spikes to
+  the generator.
+- **Proof:** `tests/test_panel_contrast_features.py::test_robust_own_z_sees_a_spike_after_a_flat_history_that_classic_hides`
+- **Replay:** `python tools/score_fusion_benchmark.py --seeds 20 --seed-start 401`
+- **Recurrence:** P-13

@@ -6,6 +6,9 @@ callback per arm. Writes ``real_data_default_check.{json,md}``.
 Created: 2026-11-30
 Last modified: 2026-11-30
 Changelog: 2026-11-30 — first version (spec from the statistical audit thread).
+           2026-11-30 — fusion arms (rule and fusion-vs-single re-check, audit §6);
+                        a switch also needs Holm p < ALPHA, not only a CI above zero;
+                        dependency planting draws every column from a different donor.
 
 Why: a default chosen on synthetic data must be re-checked on the data it is
 used on (standing project rule). Labels are absent on a real run, so we plant
@@ -19,8 +22,8 @@ not detection of real fraud.
 
 Types: global (beyond the train max), local (inside the population band but
 >= 6 sd from the entity's own history; entities with >= 3 prior periods),
-dependency (one column swapped with another entity's value in the same period:
-marginals kept, correlations broken), clustered (a near-identical small group
+dependency (every column of the row taken from a different entity in the same
+period: marginals kept, joint structure broken), clustered (a near-identical small group
 in one period). Contextual is reported "not tested" unless a seasonal column is
 configured.
 """
@@ -40,6 +43,7 @@ from src.evaluation.benchmark_stats import chance_recall, compare_family, paired
 TYPES = ("global", "local", "dependency", "clustered")
 QUEUE_PCT = 95.0
 PRACTICAL_MARGIN = 0.02
+ALPHA = 0.05
 LIMIT_NOTE = ("Planted anomalies test sensitivity to the anomaly types defined here, "
               "not detection of real fraud.")
 
@@ -122,14 +126,21 @@ def _plant_local(frame, panel, rng, pool, k, cols):
 
 
 def _plant_dependency(frame, panel, rng, pool, k, cols):
+    """Every column of the row from a different random donor in the same period.
+
+    Each value is a real value of its column (marginals kept) but the row's joint
+    structure is that of independent columns, the dependency anomaly of ADBench
+    (Han et al. 2022). The first version swapped one column from one donor, which
+    leaves the row almost unchanged and was at chance for every arm.
+    """
     chosen = [pool.pop() for _ in range(min(k, len(pool)))]
     ents, times = frame[panel.entity_col].to_numpy(), frame[panel.time_col].to_numpy()
     for ent in chosen:
         row = _val_row_of(frame, panel, ent, rng)
         donors = np.flatnonzero((times == times[row]) & (ents != ent))
-        col = cols[rng.integers(len(cols))]
-        loc = frame.columns.get_loc(col)
-        frame.iat[row, loc] = frame.iat[int(rng.choice(donors)), loc]
+        for col in cols:
+            loc = frame.columns.get_loc(col)
+            frame.iat[row, loc] = frame.iat[int(rng.choice(donors)), loc]
     return chosen
 
 
@@ -233,16 +244,44 @@ def decide(runs, reference: str, arms: Sequence[str]) -> dict:
 
 def _verdict(reference: str, comparisons: dict) -> dict:
     better = {a: c for a, c in comparisons.items()
-              if c["ci_low"] > 0 and c["mean_diff"] >= PRACTICAL_MARGIN}
+              if c["ci_low"] > 0 and c["mean_diff"] >= PRACTICAL_MARGIN and c["p_holm"] < ALPHA}
     if not better:
         return {"verdict": "keep", "reference": reference, "comparisons": comparisons,
-                "why": f"No arm beats {reference} by >= {PRACTICAL_MARGIN} macro recall with a CI above zero."}
+                "why": f"No arm beats {reference} by >= {PRACTICAL_MARGIN} macro recall with a CI above "
+                       f"zero and Holm p < {ALPHA}."}
     best = max(better, key=lambda a: better[a]["mean_diff"])
     c = better[best]
     return {"verdict": "switch", "reference": reference, "recommend": best, "comparisons": comparisons,
             "why": f"{best} beats {reference} by {c['mean_diff']:+.3f} macro recall "
                    f"(95% CI {c['ci_low']:+.3f} to {c['ci_high']:+.3f}, Holm p={c['p_holm']:.3g}, "
                    f"{c['wins']}/{c['n']} plantings)."}
+
+
+def with_fusion_arms(panel: Panel, score_frame: Callable[[pd.DataFrame], Mapping[str, np.ndarray]],
+                     members: Sequence[str], rules: Sequence[str]) -> Callable[[pd.DataFrame], dict]:
+    """Add ``fusion_<rule>`` arms that fuse ``members`` exactly as the pipeline does.
+
+    Each member is calibrated on its scores for the CLEAN (unplanted) validation
+    block, as Phase 7b calibrates on validation rows, then planted frames are
+    mapped through that fixed calibration and combined with each rule. Planted
+    rows never move the calibration, so a planted anomaly cannot calibrate itself away.
+    """
+    from src.models.fusion import ScoreCalibrator, fuse_surprisals
+
+    clean = score_frame(panel.frame)
+    missing = [m for m in members if m not in clean]
+    if missing:
+        raise KeyError(f"fusion members {missing} are not arms of score_frame ({sorted(clean)})")
+    calibrator = ScoreCalibrator.fit({m: clean[m] for m in members})
+
+    def fused_frame(frame: pd.DataFrame) -> dict:
+        scores = dict(score_frame(frame))
+        z = calibrator.transform_surprisal({m: scores[m] for m in members})
+        for rule in rules:
+            scores[f"fusion_{rule}"] = fuse_surprisals(z, rule)
+        return scores
+
+    return fused_frame
 
 
 def write_check(result: dict, out_dir) -> tuple[str, str]:

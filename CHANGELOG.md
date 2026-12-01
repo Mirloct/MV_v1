@@ -11,6 +11,32 @@ the later one says so, but earlier numbers are not deleted.
 
 ---
 
+## 2026-11-30 — Real-data evidence packet; planted re-check covers fusion; red-team fixes
+
+* **Evidence packet** (`tools/real_data_evidence_packet.py`, `docs/real_data_evidence_packet.md`).
+  The real panel is in an isolated environment, so the re-check runs and is reviewed
+  there. `build --run` runs `main.py`, copies only aggregate diagnostics, replaces
+  identifiers with keyed hashes, scans the whole packet and refuses it if anything
+  identifying is left. It writes `PROMPT.md` for an independent Claude instance there,
+  with fixed review rules and an output schema. `scan` checks what will leave.
+* **Planted re-check (ledger 9.8) now covers fusion.** In fusion runs it adds
+  `fusion_<rule>` arms, calibrated on the clean validation block as Phase 7b does, and
+  two decisions: `fusion_rule` and `fusion_vs_single_detector` (audit §6 asked for both;
+  only the IF view and VAE vs ECOD were checked).
+* **A switch needs Holm p < 0.05.** `_verdict` switched on a t-interval above zero alone,
+  although the docs and AGENTS.md say Holm. With 5 plantings that could recommend a
+  switch at an exact Wilcoxon p of at least 0.0625.
+* **Dependency planting was too weak to test anything.** It swapped one column from one
+  donor. On the end-to-end synthetic run every arm was at chance for it (0.04 to 0.09
+  against 0.05). Each column of the row now comes from a different donor in the same
+  period (marginals kept, joint structure broken; ADBench, Han et al. 2022). Measured
+  after the change on the same 1,500-entity synthetic run, dependency recall is still
+  0.04 to 0.08 for every arm. The synthetic columns are close to independent (audit
+  DD-05), so breaking their joint structure changes little. The planter is now right,
+  and the known-answer test shows it is detected where columns are correlated. On this
+  panel it still cannot rank arms, and the real panel will show whether it can there.
+* Ledger 9.8's proof pointed at `artifacts/real_data_default_check.json`. The file is
+  written to `artifacts/reports/`. Rows 9.9 to 9.13 were added.
 ## 2026-11-30 — Model card per run, datasheets, reportability rule
 
 * **Gap.** The report's "model cards" were metric tiles. No artifact stated intended

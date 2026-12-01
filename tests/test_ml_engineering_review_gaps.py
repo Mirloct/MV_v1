@@ -232,3 +232,13 @@ def test_transform_diagnostics_plot_only_train_rows(monkeypatch):
     main._transform_diagnostics_phase(df, train, None, _Cfg, figures, logging.getLogger("t"))
     assert list(seen["plot"].index) == list(range(6))
     assert list(seen["diag"].index) == list(range(6))
+
+
+def test_fused_model_reads_its_own_rule_arm_only_in_fusion_runs():
+    summary = {"iforest_untransformed": {"macro_recall": 0.3, "chance_recall": 0.05},
+               "fusion_max": {"macro_recall": 0.5, "chance_recall": 0.05},
+               "fusion_cauchy": {"macro_recall": 0.4, "chance_recall": 0.05}}
+    ev = validity_evidence(["iforest", "fusion"], None, _check(summary), "untransformed", "cauchy")
+    assert ev["fusion"]["planted_macro_recall"] == 0.4             # the run's rule, not the best rule
+    ev = validity_evidence(["iforest", "fusion"], None, _check(summary), "untransformed")
+    assert "fusion" not in ev

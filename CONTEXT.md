@@ -422,6 +422,19 @@ the wrong criterion for this task. See `CHANGELOG.md` 2026-08-01 for the
 measured numbers, and `docs/models_isolation_forest.md` §"Measured" for the
 per-anomaly-type breakdown.
 
+## Real-data re-check of defaults and the evidence packet
+
+Phase 7d (`main._default_check_phase`, `src/evaluation/default_check.py`) plants global,
+local, dependency and clustered anomalies in a copy of the validation block. It scores
+arms fitted on train rows only and writes `real_data_default_check.{json,md}`.
+Its decisions are the IF numeric view, VAE vs ECOD, and in fusion runs the fusion rule
+and fusion vs each single detector. A decision is `switch` only with a 95% CI above
+zero, Holm p < 0.05 and a gain of at least 0.02 macro recall. It is `inconclusive`
+when every arm is at chance. It never switches a default. The real panel is in an
+isolated environment, so `tools/real_data_evidence_packet.py` packages these outputs
+(aggregates only, identifiers hashed, fail-closed leak scan) with a reviewer prompt;
+see `docs/real_data_evidence_packet.md`.
+
 ## IF + VAE score fusion (default) and IF → VAE stacking (opt-in)
 
 **Default since 2026-11-30: score fusion** (`docs/score_fusion.md`). Both

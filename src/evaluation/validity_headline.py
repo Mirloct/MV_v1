@@ -17,9 +17,16 @@ from __future__ import annotations
 
 from typing import Mapping, Optional
 
-def _planted_arm(model: str, iforest_view: str) -> Optional[str]:
-    """The default-check arm that scores ``model`` as shipped (fusion has none)."""
-    return {"iforest": f"iforest_{iforest_view}", "vae": "vae"}.get(model)
+def _planted_arm(model: str, iforest_view: str, fusion_rule: Optional[str] = None) -> Optional[str]:
+    """The default-check arm that scores ``model`` as shipped.
+
+    The fused model has a planted arm (``fusion_<rule>``) only in fusion runs, where
+    the default check adds one per rule; pass the run's rule to look it up.
+    """
+    arms = {"iforest": f"iforest_{iforest_view}", "vae": "vae"}
+    if fusion_rule:
+        arms["fusion"] = f"fusion_{fusion_rule}"
+    return arms.get(model)
 
 
 def _refit_evidence(block: Optional[Mapping]) -> dict:
@@ -40,20 +47,21 @@ def _planted_evidence(check: Optional[Mapping], arm: Optional[str]) -> dict:
 
 
 def validity_evidence(models, stability: Optional[Mapping], default_check: Optional[Mapping],
-                      iforest_view: str) -> dict:
+                      iforest_view: str, fusion_rule: Optional[str] = None) -> dict:
     """``{model: {refit_topk_jaccard, ..., planted_macro_recall, ...}}``; models with no evidence are left out."""
     out = {}
     for name in models:
         ev = {**_refit_evidence((stability or {}).get(name)),
-              **_planted_evidence(default_check, _planted_arm(name, iforest_view))}
+              **_planted_evidence(default_check, _planted_arm(name, iforest_view, fusion_rule))}
         if ev:
             out[name] = ev
     return out
 
 
-def attach_validity(model_specs: dict, stability, default_check, iforest_view: str) -> dict:
+def attach_validity(model_specs: dict, stability, default_check, iforest_view: str,
+                    fusion_rule: Optional[str] = None) -> dict:
     """Store each model's evidence under ``model_specs[name]['validity']``; returns the evidence."""
-    evidence = validity_evidence(model_specs, stability, default_check, iforest_view)
+    evidence = validity_evidence(model_specs, stability, default_check, iforest_view, fusion_rule)
     for name, ev in evidence.items():
         model_specs[name]["validity"] = ev
     return evidence

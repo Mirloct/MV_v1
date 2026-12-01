@@ -1386,6 +1386,11 @@ def _default_check_arms(config, ctx):
     return panel, score_frame
 
 
+def _shipped_fusion_rule(config) -> Optional[str]:
+    """The fusion rule the run ships, or ``None`` when the run does not fuse."""
+    return config.fusion_rule if config.score_fusion else None
+
+
 def _default_check_phase(config, ctx, logger, figures: list):
     """Plant anomalies in a copy of the validation block; say whether each default should switch.
 
@@ -1397,16 +1402,24 @@ def _default_check_phase(config, ctx, logger, figures: list):
         logger.info("Default re-check (ledger 9.8) skipped: --no-default-check.")
         return None
     result = None
-    from src.evaluation.default_check import run_check, write_check, write_figures
+    from src.evaluation.default_check import run_check, with_fusion_arms, write_check, write_figures
+    from src.models.fusion import FUSION_RULES
 
     with log_phase("Phase 7d: re-check defaults with planted anomalies"):
         try:
             panel, score_frame = _default_check_arms(config, ctx)
+            if_arm = f"iforest_{config.iforest_numeric_view}"
             decisions = {
-                "iforest_numeric_view": (f"iforest_{config.iforest_numeric_view}",
-                                         ["iforest_untransformed", "iforest_shared"]),
+                "iforest_numeric_view": (if_arm, ["iforest_untransformed", "iforest_shared"]),
                 "second_detector": ("vae", ["vae", "ecod"]),
             }
+            if config.score_fusion:
+                # Audit §6: the fusion rule and fusion-vs-single-detector are re-checked on this
+                # panel too, fusing the same members the run ships (IF view in use + VAE).
+                score_frame = with_fusion_arms(panel, score_frame, [if_arm, "vae"], FUSION_RULES)
+                fused = f"fusion_{config.fusion_rule}"
+                decisions["fusion_rule"] = (fused, [f"fusion_{r}" for r in FUSION_RULES])
+                decisions["fusion_vs_single_detector"] = (fused, [fused, if_arm, "vae", "ecod"])
             result = run_check(panel, score_frame, decisions, n_plantings=config.default_check_plantings)
             check_figures = write_figures(result, FIGURES_DIR)
             json_path, md_path = write_check(result, REPORTS_DIR, check_figures)
@@ -3032,7 +3045,8 @@ def run_pipeline(config: PipelineConfig) -> dict:
     # never silhouette / CH / jitter stability (shown apart as shape diagnostics).
     from src.evaluation.validity_headline import attach_validity
     attach_validity(model_specs, (diagnostic_suite_result or {}).get("stability"),
-                    default_check_result, config.iforest_numeric_view)
+                    default_check_result, config.iforest_numeric_view,
+                    _shipped_fusion_rule(config))
 
     # -- Phase 9d: post-training sensitivity and data-quality stress test --- #
     # Reuses the fitted preprocessor and fitted detectors. Labels are allowed

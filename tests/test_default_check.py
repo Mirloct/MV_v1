@@ -4,12 +4,14 @@ Data sources / inputs: small generated panels with known structure; no real data
 Created: 2026-11-30
 Last modified: 2026-11-30
 Changelog: 2026-11-30 — known-answer tests from the statistical audit's spec.
+           2026-11-30 — Holm gate on a switch; fusion arms (known answers).
 """
 import numpy as np
 import pandas as pd
 import pytest
 
-from src.evaluation.default_check import Panel, decide, measure, plant, run_check, to_markdown
+from src.evaluation.default_check import (Panel, decide, measure, plant, run_check, to_markdown,
+                                          with_fusion_arms)
 
 
 def _panel(n_ent=240, periods=6, seed=0):
@@ -109,3 +111,86 @@ def test_decide_requires_the_practical_margin():
     runs = [{"arms": {"ref": {"macro_recall": 0.50, "chance_recall": 0.05},
                       "alt": {"macro_recall": 0.51, "chance_recall": 0.05}}} for _ in range(10)]
     assert decide(runs, "ref", ["ref", "alt"])["verdict"] == "keep"
+
+
+def test_decide_does_not_switch_without_a_significant_holm_p():
+    # 5 plantings: the t-interval clears zero but the exact Wilcoxon p cannot go below 0.0625.
+    gains = [0.10, 0.11, 0.09, 0.12, 0.10]
+    runs = [{"arms": {"ref": {"macro_recall": 0.30, "chance_recall": 0.05},
+                      "alt": {"macro_recall": 0.30 + g, "chance_recall": 0.05}}} for g in gains]
+    decision = decide(runs, "ref", ["ref", "alt"])
+    assert decision["comparisons"]["alt"]["ci_low"] > 0
+    assert decision["verdict"] == "keep" and "Holm p" in decision["why"]
+
+
+def test_fusion_arms_fuse_the_members_and_find_what_either_member_sees():
+    panel = _panel(seed=4)
+
+    def score(frame):   # "sees_a" only looks at a, "sees_b" only at b
+        return {"sees_a": _z(frame, panel, ["a"]), "sees_b": _z(frame, panel, ["b"])}
+
+    fused = with_fusion_arms(panel, score, ["sees_a", "sees_b"], ["max", "cauchy"])
+    result = run_check(panel, fused, {"rule": ("fusion_cauchy", ["fusion_cauchy", "fusion_max"]),
+                                      "vs_single": ("fusion_cauchy", ["fusion_cauchy", "sees_b"])},
+                       n_plantings=10, types=("global",), columns=["a"])
+    summary = result["summary"]
+    assert summary["fusion_max"]["recall_global"] == pytest.approx(1.0)
+    assert summary["fusion_cauchy"]["recall_global"] == pytest.approx(1.0)
+    assert summary["sees_b"]["recall_global"] < 0.2
+    assert result["decisions"]["vs_single"]["verdict"] == "keep"
+
+
+def test_fusion_calibration_is_fixed_on_the_clean_block():
+    panel = _panel(seed=5)
+    calls = []
+
+    def score(frame):
+        calls.append(frame)
+        return {"x": _z(frame, panel, ["a"]), "y": _z(frame, panel, ["b"])}
+
+    fused = with_fusion_arms(panel, score, ["x", "y"], ["mean"])
+    assert calls[0] is panel.frame          # calibration read the unplanted frame once
+    base = fused(panel.frame)["fusion_mean"]
+    planted, _ = plant(panel, seed=1, per_type=5, types=("global",), columns=["a"])
+    after = fused(planted)["fusion_mean"]
+    untouched = (planted.loc[panel.val_rows, ["a", "b"]].to_numpy()
+                 == panel.frame.loc[panel.val_rows, ["a", "b"]].astype(float).to_numpy()).all(axis=1)
+    np.testing.assert_allclose(after[untouched], base[untouched])
+
+
+def test_fusion_members_must_be_arms():
+    panel = _panel(seed=6)
+    with pytest.raises(KeyError, match="not arms"):
+        with_fusion_arms(panel, lambda f: {"x": _z(f, panel, ["a"])}, ["x", "missing"], ["mean"])
+
+
+def _correlated_panel(n_ent=240, periods=6, seed=7):
+    panel = _panel(n_ent, periods, seed)
+    rng = np.random.default_rng(seed)
+    frame = panel.frame.assign(b=lambda f: 5 * f["a"] + rng.normal(0, 0.2, len(f)))
+    train = frame.loc[frame["t"] < periods - 2, ["a", "b"]]
+    return Panel(frame=frame, val_rows=panel.val_rows, entity_col="ent", time_col="t",
+                 numeric_cols=("a", "b"), train_max=train.max(), train_min=train.min(),
+                 train_quantiles=train.quantile([0.02, 0.95, 0.98]))
+
+
+def test_dependency_plant_keeps_marginals_and_breaks_the_joint_structure():
+    panel = _correlated_panel()
+    frame, planted = plant(panel, seed=3, per_type=6, types=("dependency",))
+    period_values = {c: set(panel.frame.loc[panel.val_rows, c]) for c in ("a", "b")}
+    rows = frame.loc[panel.val_rows & frame["ent"].isin(planted["dependency"]).to_numpy()]
+    changed = rows[(rows[["a", "b"]] != panel.frame.loc[rows.index, ["a", "b"]]).any(axis=1)]
+    assert len(changed) >= 5                                      # rows really moved
+    moved_cols = (changed[["a", "b"]] != panel.frame.loc[changed.index, ["a", "b"]]).sum(axis=1)
+    assert (moved_cols == 2).all()                                # every column replaced, not one
+    assert all(v in period_values[c] for c in ("a", "b") for v in changed[c])   # marginals kept
+
+    def score(f):
+        v = f.loc[panel.val_rows]
+        return {"joint": (v["b"] - 5 * v["a"]).abs().to_numpy(),   # sees the broken relation
+                "marginal": _z(f, panel, ["a", "b"])}
+
+    result = run_check(panel, score, {"d": ("marginal", ["marginal", "joint"])}, n_plantings=10,
+                       types=("dependency",))
+    assert result["summary"]["joint"]["recall_dependency"] > 0.9
+    assert result["decisions"]["d"]["verdict"] == "switch"

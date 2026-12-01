@@ -64,6 +64,9 @@ class EventSupervisionConfig:
     formal_calculation_ok: bool = False
     unlisted_attested: bool = False
     out_dir: str = paths.REPORTS_DIR
+    # R-07: logged random draws below the queue cut (src/evaluation/audit_sample.py).
+    audit_log_path: Optional[str] = os.path.join(paths.ARTIFACTS_DIR, "audit_samples.jsonl")
+    min_audited_entities: int = 30
 
 
 def _windows(masks: dict[str, np.ndarray]) -> dict[str, np.ndarray]:
@@ -181,6 +184,8 @@ def prepare_event_labels(
     with log_phase("event_supervision.gate_4_5"):
         eval_rows = masks["test"] | masks["oot"]
         metrics = sufficiency_metrics(labels, eval_rows, cfg.thresholds)
+        random_audit = _random_audit(labels, cfg)
+        metrics["n_audited_nonalerts"] = random_audit["n_audited_nonalerts"]
         gate = decide_gate(metrics, labels.audit, cfg.thresholds,
                            formal_calculation_ok=cfg.formal_calculation_ok,
                            unlisted_attested=cfg.unlisted_attested)
@@ -188,8 +193,41 @@ def prepare_event_labels(
                  "%d entidad(es); vetos: %s.", gate["level"], gate["level_by_count"],
                  metrics["n_mature_positive_episodes"], metrics["n_positive_entities"],
                  [v["code"] for v in gate["vetoes"]] or "ninguno")
+    gate["random_audit"] = {k: v for k, v in random_audit.items() if k != "audited_mask"}
     return {"status": "loaded", "labels": labels, "gate": gate, "metrics": metrics,
-            "source_path": labels.source_path}
+            "random_audit": random_audit, "source_path": labels.source_path}
+
+
+def _random_audit(labels: EventLabels, cfg: EventSupervisionConfig) -> dict[str, Any]:
+    """Which usable labelled rows come from a logged random draw below the cut (R-07)."""
+    from src.evaluation.audit_sample import audit_requirement, audited_rows, load_audit_draws
+
+    draws = load_audit_draws(cfg.audit_log_path)
+    mask = audited_rows(labels.entity, labels.month, draws) & np.asarray(labels.usable, dtype=bool)
+    n_ent = int(pd.Series(labels.entity[mask]).nunique())
+    return {**audit_requirement(n_ent, cfg.min_audited_entities), "audited_mask": mask,
+            "n_draws": len(draws), "n_audited_rows": int(mask.sum()),
+            "n_audited_negative_rows": int((mask & (labels.target == 0)).sum()),
+            # None = no audit stream at all (the gate's note), 0 = a stream with no negatives yet.
+            "n_audited_nonalerts": int((mask & (labels.target == 0)).sum()) if draws else None,
+            "log_path": cfg.audit_log_path}
+
+
+def _tuning_refusal(prepared: Optional[dict[str, Any]]) -> Optional[dict[str, Any]]:
+    """Why reviewed labels may not tune this run, or None when they may (gate 4.5 and R-07)."""
+    if not prepared:
+        return {"reason": "labels not loaded (feature disabled)"}
+    if prepared.get("status") != "loaded":
+        return {"reason": f"labels unavailable ({prepared.get('status')})"}
+    gate = prepared["gate"]
+    if not gate.get("supervised_challengers_allowed"):
+        return {"reason": f"gate 4.5 level {gate.get('level')!r} does not authorise labels",
+                "gate_level": gate.get("level"), "vetoes": [v["code"] for v in gate.get("vetoes", [])]}
+    audit = prepared.get("random_audit") or {}
+    if not audit.get("sufficient"):
+        return {"reason": f"labels may not tune: {audit.get('reason', 'no random audit sample below the cut (R-07)')}",
+                "gate_level": gate.get("level")}
+    return None
 
 
 def labels_for_tuning(
@@ -212,15 +250,10 @@ def labels_for_tuning(
     def off(reason: str, **extra: Any) -> dict[str, Any]:
         return {"y": None, "used": False, "reason": reason, **extra}
 
-    if not prepared:
-        return off("labels not loaded (feature disabled)")
-    if prepared.get("status") != "loaded":
-        return off(f"labels unavailable ({prepared.get('status')})")
+    refusal = _tuning_refusal(prepared)
+    if refusal is not None:
+        return off(**refusal)
     gate = prepared["gate"]
-    if not gate.get("supervised_challengers_allowed"):
-        return off(f"gate 4.5 level {gate.get('level')!r} does not authorise labels",
-                   gate_level=gate.get("level"),
-                   vetoes=[v["code"] for v in gate.get("vetoes", [])])
     labels: EventLabels = prepared["labels"]
     in_mask = np.asarray(in_mask, dtype=bool)
     val_in = np.asarray(val_mask, dtype=bool)[in_mask]

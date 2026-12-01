@@ -30,6 +30,7 @@ configured.
 from __future__ import annotations
 
 import json
+import os
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -39,10 +40,13 @@ import pandas as pd
 from sklearn.metrics import average_precision_score
 
 from src.evaluation.benchmark_stats import chance_recall, compare_family, paired_comparison
+from src.reporting.decision_visuals import figure_links_md
+from src.evaluation.power import mdd_paired_mean, power_verdict
 
 TYPES = ("global", "local", "dependency", "clustered")
 QUEUE_PCT = 95.0
 PRACTICAL_MARGIN = 0.02
+CAPACITIES = (0.01, 0.02, 0.05, 0.10, 0.20)   # share of entities; 0.05 is the P95 queue
 ALPHA = 0.05
 LIMIT_NOTE = ("Planted anomalies test sensitivity to the anomaly types defined here, "
               "not detection of real fraud.")
@@ -210,14 +214,29 @@ def _one_planting(panel, score_frame, seed, per_type, types, columns) -> dict:
         if not planted[kind]:
             continue
         for arm, scores in score_frame(frame).items():
-            m = measure(_entity_scores(scores, panel, frame), planted)
+            ent_scores = _entity_scores(scores, panel, frame)
+            m = measure(ent_scores, planted)
+            arms.setdefault(arm, {}).setdefault("_curves", []).append(recall_curve(ent_scores, planted[kind]))
             arms.setdefault(arm, {})[f"recall_{kind}"] = m[f"recall_{kind}"]
             arms[arm].setdefault("_pr", []).append(m["entity_pr_auc"])
             arms[arm]["chance_recall"] = m["chance_recall"]
     for arm, m in arms.items():
         m["entity_pr_auc"] = float(np.mean(m.pop("_pr")))
+        curves = m.pop("_curves")
         m["macro_recall"] = float(np.mean([v for k, v in m.items() if k.startswith("recall_")]))
+        m["recall_curve"] = np.mean(curves, axis=0).round(4).tolist()
     return {"seed": seed, "planted": counts, "arms": arms}
+
+
+def recall_curve(entity_scores: pd.Series, planted: Sequence) -> list:
+    """Recall of ``planted`` entities in the top ``c`` share of entities, for each c in CAPACITIES."""
+    order = entity_scores.sort_values(ascending=False, kind="stable").index
+    target = set(planted)
+    out = []
+    for c in CAPACITIES:
+        top = set(order[:max(1, int(np.ceil(c * len(order))))])
+        out.append(len(top & target) / len(target) if target else float("nan"))
+    return out
 
 
 def _budget(panel: Panel, per_type: int) -> int:
@@ -228,18 +247,49 @@ def _budget(panel: Panel, per_type: int) -> int:
 
 def _summary(runs) -> dict:
     arms = runs[0]["arms"].keys()
-    return {a: {k: float(np.nanmean([r["arms"][a][k] for r in runs])) for k in runs[0]["arms"][a]} for a in arms}
+    return {a: {k: float(np.nanmean([r["arms"][a][k] for r in runs])) for k in runs[0]["arms"][a]
+                if k != "recall_curve"} for a in arms}
+
+
+def write_figures(result: dict, out_dir) -> list:
+    """Recall-at-capacity curves (bootstrap band over plantings) and one forest plot per decision."""
+    from src.reporting.decision_visuals import forest_plot, recall_capacity_curve
+
+    out = Path(out_dir)
+    curves = {a: np.array([r["arms"][a]["recall_curve"] for r in result["runs"]]) for a in result["summary"]}
+    figs = [("Default re-check: recall at queue capacity (planted anomalies)",
+             recall_capacity_curve(CAPACITIES, curves, str(out / "default_check_recall_capacity.png")))]
+    for name, d in result["decisions"].items():
+        if d.get("comparisons"):
+            figs.append((f"Default re-check: {name} paired contrasts",
+                         forest_plot(d["comparisons"], d["reference"], str(out / f"default_check_forest_{name}.png"),
+                                     margin=PRACTICAL_MARGIN)))
+    return [(t, p) for t, p in figs if p]
 
 
 def decide(runs, reference: str, arms: Sequence[str]) -> dict:
     per = {a: [r["arms"][a]["macro_recall"] for r in runs] for a in arms}
     chance = [r["arms"][reference]["chance_recall"] for r in runs]
+    power = decision_power(per, reference)
     # "At chance" = macro recall not significantly above a random queue's (CI includes it).
     if not any(paired_comparison(v, chance).ci_low > 0 for v in per.values()):
-        return {"verdict": "inconclusive", "reference": reference,
+        return {"verdict": "inconclusive", "reference": reference, "power": power,
                 "why": f"Every arm is at chance (~{np.mean(chance):.2f}) on this panel's planted anomalies."}
     comparisons = {a: c.as_dict() for a, c in compare_family(per, reference).items()}
-    return _verdict(reference, comparisons)
+    return {**_verdict(reference, comparisons), "power": power}
+
+
+def decision_power(per: Mapping[str, Sequence[float]], reference: str) -> dict:
+    """MDD of the paired macro-recall comparison at 80% power, Holm's first step (alpha/m).
+
+    Uses the largest per-arm SD of paired differences (conservative) and the
+    number of plantings; never the observed effect.
+    """
+    ref = np.asarray(per[reference], float)
+    others = [a for a in per if a != reference]
+    sds = [float(np.std(np.asarray(per[a], float) - ref, ddof=1)) for a in others] or [float("nan")]
+    mdd = mdd_paired_mean(max(sds), len(ref), m=max(1, len(others)))
+    return power_verdict(mdd, PRACTICAL_MARGIN, n=len(ref))
 
 
 def _verdict(reference: str, comparisons: dict) -> dict:
@@ -284,13 +334,23 @@ def with_fusion_arms(panel: Panel, score_frame: Callable[[pd.DataFrame], Mapping
     return fused_frame
 
 
-def write_check(result: dict, out_dir) -> tuple[str, str]:
+def write_check(result: dict, out_dir, figures: Sequence = ()) -> tuple[str, str]:
+    """JSON + Markdown; ``figures`` are ``(title, path)`` pairs linked relative to ``out_dir``."""
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
     js, md = out / "real_data_default_check.json", out / "real_data_default_check.md"
     js.write_text(json.dumps(result, indent=2, default=float, allow_nan=True), encoding="utf-8")
-    md.write_text(to_markdown(result), encoding="utf-8")
+    links = [(t, os.path.relpath(p, out).replace(os.sep, "/")) for t, p in figures]
+    md.write_text(to_markdown(result) + figure_links_md(links), encoding="utf-8")
     return str(js), str(md)
+
+
+def _power_line(power: dict | None) -> str:
+    if not power or power.get("mdd_at_80_power") is None:
+        return "Power: not computable for this run."
+    text = (f"Power: smallest detectable macro-recall difference at 80% power = {power['mdd_at_80_power']:.3f} "
+            f"(n = {power.get('n')} plantings; practical margin {power['practical_margin']}).")
+    return text + (" **Underpowered:** " + power["note"] if power["status"] == "underpowered" else "")
 
 
 def to_markdown(result: dict) -> str:
@@ -299,7 +359,7 @@ def to_markdown(result: dict) -> str:
              f"per type; contextual: {result['contextual']}.", ""]
     for name, d in result["decisions"].items():
         head = f"**{name}: {d['verdict'].upper()}**" + (f" → {d['recommend']}" if d.get("recommend") else "")
-        lines += [f"{head} (current: {d['reference']}). {d['why']}", ""]
+        lines += [f"{head} (current: {d['reference']}). {d['why']}", _power_line(d.get("power")), ""]
     lines += ["| Arm | Macro recall | " + " | ".join(TYPES) + " | Entity PR-AUC | Chance |",
               "|---|---|" + "---|" * len(TYPES) + "---|---|"]
     for arm, s in result["summary"].items():

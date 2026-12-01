@@ -106,3 +106,48 @@ Same sections as the [score-fusion wiki](score-fusion-issues.md), checked by
 - **Proof:** `tests/test_benchmark_stats.py::test_compare_family_adjusts_across_arms`, `tests/test_benchmark_stats.py::test_collective_anomalies_can_land_outside_the_first_periods`
 - **Replay:** `python tools/second_pass_route_benchmark.py --seeds 10 --seed-start 301 --out <dir>`.
 - **Recurrence:** P-13
+
+## STAT-010 "Keep" verdicts printed without the run's power
+
+- **Context:** `real_data_default_check.md` and `fusion_rule_review.md` say "keep" when no arm beats the default by 0.02 with a CI above zero.
+- **Symptom:** With 10 plantings or a few labelled episodes, a 0.02 gain is often undetectable; "keep" was read as "no difference".
+- **Diagnostics:** MDD at 80% power for each run (paired t, Holm's alpha/m), compared with the 0.02 margin.
+- **Root cause:** Absence of evidence reported as evidence of absence; no sensitivity calculation.
+- **Fix:** `src/evaluation/power.py`; both reports print the MDD and "underpowered" when the margin is below it.
+- **Proof:** `tests/test_stats_gaps.py::test_mdd_paired_mean_hand_value_and_simulated_power`, `tests/test_stats_gaps.py::test_default_check_decision_reports_power`
+- **Replay:** `power` block of `real_data_default_check.json` and `fusion_rule_review.json` on any run.
+- **Recurrence:** P-12
+
+## STAT-011 Labels exist only where the model already looked (R-07)
+
+- **Context:** Gate 4.5 lets reviewed labels tune thresholds and the fusion rule.
+- **Symptom:** Every label comes from an alerted case; misses below the cut are never labelled, so recall and tuned rules are biased upward toward the current model.
+- **Diagnostics:** Count of labelled entities drawn at random below the queue cut (was always 0).
+- **Root cause:** Verification bias: outcome ascertainment depends on the score.
+- **Fix:** `src/evaluation/audit_sample.py` (logged simple random sample below the cut); `labels_for_tuning` and the fusion review refuse to tune or switch until 30 audited entities are labelled; audited AP and a Horvitz-Thompson recall at capacity are reported separately.
+- **Proof:** `tests/test_event_supervision.py::test_without_a_random_audit_below_the_cut_labels_never_tune`, `tests/test_stats_gaps.py::test_horvitz_thompson_recall_hand_value_and_unbiasedness`
+- **Replay:** `random_audit` block in the event-supervision gate; `audited` block in `fusion_rule_review.json`.
+- **Recurrence:** P-16
+
+## STAT-012 Calibration and decisions shown only as tables (R-08)
+
+- **Context:** Conformal p-values, alert-rate targets and paired contrasts were reported as numbers only.
+- **Symptom:** A month whose realised alert rate drifts from the target, or p-values that are not uniform on OOT, are easy to miss in a table.
+- **Diagnostics:** QQ of OOT conformal p-values with a DKW band; realised vs target alert rate per OOT month with Wilson intervals.
+- **Root cause:** No visual check of calibration out of sample.
+- **Fix:** `src/reporting/decision_visuals.py`; figures linked from the review Markdown files and grouped in the main report.
+- **Proof:** `tests/test_stats_gaps.py::test_monthly_alert_rates_hand_values`, `tests/test_stats_gaps.py::test_decision_figures_are_not_filed_as_preprocessing_diagnostics`
+- **Replay:** `reports/figures/oot_conformal_qq.png`, `alert_rate_by_month_<detector>.png`.
+- **Recurrence:** P-15
+
+## STAT-013 Refit stability only as one aggregate number
+
+- **Context:** The diagnostic suite reports mean and min top-K Jaccard across seeded refits.
+- **Symptom:** An analyst cannot tell whether the case in front of them would survive another seed.
+- **Diagnostics:** Per-entity share of refits that keep it in the top-K, with a Wilson interval.
+- **Root cause:** Unit-level uncertainty summarised away at the population level.
+- **Fix:** `src/evaluation/refit_stability.py` writes `reports/refit_stability_by_case.{csv,json}`. Not yet in the sealed agent package or dashboard (handed to the ML-engineering thread; see audit doc section 8).
+- **Proof:** `tests/test_stats_gaps.py::test_entity_stability_counts_refits_not_rows`, `tests/test_stats_gaps.py::test_refit_top_k_rows_reproduce_the_reported_jaccard`
+- **Replay:** `reports/refit_stability_by_case.csv` on any run with the diagnostic suite.
+- **Recurrence:** P-12
+

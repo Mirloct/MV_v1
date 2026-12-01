@@ -112,6 +112,10 @@ contrast above (same JSON folder).
 | STAT-007 | Forest calibration reference in-sample | Low | Measured negligible, accepted |
 | STAT-008 | Per-type differences under one entity read as findings | Low | Corrected here |
 | STAT-009 | Second-pass routes ranked on 3 seeds with the buggy generator | Medium | Rerun below |
+| STAT-010 | "Keep" verdicts printed without the run's power, so "no difference found" reads as "no difference" | Medium | Fixed (section 8) |
+| STAT-011 | Labels exist only for alerted cases (verification bias, R-07); tuning on them cannot see misses | High | Fixed (section 8): random audit below the cut required |
+| STAT-012 | Decisions and calibration shown only as tables; no per-month realised vs target alert rate (R-08) | Low | Fixed (section 8) |
+| STAT-013 | Refit stability reported as one aggregate Jaccard; an analyst cannot tell which case is seed-fragile | Medium | Statistic fixed (section 8); package/dashboard surfacing handed to the ML-engineering thread |
 
 ## 5. Recommendations, with the trade-off of each
 
@@ -177,3 +181,62 @@ is confirmed. The diversified queue helps on 8 of 10 seeds but does not
 survive Holm. `docs/second_pass.md` should be updated to this table (sent to
 its owner); the code needs no change, because the spec already makes the
 choice explicit and logged.
+
+## 8. Gap-analysis fixes (stats-owned, 2026-11-30)
+
+No default changed. Each item below adds evidence to a run; the defaults change
+only after a real-data run confirms them (standing rule, section 6).
+
+**Power (STAT-010).** `src/evaluation/power.py` prints the minimum detectable
+difference (MDD) at 80% power for the run's n, using Holm's first step
+(alpha/m), in `real_data_default_check.md` and `fusion_rule_review.md`.
+Paired designs use the paired-t formula
+MDD = (t_{1-alpha/2m, n-1} + t_{0.8, n-1}) * sd_diff / sqrt(n), with the
+largest SD of paired differences across arms (conservative). Binary outcomes
+use the two-proportion normal approximation. When the 0.02 practical margin is
+below the MDD the verdict says **underpowered**: a "keep" then means "this run
+cannot see a 0.02 difference", not "the arms are equal". This is a sensitivity
+calculation, not post-hoc "observed power" (which is a function of the p-value
+and adds nothing; Hoenig & Heisey 2001). *Trade-off:* the SD is estimated on the
+same run, so the MDD is itself noisy at small n; the report gives n beside it.
+
+**Random audit below the cut (STAT-011, R-07).** Reviewed labels come only from
+cases the queue already showed, so recall and any rule tuned on them are biased
+toward what the model already finds (verification bias; Begg & Greenes 1983).
+`src/evaluation/audit_sample.py` draws a simple random sample of entities
+strictly below the queue cut, with a logged seed, population size and inclusion
+probability (`artifacts/audit_samples.jsonl`). `labels_for_tuning` and the
+fusion-rule review now refuse to let labels tune or recommend a switch until at
+least 30 audited below-cut entities are labelled (`labels_unaudited` evidence).
+The review reports AP on audited rows separately and a Horvitz-Thompson
+estimate of positives below the cut, which gives recall at capacity with a
+Wilson interval. *Trade-off:* analysts must review about 50 extra low-score
+cases per period, and with a low base rate most will be negative; the 30-entity
+floor is a pragmatic minimum, not a power calculation, and is configurable
+(`EventSupervisionConfig.min_audited_entities`).
+
+**Decision visuals (STAT-012, R-08).** Static PNGs in `reports/figures/`,
+linked from the review Markdown files and grouped under "Visuales de decisión"
+in the main report: recall at queue capacity with a bootstrap percentile band
+over plantings; a forest plot of paired contrasts with Holm p and the 0.02
+margin; a QQ plot of OOT conformal p-values against Uniform(0,1) with a DKW
+95% band (p-values above the diagonal mean OOT looks more normal than the
+reference); realised vs target alert rate per OOT month with Wilson intervals.
+*Trade-off:* figures are images, so values must still be read from the JSON for
+any downstream check; the bootstrap band ignores between-run variance of the
+plantings' generator.
+
+**Per-case refit stability (STAT-013).** `src/evaluation/refit_stability.py`
+turns the suite's seeded refits into, per detector and entity, the share of
+refits that keep the entity in the top-K, with a Wilson interval, and a flag
+(`stable` at >= 80% of refits). Written as `reports/refit_stability_by_case.{csv,json}`.
+With the default 3 refits the share can only be 0, 1/3, 2/3 or 1, so `stable`
+means "in every refit's top-K" and the interval is wide (2/3 -> 0.21-0.94); more
+refits narrow it at the cost of runtime. *Trade-off, stated:* the agent package
+is sealed with SHA-256 hashes before the diagnostic suite runs, so the flag is
+not yet inside `cases.json` or the dashboard. Adding it there needs either the
+refits moved before the package or a second sealed artifact, which is an
+architecture change; it is handed to the ML-engineering thread rather than
+made by re-hashing a sealed package. The flag measures seed sensitivity only,
+not sensitivity to the training window or features.
+

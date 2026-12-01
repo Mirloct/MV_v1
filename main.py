@@ -956,7 +956,8 @@ def _fusion_rule_review(config, models: dict, masks: dict, event_prepared, logge
         labels, note = _review_labels(event_prepared)
         review = review_fusion_rule(models["fusion"][0].surprisals, config.fusion_rule,
                                     val_mask=masks["val"], eval_mask=masks["test"] | masks["oot"],
-                                    oot_mask=masks["oot"], labels=labels, labels_note=note)
+                                    oot_mask=masks["oot"], labels=labels, labels_note=note,
+                                    audit=(event_prepared or {}).get("random_audit"))
         paths = write_review(review, REPORTS_DIR)
     except Exception as exc:  # noqa: BLE001 - diagnostic only; the queue is already built
         logger.warning("[fusion] rule recheck failed (%s); the fused queue is unaffected.", exc)
@@ -983,6 +984,80 @@ def _add_fig(figs: list, title: str, path: Optional[str]) -> None:
     """Append a figure entry if its file actually exists on disk."""
     if path and os.path.isfile(path):
         figs.append({"title": title, "path": path})
+
+
+def _add_figs(figs: list, items) -> None:
+    """``_add_fig`` for each ``(title, path)``; ``items`` may be None (nothing to add)."""
+    for title, path in items or []:
+        _add_fig(figs, title, path)
+
+
+def _threshold_target_rate(cal: dict) -> float:
+    """The alert rate a calibrated threshold promises: POT's target FAR, else the percentile's tail."""
+    if cal.get("method") == "pot":
+        return float(cal.get("target_far", float("nan")))
+    return 1.0 - float(cal.get("percentile", float("nan"))) / 100.0
+
+
+def _alert_rate_figure(name: str, scores, cal: dict, rows, keys, schema) -> list:
+    """R-08: realised vs target alert rate per test/OOT month (decision visual; never blocks)."""
+    from src.reporting.decision_visuals import alert_rate_by_month
+
+    rows = np.asarray(rows, bool)
+    months = keys[schema.time_col or "period"]
+    if not rows.any() or not np.isfinite(cal.get("threshold", float("nan"))):
+        return []
+    try:
+        path = alert_rate_by_month(np.asarray(months)[rows], np.asarray(scores)[rows] >= cal["threshold"],
+                                   _threshold_target_rate(cal),
+                                   os.path.join(FIGURES_DIR, f"alert_rate_by_month_{name}.png"),
+                                   title=f"{name}: realised vs target alert rate (test + OOT months)")
+    except Exception as exc:  # noqa: BLE001 - a figure must never sink the run
+        setup_logging().warning("[%s] alert-rate figure failed: %s", name, exc)
+        return []
+    return [(f"{name}: realised vs target alert rate by month", path)]
+
+
+def _write_case_stability(stability: dict, keys, schema, oot_mask) -> Optional[dict]:
+    """Per-case refit-stability flag (src/evaluation/refit_stability.py) beside the run reports.
+
+    The suite scores the OOT rows in panel order, so ``keys[oot_mask]`` gives each scored
+    row's entity. Best-effort: a failure is logged and never blocks the report.
+    """
+    from src.evaluation.refit_stability import stability_by_case, write_stability_by_case
+
+    try:
+        entities = keys.loc[np.asarray(oot_mask), schema.entity_col or "entity_id"].to_numpy()
+        frame = stability_by_case(stability, entities)
+        paths = write_stability_by_case(frame, REPORTS_DIR)
+    except Exception as exc:  # noqa: BLE001 - diagnostic only
+        setup_logging().warning("Per-case refit stability failed: %s", exc)
+        return None
+    setup_logging().info("Per-case refit stability (%d entity-detector rows): %s", len(frame), paths["csv"])
+    return paths
+
+
+def _review_figures(review: Optional[dict], models: dict, oot_mask) -> list:
+    """Conformal QQ of OOT p-values and, with labels, the forest plot of the rule re-check."""
+    from src.reporting.decision_visuals import append_figure_links, conformal_qq, forest_plot
+
+    if review is None or "fusion" not in models:
+        return []
+    try:
+        figs = [("Calibration of OOT conformal p-values (per detector)",
+                 conformal_qq(models["fusion"][0].surprisals, oot_mask,
+                              os.path.join(FIGURES_DIR, "oot_conformal_qq.png")))]
+        paired = (review.get("labelled") or {}).get("paired_vs_configured")
+        if paired:
+            figs.append(("Fusion rule re-check: paired AP contrasts (labels)",
+                         forest_plot(paired, review["configured_rule"],
+                                     os.path.join(FIGURES_DIR, "fusion_rule_forest.png"), metric="AP")))
+    except Exception as exc:  # noqa: BLE001
+        setup_logging().warning("Fusion review figures failed: %s", exc)
+        return []
+    figs = [(t, p) for t, p in figs if p]
+    append_figure_links(os.path.join(REPORTS_DIR, "fusion_rule_review.md"), figs)
+    return figs
 
 
 def _flagged_rows_for_split_count(
@@ -1316,17 +1391,18 @@ def _shipped_fusion_rule(config) -> Optional[str]:
     return config.fusion_rule if config.score_fusion else None
 
 
-def _default_check_phase(config, ctx, logger):
+def _default_check_phase(config, ctx, logger, figures: list):
     """Plant anomalies in a copy of the validation block; say whether each default should switch.
 
     Returns the check's result (``None`` when skipped or failed) so the report
-    can headline each model's planted-anomaly recall (review R-05).
+    can headline each model's planted-anomaly recall (review R-05). Its figures
+    (recall at capacity, forest plots) are appended to ``figures``.
     """
     if not config.run_default_check:
         logger.info("Default re-check (ledger 9.8) skipped: --no-default-check.")
         return None
     result = None
-    from src.evaluation.default_check import run_check, with_fusion_arms, write_check
+    from src.evaluation.default_check import run_check, with_fusion_arms, write_check, write_figures
     from src.models.fusion import FUSION_RULES
 
     with log_phase("Phase 7d: re-check defaults with planted anomalies"):
@@ -1345,7 +1421,9 @@ def _default_check_phase(config, ctx, logger):
                 decisions["fusion_rule"] = (fused, [f"fusion_{r}" for r in FUSION_RULES])
                 decisions["fusion_vs_single_detector"] = (fused, [fused, if_arm, "vae", "ecod"])
             result = run_check(panel, score_frame, decisions, n_plantings=config.default_check_plantings)
-            json_path, md_path = write_check(result, REPORTS_DIR)
+            check_figures = write_figures(result, FIGURES_DIR)
+            json_path, md_path = write_check(result, REPORTS_DIR, check_figures)
+            _add_figs(figures, check_figures)
             for name, d in result["decisions"].items():
                 logger.info("Default re-check %s: %s%s. %s (%s)", name, d["verdict"].upper(),
                             f" -> {d['recommend']}" if d.get("recommend") else "", d["why"], md_path)
@@ -2384,10 +2462,11 @@ def run_pipeline(config: PipelineConfig) -> dict:
     default_check_result = _default_check_phase(config, dict(df=df, schema=schema, train_mask=train_mask, val_mask=val_mask,
                                       preprocessor=fitted_preprocessor, feature_names=feature_names,
                                       if_detector=if_detector, vae_detector=vae_detector,
-                                      scoring_context=scoring_context), logger)
+                                      scoring_context=scoring_context), logger, figures)
     detector_evidence = _detector_evidence(comparison_result, default_check_result, labels, schema, logger)
-    _fusion_rule_review(config, models, {"val": val_mask, "test": test_mask, "oot": oot_mask},
-                        event_prepared, logger)
+    fusion_review = _fusion_rule_review(config, models, {"val": val_mask, "test": test_mask, "oot": oot_mask},
+                                        event_prepared, logger)
+    _add_figs(figures, _review_figures(fusion_review, models, oot_mask))
     # Headline "flagged for review" count for the report's hero figure --
     # deliberately NOT the ground-truth positive count (`n_pos` above): that
     # answers "how many are truly anomalous," which is unknowable on real,
@@ -2519,6 +2598,7 @@ def run_pipeline(config: PipelineConfig) -> dict:
                 target_far=config.threshold_target_far,
             )
             model_specs[name]["threshold"] = cal
+            _add_figs(figures, _alert_rate_figure(name, scores, cal, test_mask | oot_mask, keys, schema))
             if name in chart_data["models"]:
                 chart_data["models"][name]["threshold"] = cal["threshold"]
             test_scores = scores[eval_mask]
@@ -2953,6 +3033,7 @@ def run_pipeline(config: PipelineConfig) -> dict:
                     for key, block in _stability.items()
                     if block.get("status") == "EXECUTED" and block.get("pairwise_jaccard")
                 }
+                _write_case_stability(_stability, keys, schema, oot_mask)
             except Exception as exc:  # noqa: BLE001 - never block the report above
                 logger.warning(
                     "IF-VAE diagnostic suite failed (%s); the report chapter for it "

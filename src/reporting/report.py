@@ -313,6 +313,8 @@ _FIGURE_GROUP_ORDER: list[tuple[tuple[str, ...], str]] = [
     (("vae_", "embedding_vae"), "Variational Autoencoder"),
     (("embedding_fusion",), "Fusión de puntajes (IF + VAE)"),
     (("roc_pr_",), "Evaluación"),
+    (("default_check_", "oot_conformal_", "fusion_rule_", "alert_rate_by_month_"),
+     "Visuales de decisión (potencia, calibración, tasa de alerta)"),
 ]
 #: Everything not matched above is a raw-feature preprocessing diagnostic
 #: (``age_hist.png``, ``income_hist.png``, ...).

@@ -639,6 +639,25 @@ def _isolated_fit_kwargs(fit_kwargs: Optional[dict], tmp_root: Optional[str]) ->
     return kwargs
 
 
+def _pairwise_jaccard(top_sets: Sequence[set]) -> tuple[list, list]:
+    """Upper-triangle Jaccard list and the symmetric seed x seed matrix (1.0 on the diagonal)."""
+    n_runs = len(top_sets)
+    pairwise = []
+    # Symmetric seed x seed matrix (1.0 on the diagonal): the per-PAIR breakdown behind
+    # `mean_jaccard`/`min_jaccard`, so a report can show which specific seed(s) drag
+    # stability down instead of only the aggregate.
+    pairwise_matrix = np.eye(n_runs).tolist()
+    for left_idx in range(n_runs):
+        for right_idx in range(left_idx + 1, n_runs):
+            union = top_sets[left_idx] | top_sets[right_idx]
+            j = (len(top_sets[left_idx] & top_sets[right_idx]) / len(union)
+                if union else 1.0)
+            pairwise.append(j)
+            pairwise_matrix[left_idx][right_idx] = j
+            pairwise_matrix[right_idx][left_idx] = j
+    return pairwise, pairwise_matrix
+
+
 def _seeded_refit_stability(
     detector_cls: Any, base_detector: Any, param_names: Sequence[str],
     fit_x: np.ndarray, score_x: np.ndarray, seeds: Sequence[int], k: int,
@@ -678,19 +697,10 @@ def _seeded_refit_stability(
         for row in score_runs
     ]
     n_runs = len(top_sets)
-    pairwise = []
-    # Symmetric seed x seed matrix (1.0 on the diagonal): the per-PAIR breakdown behind
-    # `mean_jaccard`/`min_jaccard`, so a report can show which specific seed(s) drag
-    # stability down instead of only the aggregate.
-    pairwise_matrix = np.eye(n_runs).tolist()
-    for left_idx in range(n_runs):
-        for right_idx in range(left_idx + 1, n_runs):
-            union = top_sets[left_idx] | top_sets[right_idx]
-            j = (len(top_sets[left_idx] & top_sets[right_idx]) / len(union)
-                if union else 1.0)
-            pairwise.append(j)
-            pairwise_matrix[left_idx][right_idx] = j
-            pairwise_matrix[right_idx][left_idx] = j
+    pairwise, pairwise_matrix = _pairwise_jaccard(top_sets)
+    # Per-refit top-K row indices (into ``score_x``), so a per-case inclusion frequency can
+    # be computed downstream (src/evaluation/refit_stability.py) without refitting again.
+    result["top_k_rows"] = [sorted(s) for s in top_sets]
     result["std_jaccard"] = float(np.std(pairwise, ddof=1)) if len(pairwise) > 1 else 0.0
     result["pairwise_jaccard"] = pairwise_matrix
     # Per-seed mean Jaccard against every OTHER seed: "how well does this one seed's
@@ -742,6 +752,7 @@ def _build_stability(
             "min_jaccard": if_result["min_jaccard"],
             "pairwise_jaccard": if_result["pairwise_jaccard"],
             "per_seed_mean_jaccard": if_result["per_seed_mean_jaccard"],
+            "top_k_rows": if_result["top_k_rows"],
             "resampling_unit": "Observación entidad–periodo (población evaluada)",
             "artifact": None,
         }
@@ -765,6 +776,7 @@ def _build_stability(
             "min_jaccard": vae_result["min_jaccard"],
             "pairwise_jaccard": vae_result["pairwise_jaccard"],
             "per_seed_mean_jaccard": vae_result["per_seed_mean_jaccard"],
+            "top_k_rows": vae_result["top_k_rows"],
             "resampling_unit": "Observación entidad–periodo (población evaluada)",
             "artifact": None,
         }

@@ -88,6 +88,11 @@ scientifically correct. For every feature and every modelling decision:
    `main._fusion_rule_review`, per-run `fusion_rule_review.{json,md}` in the reports
    dir, tests `tests/test_fusion_review.py`, docs `docs/score_fusion.md` ("Default
    rule and the per-run recheck").
+   Real data lives in an isolated environment: run
+   `python tools/real_data_evidence_packet.py build --run` there and hand its
+   `PROMPT.md` to the reviewer there (`docs/real_data_evidence_packet.md`). A new
+   per-run diagnostic joins the packet's `ALLOWLIST` in
+   `src/reporting/evidence_packet.py`, aggregates only.
 
 ## Statistical claims
 
@@ -207,6 +212,12 @@ into helpers that own their branching (see `apply_second_pass_phase`,
   `decided_by`; outputs live under `artifacts/passes/<run_label>/`; each decision
   is appended to `artifacts/modeling_decisions.jsonl` and rendered to
   `artifacts/modeling_decisions.md`. See docs/second_pass.md.
+- A run is reportable only with its `model_card.md` (Mitchell et al. 2019; written by
+  `src/reporting/model_card.py` from that run's evidence and linked from the report).
+  A missing card is a critical health check and a "NO reportable" banner; never circulate such a
+  report. New evidence a reader needs (a new default check, a new drift verdict) is
+  added to the card in the same PR. Each data source has a datasheet in `docs/datasheets/`
+  (Gebru et al. 2021); a generator change updates the synthetic sheet.
 - Fail clearly with phase, cause and remedy. Optional diagnostics may degrade
   with an explicit status; required operational artifacts must not silently fail.
 - Activate scoped parallel workers on disjoint files when helpful; preserve
@@ -231,4 +242,5 @@ configs/second_pass.example.yaml, docs/second_pass.md. Modelling review: docs/mo
 Score fusion (default ensemble): src/models/fusion.py, docs/score_fusion.md, tools/score_fusion_benchmark.py.
 Architecture review and drift simulation: docs/architecture_review_2026-11-30.md,
 tests/test_source_drift_contracts.py, src/utils/assumptions.py (validate_key_plausibility).
+Model card and datasheets: src/reporting/model_card.py, docs/datasheets/, tests/test_model_card.py.
 Quality gate: scripts/quality_gate.py, scripts/complexity_baseline.json, tests/test_quality_gate.py.

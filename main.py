@@ -404,6 +404,10 @@ class PipelineConfig:
     second_pass_spec: Optional[str] = None
     # Largest-pattern share of the OOT queue reported as "dominated" (Phase 8d).
     dominance_threshold: float = 0.5
+    # Permutation null for the dominance verdict: each permutation re-scores the
+    # whole panel once with the fitted models (cost ~ one sensitivity scenario).
+    # 0 skips the null; a "dominated" verdict then says it was not tested.
+    dominance_null_permutations: int = 3
     # Isolation Forest params. `contamination` here is the single source of
     # truth for BOTH paths: the tuned path passes it explicitly to
     # `tune_iforest` and the untuned fallback constructs the detector with it
@@ -924,6 +928,35 @@ def _fusion_entry(config, models: dict, val_mask, logger, oot_mask=None) -> dict
     return {"fusion": (scorer, fused, params, models["iforest"][3], models["iforest"][4])}
 
 
+def _model_card_phase(context: dict, config, run_id: str, synthetic: bool, logger) -> Optional[str]:
+    """Write ``model_card.md`` (Mitchell et al. 2019) from this run's evidence; None on failure.
+
+    A run without a model card is not reportable (AGENTS.md): the failure is an
+    critical health check and the report shows a "no reportable" banner
+    instead of the card link. It never blocks the OOT deliverables.
+    """
+    from src.reporting.model_card import write_model_card
+
+    deliverable = config.deliverable_models[-1]
+    try:
+        path = write_model_card(context, REPORTS_DIR, deliverable=deliverable, run_id=run_id,
+                                synthetic=bool(synthetic))
+        observed: dict = {"path": path, "deliverable": deliverable}
+    except Exception as exc:  # noqa: BLE001 - reported as a critical check and a report banner
+        logger.error("Model card failed (%s: %s): this run is NOT reportable until it is written.",
+                     type(exc).__name__, exc)
+        path, observed = None, {"error": f"{type(exc).__name__}: {exc}"}
+    observability.check(
+        name="artifact.model_card_written", category="artifact",
+        definition="model_card.md (Mitchell et al. 2019 sections) was written for this run.",
+        expected="model_card.md exists in the reports directory", severity="critical",
+        passed=path is not None, observed=observed,
+        failure_action="Fix the cause in the log and rerun; do not circulate the report without a model card.",
+        evidence=path or "src/reporting/model_card.py",
+    )
+    return path
+
+
 def _review_labels(event_prepared) -> tuple:
     """Reviewed labels for the rule recheck: only when gate 4.5 authorises them."""
     if not event_prepared or event_prepared.get("status") != "loaded":
@@ -950,7 +983,8 @@ def _fusion_rule_review(config, models: dict, masks: dict, event_prepared, logge
         labels, note = _review_labels(event_prepared)
         review = review_fusion_rule(models["fusion"][0].surprisals, config.fusion_rule,
                                     val_mask=masks["val"], eval_mask=masks["test"] | masks["oot"],
-                                    oot_mask=masks["oot"], labels=labels, labels_note=note)
+                                    oot_mask=masks["oot"], labels=labels, labels_note=note,
+                                    audit=(event_prepared or {}).get("random_audit"))
         paths = write_review(review, REPORTS_DIR)
     except Exception as exc:  # noqa: BLE001 - diagnostic only; the queue is already built
         logger.warning("[fusion] rule recheck failed (%s); the fused queue is unaffected.", exc)
@@ -992,6 +1026,80 @@ def _add_fig(figs: list, title: str, path: Optional[str]) -> None:
     """Append a figure entry if its file actually exists on disk."""
     if path and os.path.isfile(path):
         figs.append({"title": title, "path": path})
+
+
+def _add_figs(figs: list, items) -> None:
+    """``_add_fig`` for each ``(title, path)``; ``items`` may be None (nothing to add)."""
+    for title, path in items or []:
+        _add_fig(figs, title, path)
+
+
+def _threshold_target_rate(cal: dict) -> float:
+    """The alert rate a calibrated threshold promises: POT's target FAR, else the percentile's tail."""
+    if cal.get("method") == "pot":
+        return float(cal.get("target_far", float("nan")))
+    return 1.0 - float(cal.get("percentile", float("nan"))) / 100.0
+
+
+def _alert_rate_figure(name: str, scores, cal: dict, rows, keys, schema) -> list:
+    """R-08: realised vs target alert rate per test/OOT month (decision visual; never blocks)."""
+    from src.reporting.decision_visuals import alert_rate_by_month
+
+    rows = np.asarray(rows, bool)
+    months = keys[schema.time_col or "period"]
+    if not rows.any() or not np.isfinite(cal.get("threshold", float("nan"))):
+        return []
+    try:
+        path = alert_rate_by_month(np.asarray(months)[rows], np.asarray(scores)[rows] >= cal["threshold"],
+                                   _threshold_target_rate(cal),
+                                   os.path.join(FIGURES_DIR, f"alert_rate_by_month_{name}.png"),
+                                   title=f"{name}: realised vs target alert rate (test + OOT months)")
+    except Exception as exc:  # noqa: BLE001 - a figure must never sink the run
+        setup_logging().warning("[%s] alert-rate figure failed: %s", name, exc)
+        return []
+    return [(f"{name}: realised vs target alert rate by month", path)]
+
+
+def _write_case_stability(stability: dict, keys, schema, oot_mask) -> Optional[dict]:
+    """Per-case refit-stability flag (src/evaluation/refit_stability.py) beside the run reports.
+
+    The suite scores the OOT rows in panel order, so ``keys[oot_mask]`` gives each scored
+    row's entity. Best-effort: a failure is logged and never blocks the report.
+    """
+    from src.evaluation.refit_stability import stability_by_case, write_stability_by_case
+
+    try:
+        entities = keys.loc[np.asarray(oot_mask), schema.entity_col or "entity_id"].to_numpy()
+        frame = stability_by_case(stability, entities)
+        paths = write_stability_by_case(frame, REPORTS_DIR)
+    except Exception as exc:  # noqa: BLE001 - diagnostic only
+        setup_logging().warning("Per-case refit stability failed: %s", exc)
+        return None
+    setup_logging().info("Per-case refit stability (%d entity-detector rows): %s", len(frame), paths["csv"])
+    return paths
+
+
+def _review_figures(review: Optional[dict], models: dict, oot_mask) -> list:
+    """Conformal QQ of OOT p-values and, with labels, the forest plot of the rule re-check."""
+    from src.reporting.decision_visuals import append_figure_links, conformal_qq, forest_plot
+
+    if review is None or "fusion" not in models:
+        return []
+    try:
+        figs = [("Calibration of OOT conformal p-values (per detector)",
+                 conformal_qq(models["fusion"][0].surprisals, oot_mask,
+                              os.path.join(FIGURES_DIR, "oot_conformal_qq.png")))]
+        paired = (review.get("labelled") or {}).get("paired_vs_configured")
+        if paired:
+            figs.append(("Fusion rule re-check: paired AP contrasts (labels)",
+                         forest_plot(paired, review["configured_rule"],
+                                     os.path.join(FIGURES_DIR, "fusion_rule_forest.png"), metric="AP")))
+    except Exception as exc:  # noqa: BLE001
+        setup_logging().warning("Fusion review figures failed: %s", exc)
+        return []
+    figs = [(t, p) for t, p in figs if p]
+    append_figure_links(os.path.join(REPORTS_DIR, "fusion_rule_review.md"), figs)
+    return figs
 
 
 def _flagged_rows_for_split_count(
@@ -1045,10 +1153,16 @@ def _oot_rows_by_score_desc(oot_mask: np.ndarray, scores: np.ndarray) -> np.ndar
     return oot_idx[np.argsort(-scores[oot_idx])]
 
 
-def _model_metrics(supervised, labels, scores, oot_mask, X, label_types=None) -> dict:
-    """Assemble supervised (OOT + overall) and unsupervised metrics into one dict.
+def _model_metrics(supervised, labels, scores, test_mask, X, label_types=None) -> dict:
+    """Assemble supervised (test block + in-sample) and unsupervised metrics into one dict.
 
-    When ``label_types`` is given, also attaches ``by_type`` / ``oot_by_type``
+    ``test_*`` keys are computed on the TEST block (``eval_mask``), which is
+    later than validation and earlier than the genuine OOT block; they were
+    historically named ``oot_*``, which described the wrong rows (review R-03).
+    ``in_sample_*`` keys use every row, training rows included, so they are
+    optimistic by construction and are kept only as a fit diagnostic.
+
+    When ``label_types`` is given, also attaches ``by_type`` / ``test_by_type``
     recall breakdowns: an aggregate PR-AUC cannot say *which* anomaly geometry
     a detector is blind to, and the four injected types call for different
     remedies.
@@ -1062,20 +1176,20 @@ def _model_metrics(supervised, labels, scores, oot_mask, X, label_types=None) ->
     metrics: dict = {}
     if supervised:
         with log_phase("evaluation.supervised_metrics"):
-            oot = supervised_metrics(labels[oot_mask], scores[oot_mask])
-            overall = supervised_metrics(labels, scores)
+            test = supervised_metrics(labels[test_mask], scores[test_mask])
+            in_sample = supervised_metrics(labels, scores)
         for k in (
             "roc_auc", "pr_auc", "best_f1", "mcc",
             "precision_at_10pct", "recall_at_10pct", "lift_at_10pct",
         ):
-            metrics[f"oot_{k}"] = oot.get(k)
-        metrics["overall_pr_auc"] = overall.get("pr_auc")
-        metrics["overall_roc_auc"] = overall.get("roc_auc")
+            metrics[f"test_{k}"] = test.get(k)
+        metrics["in_sample_pr_auc"] = in_sample.get("pr_auc")
+        metrics["in_sample_roc_auc"] = in_sample.get("roc_auc")
         if label_types is not None:
             with log_phase("evaluation.metrics_by_anomaly_type"):
                 metrics["by_type"] = metrics_by_anomaly_type(labels, label_types, scores)
-                metrics["oot_by_type"] = metrics_by_anomaly_type(
-                    labels[oot_mask], np.asarray(label_types)[oot_mask], scores[oot_mask]
+                metrics["test_by_type"] = metrics_by_anomaly_type(
+                    labels[test_mask], np.asarray(label_types)[test_mask], scores[test_mask]
                 )
     with log_phase("evaluation.unsupervised_metrics"):
         unsup = unsupervised_metrics(X, scores)
@@ -1179,7 +1293,7 @@ def _detector_comparison_phase(models, train_mask, val_mask, oot_mask, keys, sch
             ok, observed = True, {"recommendation": rec, "detectors": result["detectors"]}
         except Exception as exc:  # noqa: BLE001 - diagnostic must not sink the run, but must be loud
             logger.error("VAE vs ECOD comparison failed: %s: %s", type(exc).__name__, exc)
-            ok, observed, json_path = False, {"error": f"{type(exc).__name__}: {exc}"}, None
+            ok, observed, json_path, result = False, {"error": f"{type(exc).__name__}: {exc}"}, None, None
         observability.check(
             name="evaluation.vae_vs_ecod", category="training",
             definition="ECOD (parameter-free) fitted on train rows of the IF matrix and compared with the VAE.",
@@ -1188,6 +1302,25 @@ def _detector_comparison_phase(models, train_mask, val_mask, oot_mask, keys, sch
             failure_action="Read the error above; the queue is unaffected (comparison only).",
             evidence=json_path or "src/evaluation/detector_comparison.py",
         )
+    return result
+
+
+def _detector_evidence(comparison, default_check, labels, schema, logger) -> Optional[dict]:
+    """Put the VAE-vs-ECOD comparison and the planted check side by side; say which governs.
+
+    The two can disagree in one run (labelled OOT PR-AUC vs planted recall);
+    the report shows both and the rule for real data instead of two
+    contradicting files.
+    """
+    from src.evaluation.detector_evidence import headline, reconcile, write_evidence
+
+    if comparison is None and default_check is None:
+        return None
+    ev = reconcile(comparison, default_check,
+                   real_labels=labels is not None and not bool(getattr(schema, "is_synthetic", False)))
+    path = write_evidence(ev, REPORTS_DIR)
+    logger.log(30 if ev["agree"] is False else 20, "%s (%s)", headline(ev), path)
+    return ev
 
 
 def _scoring_context(config, stack_detector, stack_scaler, vae_input_scaler, iforest_view, vae_builder):
@@ -1203,6 +1336,65 @@ def _scoring_context(config, stack_detector, stack_scaler, vae_input_scaler, ifo
         # unseen levels -> UNKNOWN); only the score column is scaled.
         **({"vae_view": vae_builder, "score_only_scaler": True} if vae_builder is not None else {}),
     }
+
+
+def _transform_diagnostics_phase(df, train_mask, schema, config, figures, logger) -> None:
+    """Per-feature transform recommendation and before/after plots, from TRAIN rows only.
+
+    Both the recommendation and the plots read ``df[train_mask]`` (review
+    R-12: the plots used the full panel, so the figure justifying a transform
+    showed validation, test and OOT rows the transform never saw). Evidence,
+    not load-bearing: a failure is logged and the run continues.
+    """
+    from src.preprocessing import (
+        compute_transform_diagnostics,
+        plot_transform_diagnostics,
+        recommend_transform,
+    )
+
+    train_df = df[np.asarray(train_mask, dtype=bool)]
+    try:
+        diagnostics = compute_transform_diagnostics(train_df, schema, random_state=config.seed)
+        rec = recommend_transform(diagnostics)
+        logger.info(
+            "Transform recommendation (per feature, train rows only):\n%s",
+            rec.to_string(index=False) if len(rec) else "(none)",
+        )
+        # Static PNGs only, linked from model_documentation.md: one interactive
+        # chart per raw column would not scale to a 50+ column feature mart.
+        for p in plot_transform_diagnostics(train_df, schema, random_state=config.seed):
+            _add_fig(figures, f"Preprocessing diagnostics: {os.path.basename(p)}", p)
+    except Exception as exc:  # diagnostics are evidence, not load-bearing
+        logger.warning("Transform diagnostics/plots failed (%s); continuing.", exc)
+
+
+def _dominance_null_scorer(models, preprocessor, feature_names, scoring_context, oot_mask):
+    """``frame -> {model: full-length scores}`` with the fitted IF, VAE and fusion (OOT rows scored).
+
+    The pattern-dominance null re-scores a panel whose numeric columns were
+    permuted within OOT, through each detector's own view (the IF's
+    untransformed/shared matrix, the VAE's input), so the null queue is the
+    one THIS detector would build from the same marginal tails.
+    """
+    from src.evaluation.sensitivity import _ModelRuntime, _score_frame
+    from src.models.fusion import fuse_surprisals
+
+    oot = np.asarray(oot_mask, dtype=bool)
+    runtimes = {n: _ModelRuntime(models[n][0], np.zeros(0), 0.0) for n in ("iforest", "vae")}
+
+    def score(frame):
+        part = _score_frame(frame, preprocessor, feature_names, runtimes, scoring_context, oot)
+        if "fusion" in models:
+            scorer = models["fusion"][0]
+            part["fusion"] = fuse_surprisals(scorer.calibrator.transform_surprisal(
+                {n: part[n] for n in ("iforest", "vae")}), scorer.rule)
+        out = {}
+        for name, values in part.items():
+            full = np.zeros(len(frame))
+            full[oot] = values
+            out[name] = full
+        return out
+    return score
 
 
 def _default_check_arms(config, ctx):
@@ -1236,23 +1428,44 @@ def _default_check_arms(config, ctx):
     return panel, score_frame
 
 
-def _default_check_phase(config, ctx, logger):
-    """Plant anomalies in a copy of the validation block; say whether each default should switch."""
+def _shipped_fusion_rule(config) -> Optional[str]:
+    """The fusion rule the run ships, or ``None`` when the run does not fuse."""
+    return config.fusion_rule if config.score_fusion else None
+
+
+def _default_check_phase(config, ctx, logger, figures: list):
+    """Plant anomalies in a copy of the validation block; say whether each default should switch.
+
+    Returns the check's result (``None`` when skipped or failed) so the report
+    can headline each model's planted-anomaly recall (review R-05). Its figures
+    (recall at capacity, forest plots) are appended to ``figures``.
+    """
     if not config.run_default_check:
         logger.info("Default re-check (ledger 9.8) skipped: --no-default-check.")
-        return
-    from src.evaluation.default_check import run_check, write_check
+        return None
+    result = None
+    from src.evaluation.default_check import run_check, with_fusion_arms, write_check, write_figures
+    from src.models.fusion import FUSION_RULES
 
     with log_phase("Phase 7d: re-check defaults with planted anomalies"):
         try:
             panel, score_frame = _default_check_arms(config, ctx)
+            if_arm = f"iforest_{config.iforest_numeric_view}"
             decisions = {
-                "iforest_numeric_view": (f"iforest_{config.iforest_numeric_view}",
-                                         ["iforest_untransformed", "iforest_shared"]),
+                "iforest_numeric_view": (if_arm, ["iforest_untransformed", "iforest_shared"]),
                 "second_detector": ("vae", ["vae", "ecod"]),
             }
+            if config.score_fusion:
+                # Audit §6: the fusion rule and fusion-vs-single-detector are re-checked on this
+                # panel too, fusing the same members the run ships (IF view in use + VAE).
+                score_frame = with_fusion_arms(panel, score_frame, [if_arm, "vae"], FUSION_RULES)
+                fused = f"fusion_{config.fusion_rule}"
+                decisions["fusion_rule"] = (fused, [f"fusion_{r}" for r in FUSION_RULES])
+                decisions["fusion_vs_single_detector"] = (fused, [fused, if_arm, "vae", "ecod"])
             result = run_check(panel, score_frame, decisions, n_plantings=config.default_check_plantings)
-            json_path, md_path = write_check(result, REPORTS_DIR)
+            check_figures = write_figures(result, FIGURES_DIR)
+            json_path, md_path = write_check(result, REPORTS_DIR, check_figures)
+            _add_figs(figures, check_figures)
             for name, d in result["decisions"].items():
                 logger.info("Default re-check %s: %s%s. %s (%s)", name, d["verdict"].upper(),
                             f" -> {d['recommend']}" if d.get("recommend") else "", d["why"], md_path)
@@ -1268,6 +1481,7 @@ def _default_check_phase(config, ctx, logger):
             failure_action="Read the error above; the queue is unaffected (diagnostic only).",
             evidence=json_path or "src/evaluation/default_check.py",
         )
+    return result
 
 
 @serialized_artifacts
@@ -1563,7 +1777,7 @@ def run_pipeline(config: PipelineConfig) -> dict:
         oot_mask, oot_periods = split.oot_mask, split.oot_periods
         # Preprocessing may only learn from train; tuning may see train+val.
         in_mask = train_mask | val_mask     # everything the models may touch
-        # `eval_mask` feeds every "OOT ROC-AUC"/"OOT PR-AUC"/threshold-alert
+        # `eval_mask` feeds every `test_*` ROC-AUC/PR-AUC/threshold-alert
         # metric below -- historically named for this block ("test is read
         # exactly once, at the end") and kept on `test_mask` so those numbers
         # are unaffected by adding the separate `oot_mask` block above.
@@ -1592,35 +1806,9 @@ def run_pipeline(config: PipelineConfig) -> dict:
     # (Preprocessing runs before ground-truth labels because the labels are
     # joined onto the keys that preprocessing produces.)
     with log_phase("Phase 4: preprocessing + statistical justification"):
-        from src.preprocessing import (
-            compute_transform_diagnostics,
-            fit_transform_panel,
-            plot_transform_diagnostics,
-            recommend_transform,
-        )
+        from src.preprocessing import fit_transform_panel
 
-        try:
-            # Diagnostics are computed on the in-time rows only, for the same
-            # reason the transforms are fitted there: a recommendation informed
-            # by the OOT month is a recommendation informed by the future.
-            diagnostics = compute_transform_diagnostics(
-                df[train_mask], schema, random_state=config.seed
-            )
-            rec = recommend_transform(diagnostics)
-            logger.info(
-                "Transform recommendation (per feature):\n%s",
-                rec.to_string(index=False) if len(rec) else "(none)",
-            )
-            diag_paths = plot_transform_diagnostics(df, schema, random_state=config.seed)
-            for p in diag_paths:
-                _add_fig(figures, f"Preprocessing diagnostics: {os.path.basename(p)}", p)
-            # NOTE: deliberately not collected into chart_static for the HTML
-            # report -- one interactive chart per raw column does not scale to
-            # a real feature mart (50+ columns), and would saturate the page.
-            # The static PNGs above are still written and are linked (not
-            # embedded) from model_documentation.md.
-        except Exception as exc:  # diagnostics are evidence, not load-bearing
-            logger.warning("Transform diagnostics/plots failed (%s); continuing.", exc)
+        _transform_diagnostics_phase(df, train_mask, schema, config, figures, logger)
 
         # `fit_mask` fits the estimated stage (imputers, scalers, encoders, the
         # "auto" per-column choice) on in-time rows only, while the causal panel
@@ -2175,6 +2363,9 @@ def run_pipeline(config: PipelineConfig) -> dict:
                     early_stopping_min_delta=config.vae_tuning_early_stopping["min_delta"],
                     early_stopping_min_trials=config.vae_tuning_early_stopping["min_trials"],
                     feature_names=vae_feature_names,
+                    # Review R-04: the tuned VAE ships only if it beats this default
+                    # by > 1 paired SE on the validation months; the gain is logged.
+                    reference_params=config.vae_params,
                     **_vae_kwargs,
                 )
                 vae_detector = VAEDetector.load(VAE_MODEL, expect_architecture=_vae_arch,
@@ -2304,17 +2495,20 @@ def run_pipeline(config: PipelineConfig) -> dict:
     # Score fusion (default): a third, shipped "model" built from the two scores.
     models.update(_fusion_entry(config, models, val_mask, logger, oot_mask))
     # VAE vs ECOD side by side on every run (user's choice, 2026-11-30); never changes the queue.
-    _detector_comparison_phase(models, train_mask, val_mask, oot_mask, keys, schema, labels, logger)
+    comparison_result = _detector_comparison_phase(models, train_mask, val_mask, oot_mask, keys, schema,
+                                                   labels, logger)
     # How a NEW frame reaches each detector on the scale it was trained on (sensitivity, 9.8 check).
     scoring_context = _scoring_context(config, stack_detector, _stack_scaler, _vae_input_scaler,
                                        iforest_view, vae_builder)
     # Ledger 9.8: re-check the IF view and the VAE-vs-ECOD choice on THIS panel (planted anomalies).
-    _default_check_phase(config, dict(df=df, schema=schema, train_mask=train_mask, val_mask=val_mask,
+    default_check_result = _default_check_phase(config, dict(df=df, schema=schema, train_mask=train_mask, val_mask=val_mask,
                                       preprocessor=fitted_preprocessor, feature_names=feature_names,
                                       if_detector=if_detector, vae_detector=vae_detector,
-                                      scoring_context=scoring_context), logger)
-    _fusion_rule_review(config, models, {"val": val_mask, "test": test_mask, "oot": oot_mask},
-                        event_prepared, logger)
+                                      scoring_context=scoring_context), logger, figures)
+    detector_evidence = _detector_evidence(comparison_result, default_check_result, labels, schema, logger)
+    fusion_review = _fusion_rule_review(config, models, {"val": val_mask, "test": test_mask, "oot": oot_mask},
+                                        event_prepared, logger)
+    _add_figs(figures, _review_figures(fusion_review, models, oot_mask))
     # Gap review item 3 / R-07: where the shipped queue errs, next to a random audit draw below its cut.
     _error_taxonomy_phase(config, models, df, keys, schema, oot_mask, ctx.run_id, logger)
     # Headline "flagged for review" count for the report's hero figure --
@@ -2343,10 +2537,10 @@ def run_pipeline(config: PipelineConfig) -> dict:
                 model_specs[name]["latent_health"] = model_latent_diagnostics[name]
             # Headline KPIs for the console dashboard, published the moment
             # each model's evaluation finishes rather than only at the end.
-            if supervised and metrics.get("oot_roc_auc") is not None:
+            if supervised and metrics.get("test_roc_auc") is not None:
                 console_ui.set_stat(
-                    f"{name} ROC-AUC / PR-AUC (OOT)",
-                    f"{metrics['oot_roc_auc']:.3f} / {metrics.get('oot_pr_auc', float('nan')):.3f}",
+                    f"{name} ROC-AUC / PR-AUC (test)",
+                    f"{metrics['test_roc_auc']:.3f} / {metrics.get('test_pr_auc', float('nan')):.3f}",
                 )
             else:
                 sil, ch = metrics.get("unsup_silhouette"), metrics.get("unsup_calinski_harabasz")
@@ -2385,11 +2579,11 @@ def run_pipeline(config: PipelineConfig) -> dict:
                 "supervised": bool(supervised),
             }
 
-            oot_by_type = metrics.get("oot_by_type") or {}
-            for type_name in sorted(k for k in oot_by_type if k != "__overall__"):
-                block = oot_by_type[type_name]
+            test_by_type = metrics.get("test_by_type") or {}
+            for type_name in sorted(k for k in test_by_type if k != "__overall__"):
+                block = test_by_type[type_name]
                 logger.info(
-                    "[%s] OOT recall by type -- %-11s n_pos=%3d  recall@1%%=%.3f  "
+                    "[%s] Test-block recall by type -- %-11s n_pos=%3d  recall@1%%=%.3f  "
                     "recall@5%%=%.3f  recall@10%%=%.3f  mean_pctile=%.3f",
                     name, type_name, int(block["n_positive"]),
                     block["recall_at_1pct"], block["recall_at_5pct"],
@@ -2448,6 +2642,7 @@ def run_pipeline(config: PipelineConfig) -> dict:
                 target_far=config.threshold_target_far,
             )
             model_specs[name]["threshold"] = cal
+            _add_figs(figures, _alert_rate_figure(name, scores, cal, test_mask | oot_mask, keys, schema))
             if name in chart_data["models"]:
                 chart_data["models"][name]["threshold"] = cal["threshold"]
             test_scores = scores[eval_mask]
@@ -2597,6 +2792,8 @@ def run_pipeline(config: PipelineConfig) -> dict:
         pattern_dominance = dominance_phase(
             config, df, schema, keys, models,
             {"train": train_mask, "oot": oot_mask}, REPORTS_DIR, logger,
+            null_scorer=_dominance_null_scorer(models, fitted_preprocessor, feature_names,
+                                               scoring_context, oot_mask),
         )
         # Kept out of model_specs (iterated as {model: {metrics, ...}} by the report).
 
@@ -2880,12 +3077,20 @@ def run_pipeline(config: PipelineConfig) -> dict:
                     for key, block in _stability.items()
                     if block.get("status") == "EXECUTED" and block.get("pairwise_jaccard")
                 }
+                _write_case_stability(_stability, keys, schema, oot_mask)
             except Exception as exc:  # noqa: BLE001 - never block the report above
                 logger.warning(
                     "IF-VAE diagnostic suite failed (%s); the report chapter for it "
                     "will be omitted. Review the auto-install result and vendored "
                     "suite path in execution.log.", exc,
                 )
+
+    # Review R-05: the unsupervised headline is refit stability + planted recall,
+    # never silhouette / CH / jitter stability (shown apart as shape diagnostics).
+    from src.evaluation.validity_headline import attach_validity
+    attach_validity(model_specs, (diagnostic_suite_result or {}).get("stability"),
+                    default_check_result, config.iforest_numeric_view,
+                    _shipped_fusion_rule(config))
 
     # -- Phase 9d: post-training sensitivity and data-quality stress test --- #
     # Reuses the fitted preprocessor and fitted detectors. Labels are allowed
@@ -3141,6 +3346,7 @@ def run_pipeline(config: PipelineConfig) -> dict:
                             "static": chart_static},
             "oot_excel": oot_excels,
             "diagnostic_suite": diagnostic_suite_result,
+            "detector_evidence": detector_evidence,
             "sensitivity_analysis": sensitivity_result,
             "event_supervision": event_supervision_result,
             # Quick-glance mirror of ERROR/CRITICAL lines logged so far this
@@ -3173,6 +3379,7 @@ def run_pipeline(config: PipelineConfig) -> dict:
                 f"tuning={'activado' if config.tune else ('reutiliza modelo ya entrenado' if config.reuse_trained else 'desactivado')}."
             ),
         }
+        context["model_card"] = _model_card_phase(context, config, ctx.run_id, schema.is_synthetic, logger)
         try:
             report_paths = build_report(
                 context, out_dir=REPORTS_DIR, basename="anomaly_report",
@@ -3709,7 +3916,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--top-fraction", type=float, default=0.10,
                         help="OOT top fraction exported to Excel (default 0.10 = top decile).")
     parser.add_argument("--quick", action="store_true",
-                        help="Tiny fast smoke run (800 individuals, 6 periods, 5 trials, 5 epochs).")
+                        help="Tiny fast smoke run (500 individuals, 13 periods, 5 trials, 5 epochs).")
     parser.add_argument("--full", action="store_true",
                         help="Spec-scale run (100000 individuals, 10 periods, more trials).")
     return parser

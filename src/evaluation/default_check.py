@@ -6,6 +6,9 @@ callback per arm. Writes ``real_data_default_check.{json,md}``.
 Created: 2026-11-30
 Last modified: 2026-11-30
 Changelog: 2026-11-30 — first version (spec from the statistical audit thread).
+           2026-11-30 — fusion arms (rule and fusion-vs-single re-check, audit §6);
+                        a switch also needs Holm p < ALPHA, not only a CI above zero;
+                        dependency planting draws every column from a different donor.
 
 Why: a default chosen on synthetic data must be re-checked on the data it is
 used on (standing project rule). Labels are absent on a real run, so we plant
@@ -19,14 +22,15 @@ not detection of real fraud.
 
 Types: global (beyond the train max), local (inside the population band but
 >= 6 sd from the entity's own history; entities with >= 3 prior periods),
-dependency (one column swapped with another entity's value in the same period:
-marginals kept, correlations broken), clustered (a near-identical small group
+dependency (every column of the row taken from a different entity in the same
+period: marginals kept, joint structure broken), clustered (a near-identical small group
 in one period). Contextual is reported "not tested" unless a seasonal column is
 configured.
 """
 from __future__ import annotations
 
 import json
+import os
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -36,10 +40,14 @@ import pandas as pd
 from sklearn.metrics import average_precision_score
 
 from src.evaluation.benchmark_stats import chance_recall, compare_family, paired_comparison
+from src.reporting.decision_visuals import figure_links_md
+from src.evaluation.power import mdd_paired_mean, power_verdict
 
 TYPES = ("global", "local", "dependency", "clustered")
 QUEUE_PCT = 95.0
 PRACTICAL_MARGIN = 0.02
+CAPACITIES = (0.01, 0.02, 0.05, 0.10, 0.20)   # share of entities; 0.05 is the P95 queue
+ALPHA = 0.05
 LIMIT_NOTE = ("Planted anomalies test sensitivity to the anomaly types defined here, "
               "not detection of real fraud.")
 
@@ -122,14 +130,21 @@ def _plant_local(frame, panel, rng, pool, k, cols):
 
 
 def _plant_dependency(frame, panel, rng, pool, k, cols):
+    """Every column of the row from a different random donor in the same period.
+
+    Each value is a real value of its column (marginals kept) but the row's joint
+    structure is that of independent columns, the dependency anomaly of ADBench
+    (Han et al. 2022). The first version swapped one column from one donor, which
+    leaves the row almost unchanged and was at chance for every arm.
+    """
     chosen = [pool.pop() for _ in range(min(k, len(pool)))]
     ents, times = frame[panel.entity_col].to_numpy(), frame[panel.time_col].to_numpy()
     for ent in chosen:
         row = _val_row_of(frame, panel, ent, rng)
         donors = np.flatnonzero((times == times[row]) & (ents != ent))
-        col = cols[rng.integers(len(cols))]
-        loc = frame.columns.get_loc(col)
-        frame.iat[row, loc] = frame.iat[int(rng.choice(donors)), loc]
+        for col in cols:
+            loc = frame.columns.get_loc(col)
+            frame.iat[row, loc] = frame.iat[int(rng.choice(donors)), loc]
     return chosen
 
 
@@ -199,14 +214,29 @@ def _one_planting(panel, score_frame, seed, per_type, types, columns) -> dict:
         if not planted[kind]:
             continue
         for arm, scores in score_frame(frame).items():
-            m = measure(_entity_scores(scores, panel, frame), planted)
+            ent_scores = _entity_scores(scores, panel, frame)
+            m = measure(ent_scores, planted)
+            arms.setdefault(arm, {}).setdefault("_curves", []).append(recall_curve(ent_scores, planted[kind]))
             arms.setdefault(arm, {})[f"recall_{kind}"] = m[f"recall_{kind}"]
             arms[arm].setdefault("_pr", []).append(m["entity_pr_auc"])
             arms[arm]["chance_recall"] = m["chance_recall"]
     for arm, m in arms.items():
         m["entity_pr_auc"] = float(np.mean(m.pop("_pr")))
+        curves = m.pop("_curves")
         m["macro_recall"] = float(np.mean([v for k, v in m.items() if k.startswith("recall_")]))
+        m["recall_curve"] = np.mean(curves, axis=0).round(4).tolist()
     return {"seed": seed, "planted": counts, "arms": arms}
+
+
+def recall_curve(entity_scores: pd.Series, planted: Sequence) -> list:
+    """Recall of ``planted`` entities in the top ``c`` share of entities, for each c in CAPACITIES."""
+    order = entity_scores.sort_values(ascending=False, kind="stable").index
+    target = set(planted)
+    out = []
+    for c in CAPACITIES:
+        top = set(order[:max(1, int(np.ceil(c * len(order))))])
+        out.append(len(top & target) / len(target) if target else float("nan"))
+    return out
 
 
 def _budget(panel: Panel, per_type: int) -> int:
@@ -217,26 +247,58 @@ def _budget(panel: Panel, per_type: int) -> int:
 
 def _summary(runs) -> dict:
     arms = runs[0]["arms"].keys()
-    return {a: {k: float(np.nanmean([r["arms"][a][k] for r in runs])) for k in runs[0]["arms"][a]} for a in arms}
+    return {a: {k: float(np.nanmean([r["arms"][a][k] for r in runs])) for k in runs[0]["arms"][a]
+                if k != "recall_curve"} for a in arms}
+
+
+def write_figures(result: dict, out_dir) -> list:
+    """Recall-at-capacity curves (bootstrap band over plantings) and one forest plot per decision."""
+    from src.reporting.decision_visuals import forest_plot, recall_capacity_curve
+
+    out = Path(out_dir)
+    curves = {a: np.array([r["arms"][a]["recall_curve"] for r in result["runs"]]) for a in result["summary"]}
+    figs = [("Default re-check: recall at queue capacity (planted anomalies)",
+             recall_capacity_curve(CAPACITIES, curves, str(out / "default_check_recall_capacity.png")))]
+    for name, d in result["decisions"].items():
+        if d.get("comparisons"):
+            figs.append((f"Default re-check: {name} paired contrasts",
+                         forest_plot(d["comparisons"], d["reference"], str(out / f"default_check_forest_{name}.png"),
+                                     margin=PRACTICAL_MARGIN)))
+    return [(t, p) for t, p in figs if p]
 
 
 def decide(runs, reference: str, arms: Sequence[str]) -> dict:
     per = {a: [r["arms"][a]["macro_recall"] for r in runs] for a in arms}
     chance = [r["arms"][reference]["chance_recall"] for r in runs]
+    power = decision_power(per, reference)
     # "At chance" = macro recall not significantly above a random queue's (CI includes it).
     if not any(paired_comparison(v, chance).ci_low > 0 for v in per.values()):
-        return {"verdict": "inconclusive", "reference": reference,
+        return {"verdict": "inconclusive", "reference": reference, "power": power,
                 "why": f"Every arm is at chance (~{np.mean(chance):.2f}) on this panel's planted anomalies."}
     comparisons = {a: c.as_dict() for a, c in compare_family(per, reference).items()}
-    return _verdict(reference, comparisons)
+    return {**_verdict(reference, comparisons), "power": power}
+
+
+def decision_power(per: Mapping[str, Sequence[float]], reference: str) -> dict:
+    """MDD of the paired macro-recall comparison at 80% power, Holm's first step (alpha/m).
+
+    Uses the largest per-arm SD of paired differences (conservative) and the
+    number of plantings; never the observed effect.
+    """
+    ref = np.asarray(per[reference], float)
+    others = [a for a in per if a != reference]
+    sds = [float(np.std(np.asarray(per[a], float) - ref, ddof=1)) for a in others] or [float("nan")]
+    mdd = mdd_paired_mean(max(sds), len(ref), m=max(1, len(others)))
+    return power_verdict(mdd, PRACTICAL_MARGIN, n=len(ref))
 
 
 def _verdict(reference: str, comparisons: dict) -> dict:
     better = {a: c for a, c in comparisons.items()
-              if c["ci_low"] > 0 and c["mean_diff"] >= PRACTICAL_MARGIN}
+              if c["ci_low"] > 0 and c["mean_diff"] >= PRACTICAL_MARGIN and c["p_holm"] < ALPHA}
     if not better:
         return {"verdict": "keep", "reference": reference, "comparisons": comparisons,
-                "why": f"No arm beats {reference} by >= {PRACTICAL_MARGIN} macro recall with a CI above zero."}
+                "why": f"No arm beats {reference} by >= {PRACTICAL_MARGIN} macro recall with a CI above "
+                       f"zero and Holm p < {ALPHA}."}
     best = max(better, key=lambda a: better[a]["mean_diff"])
     c = better[best]
     return {"verdict": "switch", "reference": reference, "recommend": best, "comparisons": comparisons,
@@ -245,13 +307,50 @@ def _verdict(reference: str, comparisons: dict) -> dict:
                    f"{c['wins']}/{c['n']} plantings)."}
 
 
-def write_check(result: dict, out_dir) -> tuple[str, str]:
+def with_fusion_arms(panel: Panel, score_frame: Callable[[pd.DataFrame], Mapping[str, np.ndarray]],
+                     members: Sequence[str], rules: Sequence[str]) -> Callable[[pd.DataFrame], dict]:
+    """Add ``fusion_<rule>`` arms that fuse ``members`` exactly as the pipeline does.
+
+    Each member is calibrated on its scores for the CLEAN (unplanted) validation
+    block, as Phase 7b calibrates on validation rows, then planted frames are
+    mapped through that fixed calibration and combined with each rule. Planted
+    rows never move the calibration, so a planted anomaly cannot calibrate itself away.
+    """
+    from src.models.fusion import ScoreCalibrator, fuse_surprisals
+
+    clean = score_frame(panel.frame)
+    missing = [m for m in members if m not in clean]
+    if missing:
+        raise KeyError(f"fusion members {missing} are not arms of score_frame ({sorted(clean)})")
+    calibrator = ScoreCalibrator.fit({m: clean[m] for m in members})
+
+    def fused_frame(frame: pd.DataFrame) -> dict:
+        scores = dict(score_frame(frame))
+        z = calibrator.transform_surprisal({m: scores[m] for m in members})
+        for rule in rules:
+            scores[f"fusion_{rule}"] = fuse_surprisals(z, rule)
+        return scores
+
+    return fused_frame
+
+
+def write_check(result: dict, out_dir, figures: Sequence = ()) -> tuple[str, str]:
+    """JSON + Markdown; ``figures`` are ``(title, path)`` pairs linked relative to ``out_dir``."""
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
     js, md = out / "real_data_default_check.json", out / "real_data_default_check.md"
     js.write_text(json.dumps(result, indent=2, default=float, allow_nan=True), encoding="utf-8")
-    md.write_text(to_markdown(result), encoding="utf-8")
+    links = [(t, os.path.relpath(p, out).replace(os.sep, "/")) for t, p in figures]
+    md.write_text(to_markdown(result) + figure_links_md(links), encoding="utf-8")
     return str(js), str(md)
+
+
+def _power_line(power: dict | None) -> str:
+    if not power or power.get("mdd_at_80_power") is None:
+        return "Power: not computable for this run."
+    text = (f"Power: smallest detectable macro-recall difference at 80% power = {power['mdd_at_80_power']:.3f} "
+            f"(n = {power.get('n')} plantings; practical margin {power['practical_margin']}).")
+    return text + (" **Underpowered:** " + power["note"] if power["status"] == "underpowered" else "")
 
 
 def to_markdown(result: dict) -> str:
@@ -260,7 +359,7 @@ def to_markdown(result: dict) -> str:
              f"per type; contextual: {result['contextual']}.", ""]
     for name, d in result["decisions"].items():
         head = f"**{name}: {d['verdict'].upper()}**" + (f" → {d['recommend']}" if d.get("recommend") else "")
-        lines += [f"{head} (current: {d['reference']}). {d['why']}", ""]
+        lines += [f"{head} (current: {d['reference']}). {d['why']}", _power_line(d.get("power")), ""]
     lines += ["| Arm | Macro recall | " + " | ".join(TYPES) + " | Entity PR-AUC | Chance |",
               "|---|---|" + "---|" * len(TYPES) + "---|---|"]
     for arm, s in result["summary"].items():

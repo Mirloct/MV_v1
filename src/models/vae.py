@@ -1165,6 +1165,27 @@ class VAEDetector:
                 scores[start:start + xb.size(0)] = batch_score.cpu().numpy()
         return scores
 
+    def batch_neg_elbo(self, X: ArrayLike, batch_size: int = 256) -> np.ndarray:
+        """Negative ELBO at ``beta = 1`` (recon + KL), averaged within contiguous batches of ``X``.
+
+        The same quantity the tuner ranks trials by (``best_val_elbo_``), split
+        into fixed row batches so two models scored on the same ``X`` give
+        paired units for a standard error. Batch boundaries depend only on
+        ``batch_size``, never on the detector, so the pairing holds across
+        architectures. Eval mode: the encoder mean is decoded, no sampling.
+        """
+        model = self._check_fitted()
+        Xd = self._prepare(X)
+        model.eval()
+        out = []
+        with torch.no_grad():
+            for start in range(0, Xd.shape[0], int(batch_size)):
+                xb = torch.from_numpy(Xd[start:start + int(batch_size)]).to(self.device)
+                x_recon, mu, logvar = model(xb)
+                _, recon, kl, _ = self._loss(xb, x_recon, mu, logvar, 1.0)
+                out.append(float(recon.item()) + float(kl.item()))
+        return np.asarray(out, dtype=float)
+
     def reconstruction_error(self, X: ArrayLike) -> np.ndarray:
         """Alias for :meth:`score_samples` (per-row reconstruction error)."""
         return self.score_samples(X)
@@ -1565,6 +1586,8 @@ def tune_vae(
     mixed_config: Optional[MixedVAEConfig] = None,
     min_eval_positives: int = 10,
     label_source: str = "labels",
+    reference_params: Optional[dict] = None,
+    reference_margin_se: Optional[float] = 1.0,
 ):
     """Tune :class:`VAEDetector` with Optuna and crash recovery.
 
@@ -1640,6 +1663,14 @@ def tune_vae(
             at least this many positives and one negative, otherwise the study falls back to the
             label-free ELBO objective and says so.
         label_source: Provenance tag of ``y`` (goes to the YAML).
+        reference_params: The project-default VAE (``PipelineConfig.vae_params``);
+            ``None`` = the constructor defaults.
+        reference_margin_se: "Must beat the default" gate (review R-04): the tuned
+            refit is deployed only when it beats the default, fitted and scored on
+            the same rows, by more than this many paired SEs of the objective;
+            otherwise the default is deployed. ``None`` disables the gate. A
+            custom-callable objective has no paired SE, so the gate is skipped
+            and logged. Cost: one extra VAE fit.
         direction: 'maximize'/'minimize'; auto-set from mode when ``None``.
         objective_metric: Metric name or custom callable (see above).
         best_params_path: YAML path for the incremental best-params checkpoint.
@@ -2008,7 +2039,17 @@ def tune_vae(
             val_fraction=0.1,
             valid_mask=vm,
         )
-        best_detector.save(model_out)
+    with log_phase("vae.reference_gate", log):
+        best_detector, gate = _reference_gate(
+            best_detector, X, vm, checkpoint_dir, log,
+            fit_kwargs=dict(random_state=random_state, epochs=best_epochs, layout=layout,
+                            mixed_config=mixed_config),
+            reference_params=reference_params,
+            objective=_gate_objective(custom_objective, use_supervised, metric_name),
+            direction=resolved_direction, y=y_arr, sup_idx=sup_idx, metric_name=metric_name,
+            margin_se=reference_margin_se, seed=random_state,
+        )
+    best_detector.save(model_out)
 
     # The per-trial checkpoint wrote `in_progress_best_so_far`; close it out so the
     # YAML says which model it describes and that the refit finished.
@@ -2017,6 +2058,7 @@ def tune_vae(
             final_payload = yaml.safe_load(fh) or {}
         final_payload.update({
             "status": "final",
+            "reference_gate": gate,
             "refit_kl_anneal_epochs": int(best_detector.kl_anneal_epochs),
             "refit_epochs": int(best_detector.epochs),
             "training_outcome": {
@@ -2033,6 +2075,88 @@ def tune_vae(
         log.warning("Could not finalise %s (%s)", best_params_path, exc)
 
     return study
+
+
+def _gate_rows(vm: Optional[np.ndarray], sup_idx: Optional[np.ndarray], n: int) -> np.ndarray:
+    """Held-out rows the gate scores: labelled held-out rows, else the validation mask, else all."""
+    if sup_idx is not None:
+        return np.asarray(sup_idx)
+    return np.flatnonzero(vm) if vm is not None else np.arange(n)
+
+
+def _gate_gain(tuned, reference, X, rows, objective, sign, y, metric_name, seed) -> dict:
+    from src.models._reference_gate import paired_bootstrap_gain, paired_unit_gain
+
+    Xr = X[rows]
+    if objective == "elbo":
+        # >= 50 paired units whenever there are >= 50 rows (a fixed 256-row unit
+        # gave ONE unit on a small validation block, so the SE was undefined and
+        # the default always won); capped at 4096 rows per forward pass.
+        unit = int(np.clip(len(rows) // 50, 1, 4096))
+        return paired_unit_gain(tuned.batch_neg_elbo(Xr, unit), reference.batch_neg_elbo(Xr, unit), sign)
+    t, r = tuned.score_samples(Xr), reference.score_samples(Xr)
+    if objective == "supervised":
+        return paired_bootstrap_gain(lambda s, yy: _supervised_score(yy, s, metric_name),
+                                     t, r, sign, y=np.asarray(y)[rows], seed=seed)
+    return paired_bootstrap_gain(lambda s, _y: float(np.median(s)), t, r, sign, seed=seed)
+
+
+def _gate_objective(custom_objective, use_supervised: bool, metric_name: Optional[str]) -> str:
+    """The tuning objective the reference gate re-measures, by family."""
+    if custom_objective is not None:
+        return "custom"
+    if use_supervised:
+        return "supervised"
+    return "recon_p50" if metric_name == "recon_p50" else "elbo"
+
+
+def _gate_skip_reason(margin_se, objective: str) -> Optional[str]:
+    if margin_se is None:
+        return "gate disabled"
+    return "custom objective has no paired SE" if objective == "custom" else None
+
+
+def _gate_record(gain: dict, objective: str, margin_se: float, ref_collapsed: bool,
+                 fit_kwargs: dict, log) -> dict:
+    """The YAML/log record of one gate decision, so the tuned-vs-default gain is tracked per run."""
+    from src.models._reference_gate import beats_reference
+
+    keep_tuned = ref_collapsed or beats_reference(gain, margin_se)
+    record = {**gain, "objective": objective, "margin_se": margin_se,
+              "reference_collapsed": bool(ref_collapsed),
+              "deployed": "tuned" if keep_tuned else "reference_default",
+              "reference_params": {k: v for k, v in fit_kwargs.items()
+                                   if k not in ("layout", "mixed_config")}}
+    log.info("VAE tuned-vs-default gain (%s, %s): %+.6g, paired SE %.3g, n=%d units -> deploying %s%s.",
+             objective, gain["estimator"], gain["gain"], gain["se"], gain["n_units"], record["deployed"],
+             " (default VAE collapsed)" if ref_collapsed else "")
+    if not keep_tuned:
+        log.warning("The tuned VAE does not beat the default by more than %.1f paired SE; "
+                    "keeping the default VAE.", margin_se)
+    return record
+
+
+def _reference_gate(tuned, X, vm, checkpoint_dir, log, *, fit_kwargs, reference_params, objective,
+                    direction, y, sup_idx, metric_name, margin_se, seed):
+    """Fit the default VAE on the same rows and keep it unless ``tuned`` beats it by > ``margin_se`` SEs.
+
+    Returns ``(deployed detector, gate record)``. A collapsed default never
+    replaces the tuned model.
+    """
+    skip = _gate_skip_reason(margin_se, objective)
+    if skip:
+        log.warning("VAE reference gate skipped (%s); deploying the tuned refit unchecked.", skip)
+        return tuned, {"deployed": "tuned_unchecked", "reason": skip}
+    fit_kwargs = {**fit_kwargs, **(reference_params or {})}
+    reference = VAEDetector(**fit_kwargs)
+    reference.fit(X, checkpoint_dir=os.path.join(checkpoint_dir, "reference_default"),
+                  resume=False, val_fraction=0.1, valid_mask=vm)
+    rows = _gate_rows(vm, sup_idx, X.shape[0])
+    ref_collapsed = collapse_verdict(reference.latent_diagnostics(X[rows]))["collapsed"]
+    sign = 1.0 if direction == "maximize" else -1.0
+    gain = _gate_gain(tuned, reference, X, rows, objective, sign, y, metric_name, seed)
+    record = _gate_record(gain, objective, float(margin_se), ref_collapsed, fit_kwargs, log)
+    return (tuned if record["deployed"] == "tuned" else reference), record
 
 
 def _supervised_score(

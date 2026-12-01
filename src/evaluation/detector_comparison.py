@@ -150,6 +150,9 @@ def to_markdown(result: dict) -> str:
              "The fused queue still uses IF + VAE. ECOD runs alongside it for comparison only; making it the "
              "fusion partner is a separate, user-approved change "
              "(docs/deep_learning_architecture_review_2026-11-30.md).", "",
+             "This file is one of two pieces of evidence; the planted-anomaly check "
+             "(real_data_default_check.md) is the other. The report section \"VAE vs ECOD: las dos "
+             "evidencias\" (detector_choice_evidence.json) shows both and which one governs on real data.", "",
              "| Detector | OOT rows above its val P95 (expect ~5%) | OOT P95 entity recall | Entity PR-AUC |",
              "|---|---|---|---|"]
     for r in result["detectors"]:

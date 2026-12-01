@@ -20,11 +20,12 @@ repeated pattern has no deep dive.
 | P-09 | A documented statistical meaning that the computation does not have | FUS-010, FUS-014 | 2 | [DD-06](#dd-06-meaning-versus-computation) |
 | P-10 | Fixed pixel minimums in responsive layouts | FUS-012 | 1 | — |
 | P-11 | A default chosen on one benchmark that another benchmark (or the real data) contradicts | FUS-013 | 1 | — |
-| P-12 | An evidence claim is stated without its uncertainty, chance level or a naive baseline | STAT-001, STAT-003, STAT-005, STAT-008 | 4 | [DD-04](#dd-04-claims-without-a-null) |
+| P-12 | An evidence claim is stated without its uncertainty, chance level or a naive baseline | STAT-001, STAT-003, STAT-005, STAT-008, STAT-010, STAT-013 | 6 | [DD-04](#dd-04-claims-without-a-null) |
 | P-13 | A synthetic generator or benchmark defect silently removes what it claims to test | STAT-002, STAT-009, FUS-017 | 3 | [DD-05](#dd-05-benchmark-construct-validity) |
 | P-14 | A preprocessing choice made for one model degrades another that shares it | STAT-006 | 1 | — |
-| P-15 | A threshold or calibration reference is set without a stated null or an out-of-sample check | STAT-004, STAT-007 | 2 | [DD-04](#dd-04-claims-without-a-null) |
-| P-16 | A synthetic-data assumption hard-coded in a production path | FUS-015 | 1 | — |
+| P-15 | A threshold or calibration reference is set without a stated null or an out-of-sample check | STAT-004, STAT-007, STAT-012 | 3 | [DD-04](#dd-04-claims-without-a-null) |
+| P-16 | Labels are collected only where the model already alerted, then used to tune or evaluate it | STAT-011 | 1 | — |
+| P-17 | A synthetic-data assumption hard-coded in a production path | FUS-015 | 1 | — |
 
 ## DD-01 Closed detector lists
 

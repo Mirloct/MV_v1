@@ -282,7 +282,7 @@ Research behind these fixes is in [score_fusion.md](../score_fusion.md)
   `tests/test_panel_contrast_features.py::test_bad_features_values_in_the_config_file_stop_the_run`
 - **Replay:** set `features.panel_columns: [<real columns>]`, run, and check
   `*_own_z` in the feature list of `execution.log`.
-- **Recurrence:** P-16
+- **Recurrence:** P-17
 
 ## FUS-016 Docs still said the forest reads the Yeo-Johnson matrix
 

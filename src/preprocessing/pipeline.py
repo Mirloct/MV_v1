@@ -217,6 +217,8 @@ OWN_Z_METHODS: tuple[str, ...] = ("robust", "classic")
 CONTEXTUAL_RESIDUALS: tuple[str, ...] = ("none", "period", "peer")
 _MIN_CONTEXT_GROUP = 20
 _MAD_TO_SD = 1.4826
+#: Missing-history indicator (``history_depth=True``; FUS-018, ledger 13.5).
+HISTORY_DEPTH_COLUMN = "history_depth"
 
 _RARE_BUCKET = "__rare__"
 
@@ -433,6 +435,13 @@ class PanelFeatureEngineer(BaseEstimator, TransformerMixin):
       robust deviation from the same period's cross-section (or the entity's
       peer cell in that period). Off by default,
 
+    and, with ``history_depth`` on, one ``history_depth`` column: the entity's
+    number of strictly-prior periods, capped at the deepest history any panel
+    feature needs (largest lag horizon, ``own_z_min_history``). It tells "no
+    history yet" (neutral fill) from "no change" (FUS-018, ledger 13.5); the
+    cap keeps it from becoming a tenure clock that drifts out of the training
+    range in OOT. Off by default,
+
     plus a cyclical ``{time}_month_sin`` / ``{time}_month_cos`` seasonality
     encoding. These directly serve the "local" (own-history) and "contextual"
     (seasonal) anomaly definitions. The first period per entity has no history,
@@ -471,7 +480,9 @@ class PanelFeatureEngineer(BaseEstimator, TransformerMixin):
         scale_floor_fraction: float = 0.01,
         contextual_residual: str = "none",
         peer_group_col: Optional[str] = None,
+        history_depth: bool = False,
     ):
+        self.history_depth = history_depth
         self.own_z_method = own_z_method
         self.own_z_min_history = own_z_min_history
         self.scale_floor_fraction = scale_floor_fraction
@@ -589,6 +600,8 @@ class PanelFeatureEngineer(BaseEstimator, TransformerMixin):
             self._add_panel_features(df, res, n)
             if self._context_active():
                 self._add_context_residuals(df, res)
+            if self.history_depth:
+                res[HISTORY_DEPTH_COLUMN] = self._history_depth(df)
         if self.add_panel_features and self.time_col is not None:
             months = pd.DatetimeIndex(pd.to_datetime(df[self.time_col], errors="coerce")).month.to_numpy(
                 dtype="float64"
@@ -638,6 +651,22 @@ class PanelFeatureEngineer(BaseEstimator, TransformerMixin):
                     int(self.own_z_min_history), self.scale_floor_.get(col, 1.0))
             self._scatter(res, pos, f"{col}_own_z", own_z)
 
+    def history_depth_cap(self) -> int:
+        """Prior periods after which every panel feature is defined (deeper history adds nothing)."""
+        return int(max([*self.lag_horizons_, int(self.own_z_min_history)]))
+
+    def _history_depth(self, df: pd.DataFrame) -> np.ndarray:
+        """Strictly-prior periods of each row's entity, in time order, capped at ``history_depth_cap``."""
+        work = pd.DataFrame({"_g": df[self.entity_col].to_numpy(), "_pos": np.arange(len(df))})
+        keys = ["_g"]
+        if self.time_col is not None:
+            work["_t"] = pd.to_datetime(df[self.time_col], errors="coerce").to_numpy()
+            keys = ["_g", "_t"]
+        work = work.sort_values(keys, kind="stable")
+        depth = np.empty(len(df), dtype="float64")
+        depth[work["_pos"].to_numpy()] = work.groupby("_g", sort=False).cumcount().to_numpy()
+        return np.minimum(depth, float(self.history_depth_cap()))
+
     @staticmethod
     def _classic_own_z(work: pd.DataFrame, col: str) -> np.ndarray:
         """The historical expanding mean/std z (kept as ``own_z_method="classic"``)."""
@@ -664,11 +693,16 @@ class PanelFeatureEngineer(BaseEstimator, TransformerMixin):
             engineered.append(f"{col}_own_z")
         if self._context_active():
             engineered += [f"{col}_ctx_z" for col in panel_cols]
+        if self.history_depth and panel_cols:
+            engineered.append(HISTORY_DEPTH_COLUMN)
         if self.add_panel_features and self.time_col is not None:
             engineered += [f"{self.time_col}_month_sin", f"{self.time_col}_month_cos"]
         return engineered
 
     def _validate_options(self, X: pd.DataFrame) -> None:
+        if self.history_depth and HISTORY_DEPTH_COLUMN in X.columns:
+            raise ValueError(f"history_depth=True would add a {HISTORY_DEPTH_COLUMN!r} column, but the panel "
+                             f"already has one; rename it or leave features.history_depth off")
         if self.own_z_method not in OWN_Z_METHODS:
             raise ValueError(f"own_z_method={self.own_z_method!r}; valid: {list(OWN_Z_METHODS)}")
         if int(self.own_z_min_history) < 2:
@@ -1061,6 +1095,7 @@ def build_preprocessing_pipeline(
     scale_floor_fraction: float = 0.01,
     contextual_residual: str = "none",
     peer_group_col: Optional[str] = None,
+    history_depth: bool = False,
 ) -> Pipeline:
     """Assemble a fit/transform-able, picklable preprocessing pipeline.
 
@@ -1095,7 +1130,7 @@ def build_preprocessing_pipeline(
         random_state: Seed for the (stochastic) QuantileTransformer and for the
             ``"auto"`` transform diagnostics.
         own_z_method, own_z_min_history, scale_floor_fraction,
-        contextual_residual, peer_group_col: see :class:`PanelFeatureEngineer`
+        contextual_residual, peer_group_col, history_depth: see :class:`PanelFeatureEngineer`
             (:data:`OWN_Z_METHODS`, :data:`CONTEXTUAL_RESIDUALS`).
 
     Returns:
@@ -1120,6 +1155,7 @@ def build_preprocessing_pipeline(
         scale_floor_fraction=scale_floor_fraction,
         contextual_residual=contextual_residual,
         peer_group_col=peer_group_col,
+        history_depth=history_depth,
     )
 
     cat_selector = make_column_selector(dtype_include=list(CATEGORICAL_DTYPES))

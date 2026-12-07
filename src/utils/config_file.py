@@ -191,6 +191,13 @@ def _half_floats(value: Any) -> tuple:
     return vals
 
 
+def _lane_share(value: Any) -> float:
+    v = float(value)
+    if isinstance(value, bool) or not 0.0 <= v <= 0.5:
+        raise ValueError("expected a share of the queue between 0 (off) and 0.5")
+    return v
+
+
 def _percentile(value: Any) -> float:
     v = _pos_float(value)
     if not 0.0 < v < 100.0:
@@ -264,10 +271,12 @@ CONFIG_KEYS: dict[str, tuple[str, Callable[[Any], Any]]] = {
     "features.scale_floor_fraction": ("panel_scale_floor_fraction", _pos_float),
     "features.contextual_residual": ("contextual_residual", _choice("none", "period", "peer")),
     "features.peer_group_column": ("peer_group_column", _text),
+    "features.history_depth": ("panel_history_depth", _bool),
     # -- Own-history detector as an optional third fused score (ledger 11.10) --
     "fusion.own_history": ("fusion_own_history", _bool),
     "fusion.own_history_scale": ("own_history_scale", _choice("raw", "log")),
     "fusion.own_history_context": ("own_history_context", _choice("none", "period")),
+    "fusion.own_history_lane_share": ("own_history_lane_share", _lane_share),
 }
 
 

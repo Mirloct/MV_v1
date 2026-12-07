@@ -337,6 +337,26 @@ def with_fusion_arms(panel: Panel, score_frame: Callable[[pd.DataFrame], Mapping
     return fused_frame
 
 
+def with_lane_arm(panel: Panel, score_frame: Callable[[pd.DataFrame], Mapping[str, np.ndarray]],
+                  primary: str, lane: str, share: float, name: str) -> Callable[[pd.DataFrame], dict]:
+    """Add arm ``name``: the P95 queue of ``primary`` with ``share`` of it reserved for ``lane`` (ledger 13.4).
+
+    Same queue policy as the shipped option (``src.models.fusion.own_history_lane``),
+    applied to each planted frame's validation rows with the panel's entities.
+    """
+    from src.models.fusion import own_history_lane
+
+    def laned_frame(frame: pd.DataFrame) -> dict:
+        scores = dict(score_frame(frame))
+        ents = frame[panel.entity_col].to_numpy()[panel.val_rows]
+        rows = np.ones(len(ents), dtype=bool)
+        scores[name] = own_history_lane(scores[primary], scores[lane], ents, rows, share,
+                                        queue_pct=QUEUE_PCT)[0]
+        return scores
+
+    return laned_frame
+
+
 def write_check(result: dict, out_dir, figures: Sequence = ()) -> tuple[str, str]:
     """JSON + Markdown; ``figures`` are ``(title, path)`` pairs linked relative to ``out_dir``."""
     out = Path(out_dir)

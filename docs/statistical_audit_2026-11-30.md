@@ -66,8 +66,10 @@ same family-wise error and is never less powerful.
 | 901–905 | Gap follow-up (2026-12-07): development of the own-history scale/context and the coverage benchmark; chose `log` + `period` (docs/panel_features.md) | spent |
 | 601–620 | Gap follow-up (2026-12-07), pre-registered families F1–F4 of docs/panel_features.md (own history in fusion, scale/context, kNN/LOF on the panel view, peer residual); read once 2026-12-07 | spent |
 | 906–908 | Round 2 development (2026-12-07): code checks, lane design and the `h5` arm of F6 (docs/panel_features.md) | spent |
-| 701–720 | Round 2, pre-registered F5: reserved own-history lane vs the fusion with own history (docs/panel_features.md) | spent |
+| 701–720 | Round 2, pre-registered F5: reserved own-history lane vs the fusion with own history (docs/panel_features.md), all 20 seeds. Also claimed by the criterion-13 TabPFN-OD PR (#28): 701–705 as ADBench dataset seeds (other data, no overlap) and 711–720 as synthetic-panel seeds (same generator draws as F5). Each family was pre-registered on its own and chose nothing from the other's results, so both readings stand. 706–710 are spent (F5), not fresh. New blocks start at 1001. | spent |
 | 801–820 | Round 2, pre-registered F6–F7 with the optional history shapes: robust vs classic own_z (docs/panel_features.md) | spent |
+| 909–910 | Ledger 13.5 development (2026-12-07): code check of the `history_depth` arm; no choice made on them (docs/panel_features.md) | spent |
+| 1001–1020 | Ledger 13.5, pre-registered F8: `history_depth` missing-history indicator vs `if_panel_ctx` (docs/panel_features.md) | reserved |
 
 ## 3. Results on 20 fresh seeds (101–120)
 

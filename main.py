@@ -109,6 +109,20 @@ def _check_ensemble_mode(config: "PipelineConfig") -> None:
             "(fusion is the default; see docs/score_fusion.md).")
     if config.fusion_rule not in FUSION_RULES:
         raise ValueError(f"--fusion-rule {config.fusion_rule!r} is not one of {FUSION_RULES}")
+    _check_lane(config)
+
+
+def _check_lane(config: "PipelineConfig") -> None:
+    """The own-history lane reorders the fused queue, so it needs fusion with the own-history member."""
+    from src.models.fusion import LANE_MAX_SHARE
+
+    share = float(config.own_history_lane_share)
+    if not 0.0 <= share <= LANE_MAX_SHARE:
+        raise ValueError(f"fusion.own_history_lane_share={share!r}: expected a share between 0 and "
+                         f"{LANE_MAX_SHARE} of the P95 queue (0 = off).")
+    if share > 0 and not (config.score_fusion and config.fusion_own_history):
+        raise ValueError("fusion.own_history_lane_share > 0 reserves part of the FUSED queue for the "
+                         "own-history detector: turn on score fusion and fusion.own_history too.")
 
 
 # --------------------------------------------------------------------------- #
@@ -189,6 +203,9 @@ class PipelineConfig:
     panel_scale_floor_fraction: float = 0.01
     contextual_residual: str = "none"     # "period" | "peer": same-month cross-section residual
     peer_group_column: str = ""
+    # Ledger 13.5 (FUS-018): a capped `history_depth` column so the model can tell
+    # "no history yet" (neutral fill) from "no change". Off until tested.
+    panel_history_depth: bool = False
     tune: bool = True
     # On-demand suite mode: load the already-tuned, already-fitted detectors
     # from `artifacts/models/` instead of tuning/fitting new ones (see
@@ -269,6 +286,12 @@ class PipelineConfig:
     fusion_own_history: bool = False
     own_history_scale: str = "log"        # "raw" | "log" (sign(x) * log1p|x|)
     own_history_context: str = "period"   # "none" | "period" (minus the period median)
+    # Ledger 13.4: reserve this share of the P95 entity queue for the own-history
+    # detector's best entities the fusion did not queue (round 2, F5: local
+    # recall 0.05 -> 0.17 at 0.25, collective 0.95 -> 0.88). 0 = off (default).
+    # Needs fusion_own_history. The planted re-check reports the queue with and
+    # without it on every run (decision "own_history_lane").
+    own_history_lane_share: float = 0.0
     # Standardise the VAE's one-hot input on the train rows when not stacking.
     # Stacking always did this implicitly (build_stacked_matrix rescales every
     # column); measured to be what made the stacked VAE beat the parallel one.
@@ -571,6 +594,7 @@ def _panel_feature_kwargs(config: "PipelineConfig") -> dict:
         "scale_floor_fraction": config.panel_scale_floor_fraction,
         "contextual_residual": config.contextual_residual,
         "peer_group_col": config.peer_group_column or None,
+        "history_depth": config.panel_history_depth,
     }
 
 
@@ -1006,6 +1030,33 @@ def _fusion_entry(config, models: dict, val_mask, logger, oot_mask=None, extra_m
                 scorer, oot_mask, logger, design_effect=max(1, int(config.n_oot_periods)), verdicts_out=verdicts)
             params["oot_exceedance_verdict"] = verdicts
     return {"fusion": (scorer, fused, params, models["iforest"][3], models["iforest"][4])}
+
+
+def _apply_own_history_lane(config, models: dict, df, schema, oot_mask, logger) -> None:
+    """Ledger 13.4: reserve part of the fused OOT queue for the own-history detector (off by default).
+
+    Rewrites the shipped fused score on OOT rows only (see
+    ``src.models.fusion.own_history_lane``) and records the picks in the fusion
+    params. The pattern-dominance null and the fusion-rule review still read
+    the plain fused score: they test the fusion, not the queue policy.
+    """
+    share = float(getattr(config, "own_history_lane_share", 0.0) or 0.0)
+    if share <= 0 or "fusion" not in models:
+        return
+    from src.models.fusion import own_history_lane
+
+    scorer, fused, params, X_if, names_if = models["fusion"]
+    # The raw score, not its surprisal: 0 means "abstained" and must stay 0.
+    own = scorer.detectors["own_history"].score_samples(scorer.matrices["own_history"])
+    entities = df[schema.entity_col].to_numpy()
+    lifted, picked = own_history_lane(fused, own, entities, np.asarray(oot_mask, dtype=bool), share)
+    params = {**params, "own_history_lane": {
+        "share": share, "n_reserved_entities": int(len(picked)),
+        "entities": [str(e) for e in entities[picked]],
+        "evidence": "docs/panel_features.md, F5 (seeds 701-720)"}}
+    logger.info("[fusion] own-history lane: %d of the OOT P95 queue's places reserved (share %.2f).",
+                len(picked), share)
+    models["fusion"] = (scorer, lifted, params, X_if, names_if)
 
 
 def _model_card_phase(context: dict, config, run_id: str, synthetic: bool, logger) -> Optional[str]:
@@ -1578,7 +1629,9 @@ def _fusion_check_decisions(config, panel, score_frame, if_arm):
     ``fusion_<rule>`` fuses the shipped members (IF view in use + VAE, plus
     own_history when ``fusion_own_history`` is on); ``fusion_<rule>_own_history``
     always adds it and ``fusion_<rule>_if_vae`` never does, so the decision
-    ``fusion_own_history`` compares the two on this panel (ledger 11.10).
+    ``fusion_own_history`` compares the two on this panel (ledger 11.10), and
+    ``own_history_lane`` compares that fusion's queue with and without the
+    reserved own-history lane (ledger 13.4).
     """
     from src.evaluation.default_check import with_fusion_arms
     from src.models.fusion import FUSION_RULES
@@ -1597,7 +1650,24 @@ def _fusion_check_decisions(config, panel, score_frame, if_arm):
         "fusion_vs_single_detector": (fused, [fused, if_arm, "vae", "ecod", "own_history"]),
         "fusion_own_history": (shipped_twin, [f"{fused}_if_vae", f"{fused}_own_history"]),
     }
+    score_frame, decisions["own_history_lane"] = _lane_check_decision(config, panel, score_frame, fused)
     return score_frame, decisions
+
+
+#: Share the re-check tests when the lane is off: the share F5 measured (docs/panel_features.md).
+_LANE_CHECK_SHARE = 0.25
+
+
+def _lane_check_decision(config, panel, score_frame, fused):
+    """Ledger 13.4: the fused queue (with own history) with and without the reserved own-history lane."""
+    from src.evaluation.default_check import with_lane_arm
+
+    on = float(config.own_history_lane_share or 0.0)
+    share = on if on > 0 else _LANE_CHECK_SHARE
+    lane_arm = f"{fused}_own_history_lane{int(round(100 * share))}"
+    score_frame = with_lane_arm(panel, score_frame, f"{fused}_own_history", "own_history", share, lane_arm)
+    reference = lane_arm if on > 0 else f"{fused}_own_history"
+    return score_frame, (reference, [f"{fused}_own_history", lane_arm])
 
 
 def _shipped_fusion_rule(config) -> Optional[str]:
@@ -2665,6 +2735,7 @@ def run_pipeline(config: PipelineConfig) -> dict:
     # Score fusion (default): a third, shipped "model" built from the two scores.
     models.update(_fusion_entry(config, models, val_mask, logger, oot_mask,
                                 extra_members=_own_history_member(config, df, schema, train_mask, logger)))
+    _apply_own_history_lane(config, models, df, schema, oot_mask, logger)
     # VAE vs ECOD side by side on every run (user's choice, 2026-11-30); never changes the queue.
     comparison_result = _detector_comparison_phase(models, train_mask, val_mask, oot_mask, keys, schema,
                                                    labels, logger)
@@ -3827,6 +3898,11 @@ def build_arg_parser() -> argparse.ArgumentParser:
                              "entity's own past) as a third fused score. Off by default; the planted-"
                              "anomaly re-check reports fusion with and without it on every run "
                              "(docs/panel_features.md, ledger 11.10).")
+    parser.add_argument("--own-history-lane-share", type=float, default=None,
+                        help="Reserve this share of the P95 queue (0-0.5) for the own-history detector's "
+                             "best entities that the fusion did not queue. 0 = off (default). Needs "
+                             "--fusion-own-history. The planted-anomaly re-check reports the queue with "
+                             "and without it on every run (docs/panel_features.md, ledger 13.4).")
     parser.add_argument("--vae-standardize-input", action=argparse.BooleanOptionalAction, default=True,
                         help="Standardise the VAE's one-hot input on the train rows when not "
                              "stacking (default on; stacking always did this).")
@@ -4105,6 +4181,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
 #: argparse dest -> the file-managed PipelineConfig attribute it sets.
 _FILE_MANAGED_DESTS = {
     "fusion_own_history": "fusion_own_history",
+    "own_history_lane_share": "own_history_lane_share",
     "run_diagnostic_suite": "run_diagnostic_suite",
     "auto_install_suite": "diagnostic_auto_install_suite",
     "diagnostic_segment_column": "diagnostic_segment_column",
@@ -4201,6 +4278,7 @@ def config_from_args(args: argparse.Namespace) -> PipelineConfig:
         score_fusion=args.score_fusion,
         fusion_rule=args.fusion_rule,
         fusion_own_history=bool(args.fusion_own_history),
+        own_history_lane_share=float(args.own_history_lane_share or 0.0),
         vae_standardize_input=args.vae_standardize_input,
         run_diagnostic_suite=(False if no_suite else args.run_diagnostic_suite),
         diagnostic_entity_view=args.diagnostic_entity_view,

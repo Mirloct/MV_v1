@@ -376,6 +376,75 @@ in the shared queue (local 0.05 → 0.17 at 25%), at a measured cost on
 collective anomalies. Both are queue-policy options for the real-data run,
 not defaults (AGENTS.md rule 9).
 
+## Reserved own-history lane as a pipeline option (ledger 13.4)
+
+`fusion.own_history_lane_share` (CLI `--own-history-lane-share`, 0 to 0.5,
+default 0 = off) reserves that share of the P95 entity queue for the
+own-history detector, exactly as F5 tested it: the fused score fills k − q
+places, then the q = round(share × k) best own-history entities the fusion did
+not queue (and on which the detector did not abstain) fill the rest. It needs
+`fusion.own_history: true`. Only the OOT fused score changes: each picked
+entity's strongest own-history row is lifted just above the top fused score,
+so the export's P95 cut holds exactly that queue. Every other row keeps its
+fused surprisal, so bands, drivers and explanations still read the fusion.
+`src/models/fusion.py::own_history_lane` is the single implementation, and the
+benchmark's `lane_scores` now calls it. On dev seed 908 it queues the same
+100 entities as F5's implementation at both shares.
+
+Every run's planted re-check (Phase 7d) adds the decision `own_history_lane`.
+It compares the fused queue with own history, with and without the lane (at
+the configured share, or 0.25 when the lane is off). On the real panel it
+says keep, switch or inconclusive, with its numbers.
+
+Limits: the pattern-dominance null and the fusion-rule review test the fusion
+itself, not the queue policy, so they read the fused score without the lane.
+The lane trades collective recall for local recall (F5: 0.952 → 0.875 at 0.25).
+Whether that trade is worth it is the user's call on the real data.
+
+## Pre-registered: missing-history indicator, seeds 1001–1020 (F8, ledger 13.5)
+
+Written and committed before seeds 1001–1020 were generated. Block 1001–1020
+is used by no other experiment. Block 701–720 is also claimed by an open
+foundation-model PR; see the seed registry. Development seeds 909–910
+(registered as spent) were used only to make the code run. They showed no
+clear effect (2 seeds, nothing tested), which the predictions below take into
+account.
+
+**Hypothesis (FUS-018).** Rows with little history carry the neutral fill in
+every lag, diff, ratio and `own_z` column, which is the densest point of those
+columns. The forest therefore reads "no history yet" as "no change".
+`features.history_depth: true` adds one column, `history_depth`: the entity's
+strictly-prior periods, capped at the deepest history any panel feature needs
+(largest lag horizon or `own_z_min_history`). The cap stops it from being a
+tenure clock that always lies outside the training range in OOT. This is the
+missing-indicator method (MIM). One column can stand in for the indicators of
+every panel feature because, on a contiguous panel, depth decides which of
+them hold the fill.
+
+**Design.** `python tools/anomaly_coverage_benchmark.py --seed-start 1001
+--seeds 20 --no-vae --shapes`. The arm `if_panel_ctx_depth` is `if_panel_ctx`
+plus `history_depth`. Everything else is identical.
+
+| Arm | Reference | Metric | Predicted |
+|---|---|---|---|
+| `if_panel_ctx_depth` | `if_panel_ctx` | `auc_early_jump` | higher |
+| same | same | `fpr5_short_gap` = abs(`fpr5_short` − 0.05) | lower (short histories flagged at about the nominal 5%) |
+| same | same | `auc_macro` (four base types) | no loss: lower bound of the 95% CI above −0.01 |
+
+Holm over the 3 tests. A prediction is supported only with the predicted sign,
+a 95% CI excluding zero and Holm p < 0.05. The third is a non-inferiority
+reading: its CI lower bound must be above −0.01. Competing expectation, stated
+before the run: a single column among about 90 is rarely chosen by a random
+split (the dilution seen in F1 and F7), so the effect may be small. If F8 is
+not supported, the indicator stays off and FUS-018 stays covered by the
+own-history member and its lane.
+
+Sources: Van Ness, Bosschieter, Halpin-Gregorio & Udell (2023), *The Missing
+Indicator Method: From Low to High Dimensions*, KDD. Josse, Prost, Scornet &
+Varoquaux (2019), *On the consistency of supervised learning with missing
+values*, arXiv:1902.06931. Both are about supervised learners. Whether the
+argument carries over to an isolation forest is what F8 tests.
+
 ## Re-check on the real data
 
 Per AGENTS.md rule 9 ("default, then re-check on the real data"): before

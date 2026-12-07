@@ -59,7 +59,7 @@ same family-wise error and is never less powerful.
 |---|---|---|
 | 1–10 | PR #7 choice of the fusion default | spent |
 | 101–120 | This audit's confirmation; first sight of the IF-transform result | spent |
-| 201–220 | Reserved: confirm any default chosen from 101–120 (IF transform, fusion rule) | fresh |
+| 201–220 | Reserved: confirm any default chosen from 101–120 (IF transform, fusion rule); read once 2026-11-30 for the IF transform (ledger 9.7) | spent |
 | 301–310 | Second-pass route benchmark rerun | spent |
 | 401–420 | Gap review: panel contrast arms (classic / robust own_z, month residual), kNN, LOF; read once (docs/panel_features.md) | spent |
 | 501–520 | Gap review, pre-registered: own-history detector (`own_z_max`, `fusion_if_panel_ownz`) vs `if_panel_robust` on local and all-types recall, Holm (docs/panel_features.md) | spent |
@@ -115,14 +115,13 @@ contrast above (same JSON folder).
 | STAT-003 | No chance level or naive baseline; raw VAE at chance; ECOD and robust z beat shipped arms | High | Fixed (tooling) |
 | STAT-004 | Drift alarm: fixed 15%, no null, one-sided | Medium | Fixed |
 | STAT-005 | Row-level PR-AUC vs entity-level queue; pooled recall with a seed-dependent type mix | Medium | Fixed (tooling) |
-| STAT-006 | Yeo-Johnson before the forest hides global and collective anomalies | High | Open: ML-engineering thread owns the option, to be confirmed on seeds 201–220 |
+| STAT-006 | Yeo-Johnson before the forest hides global and collective anomalies | High | Fixed: per-model `iforest_numeric_view: untransformed`, confirmed on seeds 201–220 (+0.247 all-types recall [+0.228, +0.267], 20/20, Holm p<0.001; ledger 9.7) |
 | STAT-007 | Forest calibration reference in-sample | Low | Measured negligible, accepted |
 | STAT-008 | Per-type differences under one entity read as findings | Low | Corrected here |
 | STAT-009 | Second-pass routes ranked on 3 seeds with the buggy generator | Medium | Rerun below |
 | STAT-010 | "Keep" verdicts printed without the run's power, so "no difference found" reads as "no difference" | Medium | Fixed (section 8) |
 | STAT-011 | Labels exist only for alerted cases (verification bias, R-07); tuning on them cannot see misses | High | Fixed (section 8): random audit below the cut required |
 | STAT-012 | Decisions and calibration shown only as tables; no per-month realised vs target alert rate (R-08) | Low | Fixed (section 8) |
-| STAT-013 | Refit stability reported as one aggregate Jaccard; an analyst cannot tell which case is seed-fragile | Medium | Statistic fixed (section 8); package/dashboard surfacing handed to the ML-engineering thread |
 | STAT-014 | MDD printed only when labels exist; nobody can tell how many reviewed cases a 0.02 recall decision needs | Medium | Fixed (section 8, sample-size plan) |
 | STAT-015 | R-07 draw logged every run but never handed to analysts; queue precision needs every queue case reviewed | High | Fixed (section 8, R-07 worksheet) |
 | STAT-013 | Refit stability reported as one aggregate Jaccard; an analyst cannot tell which case is seed-fragile | Medium | Fixed (section 8): per queued case in a sidecar bound to the sealed package, shown in the dashboard |

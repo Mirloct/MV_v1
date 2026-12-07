@@ -140,6 +140,14 @@ def per_dataset(runs: list, metrics=PUBLIC_METRICS) -> dict:
                 for m in metrics} for a in arms}
 
 
+def _prevalence_by_dataset(runs: list) -> dict:
+    """PR-AUC chance level per dataset: the test prevalence, averaged over seeds."""
+    out: dict = {}
+    for r in runs:
+        out.setdefault(r["dataset"], []).append(r["prevalence"])
+    return {d: float(np.mean(v)) for d, v in sorted(out.items())}
+
+
 def run_public(opts: argparse.Namespace, factories: dict) -> dict:
     files = [os.path.join(opts.data_dir, f"{d}.npz") for d in opts.datasets]
     missing = [f for f in files if not os.path.isfile(f)]
@@ -151,11 +159,9 @@ def run_public(opts: argparse.Namespace, factories: dict) -> dict:
             runs.append(_public_one(path, seed, factories, opts))
             print(json.dumps({k: runs[-1][k] for k in ("dataset", "seed", "seconds")}), flush=True)
     units = per_dataset(runs)
-    return {"runs": runs, "unit": "dataset (seed-averaged)", "datasets": sorted({r["dataset"] for r in runs}),
-            "chance": {"pr_auc_baseline_prevalence": {d: float(np.mean([r["prevalence"] for r in runs
-                                                                         if r["dataset"] == d]))
-                                                      for d in sorted({r["dataset"] for r in runs})},
-                       "roc_auc": 0.5},
+    chance = _prevalence_by_dataset(runs)
+    return {"runs": runs, "unit": "dataset (seed-averaged)", "datasets": sorted(chance),
+            "chance": {"pr_auc_baseline_prevalence": chance, "roc_auc": 0.5},
             "per_unit": units, "mean": _means(units),
             "paired_tests": {m: family_tests(units, list(factories), m) for m in PUBLIC_METRICS}}
 

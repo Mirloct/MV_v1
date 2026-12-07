@@ -18,10 +18,10 @@ Backends
     The TabPFN-OD scoring rule as described by Ding et al. 2026 (section 5):
     every feature in turn is the regression target, TabPFN predicts it in
     context from the other features of the reference rows, and the outlier
-    score is the mean prediction error over features. Errors are scaled per
-    feature by a robust spread of the reference rows (MAD, falling back to the
-    standard deviation), so a feature measured in large units does not
-    dominate. The regressor is pluggable: the tests drive the same rule with a
+    score is the mean prediction error over features. Every feature is first
+    centred and scaled by the reference rows' median and MAD (falling back to
+    the standard deviation), so the score does not depend on units and a
+    feature measured in large units does not dominate. The regressor is pluggable: the tests drive the same rule with a
     linear model on data whose answer is known by construction.
 ``outformer``
     Recorded as unavailable, with the reason: as of 2026-12-07 the public code
@@ -169,8 +169,10 @@ class FeatureWisePredictionDetector:
         rng = np.random.default_rng(self.random_state)
         rows = np.arange(len(X)) if len(X) <= self.max_context else \
             np.sort(rng.choice(len(X), self.max_context, replace=False))
-        C = X[rows]
         p = X.shape[1]
+        self.center_ = np.median(X[rows], axis=0)
+        self.scale_ = np.array([_robust_scale(X[rows, j]) for j in range(p)])
+        C = (X[rows] - self.center_) / self.scale_
         targets = np.arange(p) if p <= self.max_targets else np.sort(rng.choice(p, self.max_targets, replace=False))
         self.n_features_, self.context_rows_, self.targets_ = p, rows, targets
         self.models_ = []
@@ -178,7 +180,7 @@ class FeatureWisePredictionDetector:
             others = np.delete(np.arange(p), j)
             model = self.regressor_factory()
             model.fit(C[:, others], C[:, j])
-            self.models_.append((int(j), others, model, _robust_scale(C[:, j])))
+            self.models_.append((int(j), others, model))
         return self
 
     def score_samples(self, X) -> np.ndarray:
@@ -188,8 +190,8 @@ class FeatureWisePredictionDetector:
         X = self._check(X)
         if X.shape[1] != self.n_features_:
             raise ValueError(f"fitted on {self.n_features_} features, got {X.shape[1]}")
+        Z = (X - self.center_) / self.scale_
         total = np.zeros(len(X))
-        for j, others, model, scale in self.models_:
-            resid = (X[:, j] - np.asarray(model.predict(X[:, others]), dtype=float)) / scale
-            total += resid ** 2
+        for j, others, model in self.models_:
+            total += (Z[:, j] - np.asarray(model.predict(Z[:, others]), dtype=float)) ** 2
         return total / len(self.models_)

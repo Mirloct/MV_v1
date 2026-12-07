@@ -27,7 +27,7 @@ the classical detectors on this project's own splits?
 TabPFN-OD as Ding et al. 2026 describe it: each feature in turn is the regression
 target, TabPFN predicts it in context from the other features of the reference
 rows, and the score is the mean prediction error over features. Here the errors
-are scaled per feature by the reference rows' MAD (fallback: SD) and squared, so
+are squared after every feature is centred and scaled by the reference rows' median and MAD (fallback: SD), so
 a feature in large units does not dominate.
 
 Settings and their cost to the challenger (stated, not hidden):

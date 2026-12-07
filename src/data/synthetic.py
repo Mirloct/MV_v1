@@ -122,6 +122,13 @@ _FRAC_GLOBAL_DEFAULT = 0.005
 _FRAC_LOCAL_DEFAULT = 0.005
 _FRAC_CONTEXTUAL_DEFAULT = 0.005
 _FRAC_COLLECTIVE_DEFAULT = 0.005
+
+# Declared missingness mechanisms (Phase 5 of the generator). Module constants so
+# the synthetic datasheet (src/reporting/datasheet.py) cites the generator itself.
+MCAR_COLUMNS = ("customer_satisfaction_score", "days_since_last_login", "credit_score")
+MCAR_RATE = 0.02
+MNAR_COLUMNS = ("account_balance", "income")
+MNAR_BASE_RATE, MNAR_TOP_EXTRA_RATE, MNAR_TOP_QUANTILE = 0.01, 0.15, 0.95
 # "Global" anomaly magnitude. The injected value is
 # `max(p99.9 * _GLOBAL_P999_MULT, observed_max * _GLOBAL_MAX_HEADROOM)` scaled
 # by U(1, _GLOBAL_SPREAD). The first term reproduces the historical 20x-100x
@@ -681,8 +688,8 @@ def _inject_missingness(
     def _apply_protection(mask: np.ndarray) -> np.ndarray:
         return mask if keep is None else (mask & ~keep)
 
-    mcar_cols = ["customer_satisfaction_score", "days_since_last_login", "credit_score"]
-    mcar_rate = 0.02
+    mcar_cols = list(MCAR_COLUMNS)
+    mcar_rate = MCAR_RATE
     for col in mcar_cols:
         mask = _apply_protection(rng.random(n_rows) < mcar_rate)
         # Nullable integer: keeps integer semantics *and* supports NA, unlike
@@ -692,8 +699,8 @@ def _inject_missingness(
         df.loc[mask, col] = pd.NA
         logger.info("MCAR: injected %d missing values (%.2f%%) into '%s'", int(mask.sum()), 100 * mcar_rate, col)
 
-    mnar_cols = ["account_balance", "income"]
-    base_rate, top_extra_rate, top_quantile = 0.01, 0.15, 0.95
+    mnar_cols = list(MNAR_COLUMNS)
+    base_rate, top_extra_rate, top_quantile = MNAR_BASE_RATE, MNAR_TOP_EXTRA_RATE, MNAR_TOP_QUANTILE
     for col in mnar_cols:
         pctile = df[col].rank(pct=True).to_numpy()
         prob = np.where(pctile >= top_quantile, base_rate + top_extra_rate, base_rate)

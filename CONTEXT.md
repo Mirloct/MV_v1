@@ -809,6 +809,19 @@ P95 checkpoint, stacking, or the VAE deliverable.
 
 ## Reporting
 
+- **Model card and datasheet per run (Phase 11).** `datasheet.md`/`.json`
+  (`src/reporting/datasheet.py`, Gebru et al. 2021) are measured on the panel
+  the run modelled: rows, persons, months, window, duplicate keys, balance,
+  per-column type, role, missing rate, zero share. Real mart: owner-only
+  answers print as pending (ledger 10.4) until a
+  `docs/datasheets/datasheet_real_mart_<yyyymm>.md` exists. Synthetic: cites
+  the provenance marker, ground-truth counts and the generator's declared
+  MCAR/MNAR constants. `model_card.md` (`model_card.py`) then links it, shows
+  per-type recall with 95% t-intervals over plantings and a `*` when
+  (recall − chance) clears zero, ignores evidence files older than the run's
+  `generated_at`, and ends with "Estado de la evidencia": anything not yet
+  measured on real data (9.8, gate 4.5, 10.4) is **pending**. Both failures
+  are critical health checks.
 - `build_report(context, ...)` (`src/reporting/report.py`, content in
   `report_content.py`) renders a run into `artifacts/reports/`: a
   **Markdown**, an **offline dashboard-style HTML** (inline CSS, every chart

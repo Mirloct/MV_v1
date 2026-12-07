@@ -66,7 +66,7 @@ def test_card_cites_the_evidence(tmp_path):
     assert "- `iforest_untransformed`: dependency, local" in text
     assert "- `vae`: high (cuota OOT sobre P95 de validación 0.310, esperado 0.050" in text
     assert "Dominancia de patrón en la cola: dominated." in text
-    assert "Compuerta 4.5: insufficient." in text
+    assert "Compuerta 4.5: insufficient (nivel" in text
     assert "- `iforest_numeric_view`: keep (referencia `iforest_untransformed`)" in text
     assert "Datos sintéticos" in text
 
@@ -142,3 +142,81 @@ def test_new_arms_and_decisions_render_without_code_changes(tmp_path):
     assert "| fusion_cauchy | 0.050 | 0.400 | 0.200 | 0.060 | 0.300 | 0.120 |" in text
     assert "- `fusion_cauchy`: dependency" in text
     assert "- `fusion_vs_single_detector`: switch (referencia `fusion_cauchy`). Fused beats both." in text
+
+
+def _check_with_runs(recalls_by_type: dict, chance: float = 0.05) -> dict:
+    """A default check whose per-planting recalls are known; summary = their means."""
+    n = len(next(iter(recalls_by_type.values())))
+    runs = [{"seed": i, "arms": {"if": {**{f"recall_{t}": v[i] for t, v in recalls_by_type.items()},
+                                         "chance_recall": chance, "entity_pr_auc": 0.1}}} for i in range(n)]
+    summary = {"if": {**{f"recall_{t}": sum(v) / n for t, v in recalls_by_type.items()},
+                      "chance_recall": chance, "entity_pr_auc": 0.1}}
+    return {"limit": "x", "n_plantings": n, "runs": runs, "summary": summary, "decisions": {}}
+
+
+def test_recall_intervals_match_a_hand_computed_t_interval():
+    # [0.2, 0.3, 0.4]: mean 0.3, sd 0.1, se 0.1/sqrt(3) = 0.05774, t(0.975, 2) = 4.3027
+    # -> half-width 0.2484 -> [0.0516, 0.5484]; vs chance 0.05 the lower bound is 0.0016 > 0.
+    # [0.04, 0.06, 0.05] sits on chance: its lift interval straddles zero.
+    iv = mc.recall_intervals(_check_with_runs({"global": [0.2, 0.3, 0.4], "local": [0.04, 0.06, 0.05]}))
+    g = iv["if"]["global"]
+    assert (g["mean"], g["ci_low"], g["ci_high"], g["n"]) == pytest.approx((0.3, 0.0516, 0.5484, 3), abs=1e-3)
+    assert g["above_chance"] is True
+    assert iv["if"]["local"]["above_chance"] is False
+
+
+def test_card_prints_intervals_and_the_above_chance_mark(tmp_path):
+    _write(tmp_path, "real_data_default_check.json",
+           _check_with_runs({"global": [0.2, 0.3, 0.4], "local": [0.04, 0.06, 0.05]}))
+    text = mc.render_model_card(CONTEXT, mc.collect_evidence(str(tmp_path), "fusion"),
+                                deliverable="fusion", run_id="r", synthetic=True)
+    assert "| if | 0.050 | 0.300* [0.052, 0.548] | 0.050 [0.025, 0.075] | 0.100 |" in text
+
+
+def test_a_single_planting_shows_the_mean_without_an_interval():
+    iv = mc.recall_intervals(_check_with_runs({"global": [0.3]}))
+    assert iv["if"]["global"] == {"mean": 0.3, "ci_low": None, "ci_high": None, "n": 1, "above_chance": None}
+
+
+def test_evidence_written_before_this_run_is_ignored_and_named(tmp_path):
+    import os
+
+    _write(tmp_path, "real_data_default_check.json", DEFAULT_CHECK)
+    os.utime(tmp_path / "real_data_default_check.json", (1_700_000_000, 1_700_000_000))  # Nov 2023
+    evidence = mc.collect_evidence(str(tmp_path), "fusion", since="2026-12-07T10:00:00")
+    assert evidence["default_check"] is None
+    assert evidence["_stale"] == ["real_data_default_check.json"]
+    text = mc.render_model_card(CONTEXT, evidence, deliverable="fusion", run_id="r", synthetic=False)
+    assert "Evidencia ignorada por ser anterior a esta corrida (de otra corrida): `real_data_default_check.json`" in text
+    assert "0.300" not in text  # the old run's numbers are not cited
+    # a file written after the run started is read
+    assert mc.collect_evidence(str(tmp_path), "fusion", since="2023-01-01T00:00:00")["default_check"]
+
+
+def test_synthetic_run_marks_deployment_evidence_pending(tmp_path):
+    text = _full_card(tmp_path)
+    assert "**Evidencia de despliegue: PENDIENTE.**" in text
+    assert "| Chequeo plantado en datos reales (9.8) | pendiente: esta corrida es sintética" in text
+    assert "| Resultado con etiquetas revisadas (compuerta 4.5) | pendiente:" in text
+    assert "| Datasheet de esta corrida | pendiente: no se escribió |" in text
+    assert "**no escrita**" in text
+
+
+def test_real_run_with_all_evidence_is_complete(tmp_path):
+    context = {**CONTEXT, "datasheet": "/r/datasheet.md", "owner_datasheet": "docs/datasheets/datasheet_real_mart_202611.md",
+               "event_supervision": {"status": "loaded", "gate": {"decision": "ok",
+                                                                  "supervised_challengers_allowed": True}}}
+    _write(tmp_path, "real_data_default_check.json", DEFAULT_CHECK)
+    text = mc.render_model_card(context, mc.collect_evidence(str(tmp_path), "fusion"),
+                                deliverable="fusion", run_id="r", synthetic=False)
+    assert "Evidencia de despliegue completa para esta corrida." in text
+    assert "PENDIENTE" not in text
+    assert "Ficha de datos de esta corrida (Gebru et al. 2021): `datasheet.md`" in text
+
+
+def test_report_links_the_datasheet_next_to_the_card():
+    md = _model_card_section_md({"model_card": "/x/model_card.md", "datasheet": "/x/datasheet.md"})
+    assert "[datasheet.md](datasheet.md)" in md
+    assert "<a href='datasheet.md'>" in _model_card_section_html({"model_card": "/x/model_card.md",
+                                                                  "datasheet": "/x/datasheet.md"})
+    assert "**no escrita**" in _model_card_section_md({"model_card": "/x/model_card.md"})

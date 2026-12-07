@@ -957,6 +957,41 @@ def _model_card_phase(context: dict, config, run_id: str, synthetic: bool, logge
     return path
 
 
+def _datasheet_phase(df, schema, config, run_id: str, *, label_types, event_supervision,
+                     row_filter, logger) -> tuple:
+    """Write this run's ``datasheet.md`` (Gebru et al. 2021); returns ``(path, owner_sheet)``.
+
+    The sheet is measured on the panel this run modelled; a failure is a critical
+    check and the model card then says the datasheet is missing (never invented).
+    """
+    from src.data.loader import _column_names
+    from src.reporting import datasheet as ds
+
+    synthetic = bool(schema.is_synthetic)
+    try:
+        profile = ds.profile_dataset(
+            df, entity_col=schema.entity_col or "entity_id", time_col=schema.time_col or "period",
+            identification_columns=_column_names(getattr(schema, "identification_columns", ())),
+            excluded_columns=_column_names(getattr(schema, "excluded_feature_columns", ())))
+        facts = ds.build_facts(synthetic=synthetic, marker_path=paths.synthetic_marker_for(config.data_path),
+                               label_types=label_types, event_supervision=event_supervision,
+                               row_filter=row_filter, data_file=config.data_path)
+        path = ds.write_datasheet(profile, facts, REPORTS_DIR, run_id=run_id)
+        observed = {"path": path, "synthetic": synthetic}
+    except Exception as exc:  # noqa: BLE001 - reported as a critical check and in the model card
+        logger.error("Datasheet failed (%s: %s): the model card will say it is missing.", type(exc).__name__, exc)
+        path, facts, observed = None, {}, {"error": f"{type(exc).__name__}: {exc}"}
+    observability.check(
+        name="artifact.datasheet_written", category="artifact",
+        definition="datasheet.md (Gebru et al. 2021 sections) was measured on this run's panel and written.",
+        expected="datasheet.md exists in the reports directory", severity="critical",
+        passed=path is not None, observed=observed,
+        failure_action="Fix the cause in the log and rerun; the card marks the datasheet as missing.",
+        evidence=path or "src/reporting/datasheet.py",
+    )
+    return path, facts.get("owner_sheet")
+
+
 def _review_labels(event_prepared) -> tuple:
     """Reviewed labels for the rule recheck: only when gate 4.5 authorises them."""
     if not event_prepared or event_prepared.get("status") != "loaded":
@@ -3379,6 +3414,9 @@ def run_pipeline(config: PipelineConfig) -> dict:
                 f"tuning={'activado' if config.tune else ('reutiliza modelo ya entrenado' if config.reuse_trained else 'desactivado')}."
             ),
         }
+        context["datasheet"], context["owner_datasheet"] = _datasheet_phase(
+            df, schema, config, ctx.run_id, label_types=label_types,
+            event_supervision=event_supervision_result, row_filter=zero_filter_stats, logger=logger)
         context["model_card"] = _model_card_phase(context, config, ctx.run_id, schema.is_synthetic, logger)
         try:
             report_paths = build_report(

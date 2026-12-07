@@ -11,6 +11,21 @@ the later one says so, but earlier numbers are not deleted.
 
 ---
 
+## 2026-12-07 — Own-history detector as an optional fused score; contextual/local coverage evidence
+
+* **Option (ledger 11.10).** `src/models/own_history.py`: largest causal robust z of a row
+  against its entity's prior periods, on a log scale and net of the period median by default.
+  `fusion.own_history` (off) adds it as a third Cauchy member; explanations, the rule review
+  and the dominance null take the same members. Phase 7d always scores it and adds decision
+  `fusion_own_history`.
+* **Evidence (ledger 11.11–11.12).** `tools/anomaly_coverage_benchmark.py`, pre-registered
+  families F1–F4 on fresh seeds 601–620 (dev seeds 901–905 spent). Third member: +0.102 P95
+  macro recall (Holm p = 0.0004), but local and contextual queue recall unchanged; log vs raw
+  scale: local AUC +0.22, contextual −0.06; kNN/LOF on the panel view lose; peer = month
+  residual on this generator. Contextual best AUC 0.69 against an information ceiling of 0.86.
+  False-positive taxonomy: volatile transaction amounts and the two rarest segments (VAE).
+  Details: `docs/panel_features.md`.
+
 ## 2026-12-01 — Real-data re-check in the runbook; next steps printed by the packet tool
 
 * **Runbook.** `docs/execution_ml_agents_copilot.md` gains section 6: when to run the

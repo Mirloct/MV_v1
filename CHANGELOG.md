@@ -26,6 +26,12 @@ the later one says so, but earlier numbers are not deleted.
   stayed at 0.3%, and macro AUC was unchanged. `features.history_depth` exists
   but stays off. FUS-018 stays open, mitigated by the own-history member and
   its lane.
+* **Document type (ledger 12.3, 12.4).** Pablo confirmed the mart's column,
+  `tippartyidentificacion`, which is now declared in configs/pipeline.yaml. He
+  also set the policy: the type is information only, and every entity is scored,
+  fictitious and guardian IDs included. The synthetic panel has no such column,
+  so a synthetic run skips it with a warning, while a real panel without it
+  still stops the run.
 * **Seed registry.** 701–720 is recorded as used by both F5 and PR #28's
   challenger. 706–710 are spent. New blocks start at 1001.
 

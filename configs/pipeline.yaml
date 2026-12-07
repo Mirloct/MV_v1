@@ -21,8 +21,10 @@ data:
   # (nunca número). 1 DNI, 2 carnet de identidad, 3 carnet de extranjería,
   # 4 pasaporte, 5 libreta tributaria, 6 RUC, 7 y L identificadores ficticios,
   # a y b CI y DNI de tutor o representante. Código fuera de esa lista: aviso.
-  # Declarada y ausente del panel: se detiene.
-  # document_type_column: tipdoc
+  # Declarada y ausente de un panel real: se detiene (en el sintético se omite).
+  # Nombre en el mart confirmado por Pablo el 2026-12-07. Política: todas las
+  # entidades se puntúan, también 7/L y a/b; el tipo es solo información.
+  document_type_column: tippartyidentificacion
 
 diagnostic:
   # Corre el capítulo "Diagnóstico cruzado IF-VAE" (false lo omite).

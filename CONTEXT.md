@@ -254,6 +254,11 @@ Produced by `src/data`, consumed by every downstream module:
   and entities per group. The error taxonomy adds a "Tipo de documento del
   titular" dimension, so a queue that over-represents fictitious IDs (7/L) or
   guardian IDs (a/b) shows its lift. Nothing is excluded automatically.
+  The mart's column is `tippartyidentificacion` (declared in configs/pipeline.yaml;
+  skipped with a warning on the synthetic panel, which has none). Document-type
+  policy decided by Pablo on 2026-12-07: the type is information only. Every
+  entity is scored, fictitious (7/L) and guardian (a/b) IDs included. No exclusion,
+  no separate model.
 
 ## Preprocessing contract
 

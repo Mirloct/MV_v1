@@ -707,14 +707,19 @@ def _validate_segment_column(config: "PipelineConfig", df, logger) -> None:
 def _apply_document_type(config: "PipelineConfig", df, schema, logger) -> Optional[dict]:
     """Read the declared document-type column as text codes and report its groups.
 
-    A declared column missing from the panel stops the run (like the segment
+    A declared column missing from a real panel stops the run (like the segment
     column): a silent no-op would let the codes reach the model as numbers in a
-    later panel. Codes outside the codebook are a warning plus a health check.
+    later panel. The synthetic panel has no such column, so there it is skipped
+    with a warning (the shipped config declares the mart's column). Codes outside the codebook are a warning plus a health check.
     """
     name = (config.document_type_column or "").strip()
     if not name:
         return None
     if name not in df.columns:
+        if getattr(schema, "is_synthetic", False):
+            # The synthetic panel has no document column; the real mart does (ledger 12.3).
+            logger.warning("Tipo de documento: %r no está en el panel sintético; se omite en esta corrida.", name)
+            return None
         raise ValueError(f"data.document_type_column {name!r} no existe en el panel. "
                          f"Columnas disponibles: {', '.join(map(str, df.columns))}.")
     from src.data.document_type import normalise_document_type, summarise_document_types

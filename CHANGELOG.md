@@ -11,6 +11,15 @@ the later one says so, but earlier numbers are not deleted.
 
 ---
 
+## 2026-12-07 — Sample size for the 0.02 margin in every fusion-rule review (gap 22, STAT-014)
+
+* `src/evaluation/power.py`: `n_two_proportions`, `n_paired_proportions` (McNemar,
+  Connor 1987) and `sample_size_plan`. `fusion_rule_review.{json,md}` gains
+  `sample_size` and the section "Potencia y tamaño de muestra (planificación)",
+  printed with or without labels. Numbers at Holm alpha/5: 14,599 positives for
+  independent arms; 1,457 / 2,917 / 5,837 for paired arms at 5 / 10 / 20%
+  discordance. No default or decision rule changed.
+
 ## 2026-12-01 — Real-data re-check in the runbook; next steps printed by the packet tool
 
 * **Runbook.** `docs/execution_ml_agents_copilot.md` gains section 6: when to run the

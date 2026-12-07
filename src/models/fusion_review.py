@@ -40,7 +40,7 @@ import numpy as np
 from scipy.stats import spearmanr
 from sklearn.metrics import average_precision_score
 
-from src.evaluation.power import PRACTICAL_MARGIN, mdd_two_proportions, power_verdict
+from src.evaluation.power import PRACTICAL_MARGIN, mdd_two_proportions, power_verdict, sample_size_plan
 from src.models.fusion import FUSION_RULES, fuse_surprisals, tail_exceedance
 
 __all__ = ["ReviewPolicy", "review_fusion_rule", "render_review_markdown", "write_review"]
@@ -151,19 +151,42 @@ def _supervised(arms: dict, rule: str, labelled: tuple, policy: ReviewPolicy) ->
     keep, y, entity, n_episodes = labelled
     yy = y[keep].astype(int)
     k = max(1, int(np.ceil(policy.capacity_share * keep.sum())))
-    metrics = {}
+    metrics, caught = {}, {}
     for a, s in arms.items():
         top = np.argsort(-s[keep], kind="stable")[:k]
+        caught[a] = np.zeros(len(yy), dtype=bool)
+        caught[a][top] = True
         metrics[a] = {"ap": round(float(average_precision_score(yy, s[keep])), 4),
                       "recall_at_capacity": round(float(yy[top].sum() / max(1, yy.sum())), 4)}
     out = {"n_rows": int(keep.sum()), "n_positive_rows": int(yy.sum()), "n_positive_episodes": n_episodes,
            "capacity_rows": k, "prevalence": round(float(yy.mean()), 5), "metrics": metrics,
+           "discordance_vs_configured": _discordance(caught, yy == 1, rule),
            "power": _power(metrics, rule, n_episodes, len(arms) - 1)}
     if n_episodes < policy.min_positive_episodes:
         return out
     boot = _paired_bootstrap({a: s[keep] for a, s in arms.items()}, yy, entity[keep], rule, policy)
     out["paired_vs_configured"], out["above_chance"] = boot["vs_configured"], boot["above_chance"]
     return out
+
+
+def _discordance(caught: dict, positive: np.ndarray, rule: str) -> Optional[float]:
+    """Largest share of labelled positives that exactly one of (rule, challenger) queues.
+
+    The largest over challengers is the conservative input for the paired sample size.
+    """
+    if not positive.any():
+        return None
+    return round(max(float(np.mean(caught[a][positive] != caught[rule][positive])) for a in caught if a != rule), 4)
+
+
+def _sample_size(arms: dict, rule: str, supervised: Optional[dict]) -> dict:
+    """Reviewed positives (and cases) needed to see a 0.02 recall gain; printed with or without labels."""
+    m = len(arms) - 1
+    if supervised is None:
+        return sample_size_plan(recall=None, m=m)
+    return sample_size_plan(recall=supervised["metrics"][rule]["recall_at_capacity"], m=m,
+                            n_positives=supervised["n_positive_episodes"], prevalence=supervised["prevalence"],
+                            discordance=supervised.get("discordance_vs_configured"))
 
 
 def _power(metrics: dict, rule: str, n_episodes: int, m: int) -> dict:
@@ -256,7 +279,8 @@ def review_fusion_rule(surprisals: Mapping[str, np.ndarray], rule: str, *, val_m
         supervised["audited"] = _audited(arms, labelled, audit)
     note = labels_note if labels is None else "hay etiquetas, pero ninguna fila utilizable en test/OOT"
     return {"configured_rule": rule, "policy": policy.__dict__, "label_free": diagnostics,
-            "labelled": supervised, "recommendation": _decide(rule, supervised, note, policy)}
+            "labelled": supervised, "sample_size": _sample_size(arms, rule, supervised),
+            "recommendation": _decide(rule, supervised, note, policy)}
 
 
 _ACTIONS = {"keep": "Mantener la regla configurada", "switch_rule": "Cambiar la regla de fusión",
@@ -274,6 +298,31 @@ def _power_md(power: Optional[dict]) -> str:
     text = (f"Potencia: diferencia mínima de recall detectable con 80% de potencia = {power['mdd_at_80_power']:.3f} "
             f"({power.get('n')} episodios; margen práctico {power['practical_margin']}).")
     return text + (" **Potencia insuficiente.**" if power["status"] == "underpowered" else "")
+
+
+def _count(n) -> str:
+    return "n/d" if n is None or not np.isfinite(n) else f"{int(n):,}".replace(",", ".")
+
+
+def _sample_size_md(plan: Optional[dict]) -> list:
+    """Planning table: reviewed positives and cases needed for the 0.02 margin at 80% power."""
+    if not plan:
+        return []
+    lines = ["## Potencia y tamaño de muestra (planificación)", "",
+             f"Para detectar una diferencia de recall a capacidad de {plan['delta']} con {plan['power']:.0%} de "
+             f"potencia, comparando {plan['m']} brazos contra la regla configurada (Holm: alfa por prueba "
+             f"{plan['alpha_per_test']:.4f}), con recall {plan['recall_assumed']:.2f} ({plan['recall_source']}). "
+             f"Positivos revisados hoy: {plan['n_positives_now']}.", "",
+             "| Diseño | Discordancia | Positivos necesarios | Casos revisados necesarios |", "|---|---|---|---|",
+             f"| Brazos independientes (cota conservadora) | n/a | {_count(plan['independent']['positives_needed'])} | "
+             f"{_count(plan['independent']['reviewed_cases_needed'])} |"]
+    lines += [f"| Pareado, McNemar{' (observada)' if r['observed'] else ''} | {r['discordance']:.2f} | "
+              f"{_count(r['positives_needed'])} | {_count(r['reviewed_cases_needed'])} |" for r in plan["paired"]]
+    tail = ("Casos revisados = positivos / prevalencia entre los casos revisados." if plan["prevalence"] else
+            "Sin etiquetas no hay prevalencia: los casos revisados necesarios son positivos / prevalencia, "
+            "así que con 1% de positivos entre los revisados hacen falta 100 veces más casos que positivos.")
+    return lines + ["", "Discordancia = parte de los positivos que entra en la cola de un solo brazo (Connor 1987). "
+                    "Es un cálculo de diseño, no potencia observada. " + tail, ""]
 
 
 def _audit_md(audited: Optional[dict]) -> str:
@@ -308,6 +357,7 @@ def render_review_markdown(review: dict) -> str:
                   "| Brazo | AP | Recall a capacidad |", "|---|---|---|"]
         lines += [f"| {a} | {m['ap']:.3f} | {m['recall_at_capacity']:.3f} |" for a, m in lab["metrics"].items()]
         lines += ["", _power_md(lab.get("power")), _audit_md(lab.get("audited")), ""]
+    lines += _sample_size_md(review.get("sample_size"))
     lines += ["## Contexto", "",
               "Los benchmarks no coinciden: `mean` ganó en el panel sintético y `cauchy`/`max` en 11 datasets "
               "públicos reales. Por eso cada corrida re-chequea la regla con sus propios datos. Sin etiquetas, "

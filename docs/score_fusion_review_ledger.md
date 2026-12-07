@@ -91,5 +91,6 @@ in the suite, CI re-proves each `done` row on every push.
 | 11.8 | Course finding 2: detector_comparison and real_data_default_check contradict (owner: ML engineering thread) | Final report shows both and states which governs on real data (PR #16, stacked on #13) | `cmd:gh api repos/Mirloct/MV_v1/pulls/16 --jq .merged \| grep -qx true` | done — 2026-12-01, PR #16 merged (0f48032) |
 | 11.9 | Course finding 3: 96% "dominated" queue on a panel with no pattern (owner: ML engineering thread) | "Dominated" must beat a block-permutation null on the model's own view; no-pattern panel reads tail_driven (PR #16) | `cmd:gh api repos/Mirloct/MV_v1/pulls/16 --jq .merged \| grep -qx true` | done — 2026-12-01, PR #16 merged (0f48032) |
 | 11.10 | Gap follow-up: ship the own-history detector as an optional third fused score, off by default | Option exists and the real-data planted check reports it | `cmd:grep -q own_history src/models/fusion.py` | open |
+| 20.1 | Gap 22: reviewed cases needed for a 0.02 recall gain at 80% power, printed in every fusion-rule review | Section present with and without labels; paired McNemar n reaches 80% power by simulation; Holm m used | `test:tests/test_stats_gaps.py::test_n_paired_proportions_reaches_80_percent_power_by_simulation` | done |
 
 Resume point: rows U.x (user reviews).

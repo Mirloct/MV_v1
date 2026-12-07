@@ -300,6 +300,12 @@ over-flagged short histories (0.18 vs 0.05), so `own_z_feat_robust_h5`
 | F6 | same | same | `fpr5_short` | lower |
 | F7 | `if_panel_ctx` (robust own_z) | `if_panel_classic` | `auc_flat_spike`, `fpr5_short` | no difference (the forest dilutes own_z, as in F1) |
 
+Amendment before any F6/F7 result was read (2026-12-07): a generator test
+showed the early jump was applied to that month's own value, so the move
+against the prior months was sometimes small. It now moves to 4–6× (or ¼–⅙)
+the median of the prior months. The first F6/F7 run was stopped unread and
+restarted on the same seeds with the corrected generator.
+
 Holm within each family (F5: 6 tests, F6: 6, F7: 2). A prediction is supported
 only with the predicted sign, a 95% CI excluding zero and Holm p < 0.05.
 

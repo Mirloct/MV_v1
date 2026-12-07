@@ -54,8 +54,8 @@ so with the fractions at 0 the panel is byte-identical to before.
     is large.
 ``early_jump``
     A late entrant (first observed a few months before the end) whose balance
-    moves 4-6x up or down at its 3rd or 4th observed month (2 or 3 prior
-    values), inside the OOT block.
+    moves to 4-6x (or 1/6-1/4 of) the median of its prior months at its 3rd or
+    4th observed month (2 or 3 prior values), inside the OOT block.
 late entrants (no label)
     Clean entities first observed in one of the last few months, so OOT holds
     rows with 1-3 prior values. They measure false alarms on short histories.
@@ -1007,8 +1007,10 @@ def _inject_history_shapes(df: pd.DataFrame, ground_truth: pd.DataFrame, seed: i
         entry = jump_p - (k - 1)
         keep[rows[pidx[rows] < entry]] = False
         hit = rows[pidx[rows] == jump_p]
+        prior = bal[rows[(pidx[rows] >= entry) & (pidx[rows] < jump_p)]]
+        level = float(np.nanmedian(prior)) if np.isfinite(prior).any() else float(np.nanmedian(bal[rows]))
         factor = rng.uniform(4.0, 6.0)
-        bal[hit] = bal[hit] * (factor if rng.random() < 0.5 else 1.0 / factor)
+        bal[hit] = level * (factor if rng.random() < 0.5 else 1.0 / factor)
         labels[hit] = "early_jump"
     for e in late:
         rows = np.flatnonzero(ents == e)

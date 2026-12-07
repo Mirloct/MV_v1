@@ -262,6 +262,120 @@ On real data, the per-run taxonomy of PR #18 (`src/evaluation/error_taxonomy.py`
 queue vs the R-07 random audit below the cut) is the version to read; this
 table is its synthetic counterpart with known labels.
 
+## Pre-registered round 2: seeds 701–720 (F5) and 801–820 (F6, F7)
+
+Written and committed before either seed block was generated. Development
+seeds 906–908 (registered as spent) were used only to make the code run and to
+choose the lane design and the extra `h5` arm, as stated below.
+
+**F5, reserved lane for the own-history detector** (default generator,
+`python tools/anomaly_coverage_benchmark.py --seed-start 701 --seeds 20`).
+F1 showed the Cauchy fusion dilutes `own_history` in the P95 queue (local
+0.045 vs `own_history` alone 0.350). A lane reserves q = 10% or 25% of the
+k queue slots: the fusion fills k − q, then the q best `own_history` entities
+the fusion did not already take. On dev seed 908, a lane that took
+`own_history`'s top entities regardless added nothing (they are globals the
+fusion already holds), so the lane takes only entities not already queued.
+
+| Arms | Reference | Metric | Predicted |
+|---|---|---|---|
+| `lane10_own_history`, `lane25_own_history` | `fusion_shipped_own_history` | P95 local recall (primary) | higher |
+| same | same | P95 macro recall over types | higher |
+| same | same | P95 contextual recall | no prediction (two-sided; reported as the cost or gain) |
+
+**F6, robust vs classic `own_z` (R-10)** and **F7, the same inside the
+forest**, on the generator with the optional history shapes (`--shapes`:
+flat-history spikes, early jumps at the 3rd–4th observed month, clean late
+entrants; `src/data/synthetic.py`), `--seed-start 801 --seeds 20 --no-vae`.
+`fpr5_short` = share of clean entities with ≤ 3 prior periods that score
+above the clean entities' 95% quantile (0.05 = no bias against short
+histories). On dev seeds 906–907, robust `own_z` with 3 prior values still
+over-flagged short histories (0.18 vs 0.05), so `own_z_feat_robust_h5`
+(minimum 5 prior values) is added as a second F6 arm.
+
+| Family | Arm(s) | Reference | Metric | Predicted |
+|---|---|---|---|---|
+| F6 | `own_z_feat_robust`, `own_z_feat_robust_h5` | `own_z_feat_classic` | `auc_flat_spike` | higher |
+| F6 | same | same | `auc_early_jump` | **lower** (robust abstains at 2 prior values, by design) |
+| F6 | same | same | `fpr5_short` | lower |
+| F7 | `if_panel_ctx` (robust own_z) | `if_panel_classic` | `auc_flat_spike`, `fpr5_short` | no difference (the forest dilutes own_z, as in F1) |
+
+Amendment before any F6/F7 result was read (2026-12-07): a generator test
+showed the early jump was applied to that month's own value, so the move
+against the prior months was sometimes small. It now moves to 4–6× (or ¼–⅙)
+the median of the prior months. The first F6/F7 run was stopped unread and
+restarted on the same seeds with the corrected generator.
+
+Holm within each family (F5: 6 tests, F6: 6, F7: 2). A prediction is supported
+only with the predicted sign, a 95% CI excluding zero and Holm p < 0.05.
+
+### Results (read once, 2026-12-07)
+
+JSON: `docs/validation/2026-12-07_round2/anomaly_coverage_benchmark_seeds701-720.json`
+and `anomaly_coverage_benchmark_shapes_seeds801-820.json`. Paired over 20
+seeds, [95% CI], W/T/L, Holm within family.
+
+**F5, reserved own-history lane: supported (local, macro).** P95 recall:
+
+| Arm | Macro | Local | Contextual | Global | Collective |
+|---|---|---|---|---|---|
+| `fusion_shipped` (IF + VAE) | 0.343 | 0.039 | 0.027 | 0.508 | 0.984 |
+| `fusion_shipped_own_history` (reference) | 0.461 | 0.051 | 0.038 | 0.947 | 0.952 |
+| `lane10_own_history` | 0.477 | 0.096 | 0.045 | 0.981 | 0.915 |
+| `lane25_own_history` | **0.495** | **0.169** | **0.054** | 0.994 | 0.875 |
+| `own_history` alone (descriptive, not tested) | 0.540 | 0.367 | 0.080 | 1.000 | 0.774 |
+
+* Local: lane10 +0.045 [+0.023, +0.067], 14/6/0, p=0.004; lane25 +0.118
+  [+0.081, +0.154], 18/2/0, p=0.001.
+* Macro: lane10 +0.016 [+0.007, +0.025], p=0.004; lane25 +0.034 [+0.018,
+  +0.051], p=0.001.
+* Contextual (two-sided): lane10 +0.007, p=0.19; lane25 +0.016 [+0.002,
+  +0.029], p=0.04.
+* **Cost:** collective recall falls from 0.952 to 0.915 (lane10) and 0.875
+  (lane25). Those slots go from the fusion's lowest picks, which on this panel
+  are collective-group members, to own-history picks.
+
+**F6, robust vs classic `own_z`: all three predictions supported.** With the
+optional history shapes planted:
+
+| Arm | AUC flat spike | AUC early jump | Short-history false alarms (`fpr5_short`, 0.05 = none) |
+|---|---|---|---|
+| `own_z_feat_classic` (reference) | 0.616 | **0.959** | 0.437 |
+| `own_z_feat_robust` (shipped R-10) | 0.989 | 0.744 | 0.190 |
+| `own_z_feat_robust_h5` (≥ 5 prior values) | **0.992** | 0.106 | **0.000** |
+
+* Flat spike: robust +0.373 [+0.346, +0.400], 20/0/0, p<0.001 (h5 +0.376).
+* Early jump: robust −0.215 [−0.241, −0.189], 0/0/20, p<0.001 (h5 −0.854).
+  Lower, as predicted: robust abstains at 2 prior values, by design.
+* Short-history false alarms: robust −0.247 [−0.288, −0.207], p<0.001 (h5
+  −0.437).
+* So the R-10 fix does what it claims, and the benchmark can now see it
+  (FUS-017 closed). The minimum history is a real trade-off with no free
+  setting. 3 prior values still over-flags short histories at about four times
+  the nominal rate (0.19 vs 0.05); 5 removes that and goes blind to jumps in
+  an entity's first months. The default stays 3 until the real panel shows
+  how many entities have short histories.
+
+**F7, the same inside the forest: no difference, as predicted.** Flat spike
+−0.001 [−0.013, +0.011], p=0.91; short-history false alarms −0.001, p=1. The
+forest dilutes `own_z` either way (as in F1).
+
+**New finding, not pre-registered (FUS-018).** Every forest with panel
+features ranks early jumps *below* clean entities (AUC 0.21) and almost never
+flags a short history (`fpr5_short` 0.001–0.002). Rows with little history
+get the neutral fill (lag = 0, ratio = 1, own_z = 0), so the forest reads
+"unknown" as "perfectly normal". The forest without panel features does not
+have this (early-jump AUC 0.59). On a real panel with new entities, the
+forest-only queue would hide anomalies in an entity's first months. That is
+one more reason the own-history member and its lane exist. A missing-history
+indicator column is the obvious fix, to be tested before any change.
+
+**What this means for the queue (user decision, nothing switched).** A
+reserved own-history lane is the strongest measured lever for local anomalies
+in the shared queue (local 0.05 → 0.17 at 25%), at a measured cost on
+collective anomalies. Both are queue-policy options for the real-data run,
+not defaults (AGENTS.md rule 9).
+
 ## Re-check on the real data
 
 Per AGENTS.md rule 9 ("default, then re-check on the real data"): before

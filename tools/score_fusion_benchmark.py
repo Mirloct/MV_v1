@@ -220,11 +220,16 @@ def _vae(X, train, val, seed, workdir, tag):
     return det.score_samples(X)
 
 
-def _load_seed(seed: int, n_individuals: int, workdir: str):
-    """Synthetic panel, its hidden labels aligned to panel rows, and the chronological split."""
+def _load_seed(seed: int, n_individuals: int, workdir: str, **generator_options):
+    """Synthetic panel, its hidden labels aligned to panel rows, and the chronological split.
+
+    ``generator_options`` go to ``generate_synthetic_panel`` (e.g. the optional
+    history shapes); none given reproduces every earlier benchmark exactly.
+    """
     res = generate_synthetic_panel(n_individuals=n_individuals, n_periods=16,
                                    out_path=os.path.join(workdir, f"d{seed}.csv"),
-                                   ground_truth_path=os.path.join(workdir, f"g{seed}.parquet"), seed=seed)
+                                   ground_truth_path=os.path.join(workdir, f"g{seed}.parquet"), seed=seed,
+                                   **generator_options)
     df, schema = load_or_generate_panel(data_path=res.out_path)
     gt = pd.read_parquet(res.ground_truth_path) if res.ground_truth_path.endswith(".parquet") \
         else pd.read_csv(res.ground_truth_path)

@@ -109,6 +109,159 @@ be multivariate. The next step is to ship the own-history detector as an
 optional third score in the fusion, off by default, and turn it on only if
 the planted-anomaly check on the real panel agrees.
 
+## Own-history detector as an optional fused score (ledger 11.10)
+
+`src/models/own_history.py::OwnHistoryDetector`. Per configured column
+(`features.panel_columns`, else the built-in list if present, else every
+numeric non-key column): the causal robust z of the row against the entity's
+strictly-prior periods (the R-10 rule: median and 1.4826·MAD, ≥ 3 prior
+values, scale floor fitted on train rows). Row score = largest |z|.
+
+| Option | Values | Default | Why |
+|---|---|---|---|
+| `fusion.own_history` | true / false | **false** | Project rule: no default switch before the real-data run |
+| `fusion.own_history_scale` | `log` / `raw` | `log` | `sign(x)·log1p(\|x\|)`: a balance falling to a third scores like one tripling. Raw scale only sees upward moves |
+| `fusion.own_history_context` | `period` / `none` | `period` | Subtracts the period median first, so a shock every entity shares (December) is not an own-history anomaly |
+
+When on, it is the third member of the shipped Cauchy fusion: calibrated on
+validation rows like the other two, it can drive rows (their explanation names
+the columns and their z), and the per-run rule review and pattern-dominance
+null fuse the same three members. Every run's planted-anomaly re-check scores
+`own_history` alone and adds decision `fusion_own_history`:
+`fusion_<rule>_if_vae` vs `fusion_<rule>_own_history`, whatever the run ships.
+
+Development seeds 901–905 (registered as spent): log scale lifts local
+entity AUC 0.73 → 0.94 and lowers contextual 0.71 → 0.65. Validation months
+are November–December on the synthetic panel, so the validation reference of
+any own-history score contains the December spike; the period context removes
+it. The scale and context were chosen on these seeds and are re-tested below.
+
+## Pre-registered: seeds 601–620
+
+Written and committed before seeds 601–620 were generated. Tool:
+`python tools/anomaly_coverage_benchmark.py --seed-start 601 --seeds 20`.
+Paired over seeds, 95% t interval, Wilcoxon p, Holm over the arms × metrics of
+each family. A hypothesis is supported only with the predicted sign, a CI that
+excludes zero and Holm p < 0.05.
+
+New metrics, because the P95 queue (k = 100 of 2,000 entities) is smaller
+than the ~150 planted anomalous entities and ~100 of them are global or
+collective: per type, against clean entities only, entity ROC-AUC (`auc_<type>`)
+and recall at a 5% false-positive rate (`tpr5_<type>`). The P95 recall stays
+in the table; it measures queue competition as well as detection.
+
+| Family | Reference | Arm(s) | Metric(s) | Predicted |
+|---|---|---|---|---|
+| F1 own history in fusion | `fusion_shipped` (IF + VAE, Cauchy) | `fusion_shipped_own_history` | P95 recall: macro over types (primary), local, contextual | higher |
+| F2 scale and context | `own_raw` (raw, no context = PR #18 `own_z_max`) | `own_history` (log, period) | `auc_local`; `auc_contextual` | higher; lower |
+| F3 local density on the panel view | `if_panel_ctx` | `knn_panel`, `lof_panel` | `auc_macro`, `auc_local` | lower |
+| F4 peer vs month residual | `if_panel_ctx` | `if_panel_peer` (segment) | `auc_contextual` | no difference (segment does not drive withdrawals in the generator) |
+
+Descriptive, no test: each arm's contextual AUC against the information
+ceiling `contextual_ceiling()` (Bayes-optimal oracle on the generator's own
+constants: entity AUC ≈ 0.86, recall at 5% FPR ≈ 0.55, about 1 in 9 contextual
+values below the entity's usual level), and the top-k false-positive taxonomy
+(history depth, driver column, segment, size tercile; FP share vs clean share).
+
+### Result on seeds 601–620
+
+JSON: `docs/validation/2026-12-07_coverage/anomaly_coverage_benchmark_seeds601-620.json`.
+2,000 entities × 16 months; OOT = 3 months, P95 entity queue k = 100; chance
+recall 0.05. Mean anomalous entities per seed in OOT ≈ 33 contextual, 31 local,
+35 global, 80 collective. Validation months are November–December on every seed.
+
+| Arm | P95 macro recall | P95 local | P95 contextual | AUC local | AUC contextual | TPR@5% local | TPR@5% contextual | AUC macro |
+|---|---|---|---|---|---|---|---|---|
+| `fusion_shipped` (IF + VAE) | 0.309 | 0.037 | 0.046 | 0.552 | 0.540 | 0.049 | 0.067 | 0.738 |
+| `fusion_shipped_own_history` | **0.411** | 0.045 | 0.047 | 0.773 | 0.584 | 0.125 | 0.086 | 0.819 |
+| `if_robust` | 0.382 | 0.041 | 0.045 | 0.586 | 0.566 | 0.077 | 0.077 | 0.761 |
+| `vae` | 0.101 | 0.035 | 0.055 | 0.514 | 0.515 | 0.037 | 0.056 | 0.591 |
+| `if_panel_ctx` | 0.421 | 0.046 | 0.063 | 0.607 | 0.634 | 0.082 | 0.132 | 0.788 |
+| `if_panel_peer` | 0.420 | 0.042 | 0.063 | 0.607 | 0.634 | 0.082 | 0.133 | 0.788 |
+| `knn_panel` | 0.365 | 0.041 | 0.079 | 0.522 | **0.641** | 0.061 | 0.119 | 0.761 |
+| `lof_panel` | 0.154 | 0.039 | 0.070 | 0.519 | 0.568 | 0.051 | 0.089 | 0.582 |
+| `own_raw` (PR #18 `own_z_max`) | **0.532** | 0.235 | **0.109** | 0.713 | **0.688** | 0.369 | **0.238** | 0.834 |
+| `own_history` (log, period) | 0.509 | **0.350** | 0.064 | **0.933** | 0.629 | **0.622** | 0.153 | **0.876** |
+| Information ceiling (oracle) | | | | | **0.856** | | **0.554** | |
+
+Pre-registered families (paired over 20 seeds, 95% CI, W/T/L, Holm within family):
+
+* **F1, own history in the fusion: primary supported.** P95 macro recall
+  +0.102 [+0.080, +0.123], 19/1/0, Holm p = 0.0004. The gain comes from the
+  global type (0.43 → 0.79): the shipped IF + VAE fusion loses globals to the
+  VAE's noise and the own-history member restores them. Secondary P95 local
+  (+0.008 [−0.000, +0.017], p = 0.25) and contextual (+0.002, p = 0.80):
+  **not supported.** Capacity-free, the fusion does see more local anomalies
+  (AUC 0.55 → 0.77, TPR@5% 0.05 → 0.13) but far fewer than `own_history` alone
+  (0.93, 0.62): the calibrated Cauchy combination dilutes it, and in the P95
+  queue the globals and collectives come first.
+* **F2, log scale + period context vs raw: both directions supported.** Local
+  AUC +0.221 [+0.199, +0.242], 20/0/0, p < 0.001. Contextual AUC −0.059
+  [−0.077, −0.041], 1/0/19, p < 0.001. The two types want different scales:
+  local anomalies move either way (log is symmetric), contextual ones are
+  upward spikes (raw scale magnifies them).
+* **F3, kNN and LOF on the panel view: supported, they lose.** vs
+  `if_panel_ctx`, macro AUC kNN −0.027, LOF −0.206; local AUC kNN −0.086, LOF
+  −0.088; every Holm p < 0.001, 18–20 of 20 seeds. Giving them the
+  within-entity contrasts does not rescue them on this panel.
+* **F4, peer (segment) vs month residual: no difference, as predicted**
+  (contextual AUC −0.000 [−0.001, +0.001], p = 0.96). The generator does not tie
+  withdrawals to segment, so this says nothing about real peer groups.
+
+**Where the gap stands.**
+
+1. **Local is closed for detection, not for the shipped queue.** `own_history`
+   finds local anomalies at AUC 0.93 and 62% recall at a 5% false-positive rate.
+   Inside the shared P95 queue of the fusion they stay near chance, because the
+   queue is smaller than the planted population and the fusion dilutes the
+   member that sees them. A separate own-history queue, or capacity reserved
+   per detector, would show them; both are queue-policy changes for the user,
+   not made here.
+2. **Contextual is not closed.** The best arm (`own_raw`, AUC 0.69, 24% at 5%
+   FPR) reaches 80% of the information ceiling's AUC (0.86) and 43% of its
+   recall (0.55). The ceiling itself is low because the generator draws the
+   December-sized value independently of the entity's level (1 in 9 lands
+   below it). The remaining gap is dilution across columns: the same raw
+   own-history z on `withdrawal_amount` alone reaches AUC ≈ 0.78 on the dev
+   seeds.
+3. **No default changes.** `fusion.own_history` stays off until the planted
+   check on the real panel (decision `fusion_own_history`) agrees.
+4. Synthetic benchmarks establish mechanism, not operational detection rates.
+
+### False-positive taxonomy (gap 17), seeds 601–620
+
+Top-k false positives = clean entities in the P95 queue (53 of 100 per seed
+for the shipped fusion). Each is sliced by the column of its largest
+own-history move (`driver`, "none" if every |z| < 3), its segment and its
+balance-size tercile. Share among false positives vs share among all clean
+entities, lift = ratio, 95% CI of the paired difference over seeds. Only
+slices whose CI excludes zero are listed.
+
+| Arm | Over-represented among false positives (lift, CI of share difference) |
+|---|---|
+| `fusion_shipped` | driver `monthly_transactions_amount` 2.47 [+0.060, +0.132]; `avg_transaction_amount` 1.88 [+0.028, +0.080]; segments `private_banking` 1.61 and `corporate` 1.40; size `large` 1.23 |
+| `fusion_shipped_own_history` | driver `monthly_transactions_amount` 2.68; `avg_transaction_amount` 1.98; segments `private_banking` 1.46, `corporate` 1.33; size `large` 1.19 |
+| `own_history` | every driver column 1.4–3.1 (by construction it queues entities with a large own move); segment and size neutral (lift 0.92–1.12) |
+| `if_robust` | driver `monthly_transactions_amount` 3.18, `avg_transaction_amount` 2.66; size `small` 1.77 [+0.210, +0.306] |
+
+Reading:
+
+* The two transaction columns that carry the collective type, and the ratio
+  derived from them, are where clean entities most often look anomalous: a
+  volatile monthly amount is the commonest false alarm for every arm.
+* The shipped fusion over-flags the two rarest segments (`private_banking`,
+  `corporate`), and `if_robust` does not: the bias comes from the VAE, whose
+  reconstruction error is larger on rare categories. Adding `own_history`
+  barely changes it.
+* The forest's false positives are small-balance entities (lift 1.77); the
+  fusion's are large ones.
+* History depth is not informative on this panel: every OOT entity has ≥ 6
+  prior periods. On a real panel with new entities it is.
+
+On real data, the per-run taxonomy of PR #18 (`src/evaluation/error_taxonomy.py`,
+queue vs the R-07 random audit below the cut) is the version to read; this
+table is its synthetic counterpart with known labels.
+
 ## Re-check on the real data
 
 Per AGENTS.md rule 9 ("default, then re-check on the real data"): before

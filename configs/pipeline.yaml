@@ -148,3 +148,13 @@ features:
   #   peer   : desvío frente a su grupo (peer_group_column) en el mismo mes
   # contextual_residual: none
   # peer_group_column: segment
+
+fusion:
+  # Detector de historia propia (src/models/own_history.py) como tercer puntaje
+  # fusionado: el mayor desvío robusto de la fila frente al pasado de su entidad.
+  # Apagado por defecto (regla: sin cambio de default antes de la corrida real).
+  # Cada corrida lo re-chequea con anomalías plantadas (decisión fusion_own_history).
+  # own_history: false
+  # own_history_scale: log        # log: sign(x)*log1p|x| (bajadas y subidas pesan igual); raw
+  # own_history_context: period   # period: resta la mediana del mes (shocks comunes); none
+  # Las columnas son features.panel_columns.

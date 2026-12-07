@@ -316,6 +316,7 @@ no detección de fraude real.
 | Primera instalación | Validar dependencias, panel/diccionario, entrenar, revisar health y paquete; ensayar agente en shadow | Datos sintéticos y tests no acreditan detección real |
 | Diario, panel congelado | Reuse compatible; nueva corrida reemplaza propiedad actual; importar sólo respuesta de esa corrida | No implica que el modelo aprendió de revisiones nuevas |
 | Semanal, nuevos labels | Evaluar madurez/gate y métricas separadas; no convertir no investigados en negativos | Estado de casos en navegador no es etiqueta validada compartida |
+| Cada corrida, auditoría R-07 | Etiquetar `artifacts/reports/audit_worksheet.csv` (50 casos de la cola + 50 bajo el corte, orden ciego; 1, 0 o en blanco) y copiarla a `data/reviewed_labels/`; instrucciones en `audit_worksheet.md` | Blanco y no listado = desconocido; las etiquetas no ajustan nada hasta 30 entidades auditadas bajo el corte |
 | Mensual, ventanas avanzan | In-time cambia: aceptar rechazo de reuse y reentrenar cuando corresponda; producir paquete nuevo y paquete de evidencia real (sección 6) | No saltar hashes/fingerprints para reutilizar un modelo incompatible |
 | Re-chequeo de defaults | `build --run`, revisión independiente, `scan` limpio, decisión por PR (sección 6) | Los plantados miden sensibilidad, no fraude real; sin etiquetas, el acuerdo entre detectores no prueba acierto |
 | Reintento del agente | Corregir un lote, consolidar cobertura total, publicar sobre corrida actual | Política/paquete/corte deben quedar congelados |

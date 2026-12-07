@@ -91,5 +91,6 @@ in the suite, CI re-proves each `done` row on every push.
 | 11.8 | Course finding 2: detector_comparison and real_data_default_check contradict (owner: ML engineering thread) | Final report shows both and states which governs on real data (PR #16, stacked on #13) | `cmd:gh api repos/Mirloct/MV_v1/pulls/16 --jq .merged \| grep -qx true` | done — 2026-12-01, PR #16 merged (0f48032) |
 | 11.9 | Course finding 3: 96% "dominated" queue on a panel with no pattern (owner: ML engineering thread) | "Dominated" must beat a block-permutation null on the model's own view; no-pattern panel reads tail_driven (PR #16) | `cmd:gh api repos/Mirloct/MV_v1/pulls/16 --jq .merged \| grep -qx true` | done — 2026-12-01, PR #16 merged (0f48032) |
 | 11.10 | Gap follow-up: ship the own-history detector as an optional third fused score, off by default | Option exists and the real-data planted check reports it | `cmd:grep -q own_history src/models/fusion.py` | open |
+| 20.2 | Gap 11: R-07 enforced as a per-run analyst worksheet, 50 queue + 50 below the cut, blinded | Both strata drawn at random, order blinded, filled sheet loads as reviewed labels, blanks and unlisted stay unknown, below-cut rows count for R-07 | `test:tests/test_audit_worksheet.py::test_filled_sheet_loads_as_reviewed_labels_and_counts_for_r07` | done |
 
 Resume point: rows U.x (user reviews).

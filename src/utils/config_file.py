@@ -32,6 +32,8 @@ Changelog:
   the official P99 analyst dashboard.
 - 2026-11-30: Added the ``features:`` block (panel columns, robust own_z,
   contextual residual); see docs/panel_features.md.
+- 2026-12-07: Added ``data.document_type_column`` (codebook in
+  src/data/document_type.py).
 """
 
 from __future__ import annotations
@@ -222,6 +224,7 @@ CONFIG_KEYS: dict[str, tuple[str, Callable[[Any], Any]]] = {
     "data.identification_columns": ("identification_columns", _strings),
     "data.time_column": ("time_column", _text),
     "data.entity_column": ("entity_column", _text),
+    "data.document_type_column": ("document_type_column", _text),
     "output.oot_min_percentile": ("oot_min_percentile", _percentile),
     # -- Section 9 experiments (src/evaluation/ifvae_experiments.py) ------------
     "experiments.families": ("diagnostic_experiment_families", _families),

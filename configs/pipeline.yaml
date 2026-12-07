@@ -17,6 +17,12 @@ data:
   # detiene y pide declararla aquí. Declarada y ausente del panel: se detiene.
   # time_column: codmes
   # entity_column: codclavepartycli
+  # Columna del tipo de documento del titular. Se lee como código de texto
+  # (nunca número). 1 DNI, 2 carnet de identidad, 3 carnet de extranjería,
+  # 4 pasaporte, 5 libreta tributaria, 6 RUC, 7 y L identificadores ficticios,
+  # a y b CI y DNI de tutor o representante. Código fuera de esa lista: aviso.
+  # Declarada y ausente del panel: se detiene.
+  # document_type_column: tipdoc
 
 diagnostic:
   # Corre el capítulo "Diagnóstico cruzado IF-VAE" (false lo omite).

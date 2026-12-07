@@ -91,6 +91,25 @@ def test_unknown_codes_warn_and_a_missing_declared_column_stops_the_run(caplog):
     assert main._apply_document_type(config, df, schema, logging.getLogger("t")) is None
 
 
+def test_the_declared_mart_column_is_skipped_on_the_synthetic_panel_and_required_on_a_real_one(caplog):
+    """configs/pipeline.yaml declares the mart's column (ledger 12.3); the synthetic smoke run has none."""
+    import main
+    from src.data.loader import PanelSchema
+    from src.utils.config_file import apply_config_file
+
+    config = main.PipelineConfig()
+    apply_config_file(config, "configs/pipeline.yaml")
+    assert config.document_type_column == "tippartyidentificacion"
+    df = pd.DataFrame({"e": [1, 2], "t": [1, 1], "x": [0.1, 0.2]})
+    synthetic = PanelSchema(entity_col="e", time_col="t", target_col=None, is_synthetic=True)
+    with caplog.at_level(logging.WARNING):
+        assert main._apply_document_type(config, df, synthetic, logging.getLogger("t")) is None
+    assert any("tippartyidentificacion" in r.getMessage() for r in caplog.records)
+    real = PanelSchema(entity_col="e", time_col="t", target_col=None)
+    with pytest.raises(ValueError, match="tippartyidentificacion"):
+        main._apply_document_type(config, df, real, logging.getLogger("t"))
+
+
 def test_config_file_key_sets_the_column(tmp_path):
     import main
     from src.utils.config_file import apply_config_file

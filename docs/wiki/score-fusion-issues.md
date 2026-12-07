@@ -338,14 +338,18 @@ Research behind these fixes is in [score_fusion.md](../score_fusion.md)
   most typical value of those columns, so a row with no history sits in the
   densest part of the space and takes long isolation paths. "Unknown" becomes
   "normal".
-- **Fix:** Open. Candidate: a per-row missing-history indicator, or a
-  history-depth column, so the forest can separate "no history" from "no
-  change". To be pre-registered and tested on fresh seeds before any change.
-  Meanwhile the own-history member and its lane cover the first months
-  (abstaining below 3 prior values) and the docs state the gap.
+- **Fix:** Open. Tried and refuted: a capped `history_depth` column
+  (missing-indicator method). Pre-registered as F8 and run on seeds 1001–1020,
+  it left early-jump AUC at 0.18 → 0.20 (Holm p 0.69) and short-history false
+  alarms at 0.3% (docs/panel_features.md, "F8 result"). One column among about
+  90 is rarely split on. The option `features.history_depth` stays off. The
+  mitigation is still the own-history member (early-jump AUC 0.77) and its
+  reserved lane, now a pipeline option (`fusion.own_history_lane_share`,
+  ledger 13.4). Next candidate: a depth-stratified scorer for short histories.
 - **Proof:** `tests/test_history_shapes.py::test_early_jump_comes_at_the_3rd_or_4th_observed_month_of_a_late_entrant`,
   `tests/test_history_shapes.py::test_short_history_false_alarm_rate_is_the_share_above_the_clean_95th_percentile`
 - **Replay:** `python tools/anomaly_coverage_benchmark.py --seed-start 801 --seeds 20 --no-vae --shapes`
-  (rows `if_panel_ctx`, `if_panel_classic`; columns `auc_early_jump`, `fpr5_short`).
+  (rows `if_panel_ctx`, `if_panel_classic`; columns `auc_early_jump`, `fpr5_short`);
+  F8: `--seed-start 1001` (rows `if_panel_ctx`, `if_panel_ctx_depth`).
 - **Recurrence:** P-18
 

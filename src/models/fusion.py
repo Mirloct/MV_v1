@@ -41,6 +41,17 @@ With ``fusion.own_history: true`` the run also fuses ``own_history``
 entity's own past. Every rule here takes any number of members; the
 calibration, the driver and the per-run re-checks name it like the other two.
 Off by default until the planted-anomaly check on the real panel supports it.
+
+Reserved own-history lane (ledger 13.4)
+---------------------------------------
+``own_history_lane`` is a queue policy, not a detector: the fused score fills
+``k - q`` places of the P95 entity queue and the own-history detector's best
+entities that are not already queued fill the other ``q = round(share * k)``.
+Round 2 (docs/panel_features.md, F5, seeds 701-720) measured it at
+``share=0.25``: local recall 0.05 -> 0.17, collective 0.95 -> 0.88. Off by
+default (``fusion.own_history_lane_share: 0``); every run's planted-anomaly
+re-check reports the queue with and without it (decision
+``own_history_lane``).
 """
 from __future__ import annotations
 
@@ -49,12 +60,15 @@ from dataclasses import dataclass, field
 from typing import Mapping, Sequence
 
 import numpy as np
+import pandas as pd
 
-__all__ = ["FUSION_RULES", "FusionError", "FusedScorer", "ScoreCalibrator", "fuse_detectors", "fuse_scores",
-           "fuse_surprisals", "round_robin_order", "tail_exceedance"]
+__all__ = ["FUSION_RULES", "FusionError", "FusedScorer", "LANE_MAX_SHARE", "ScoreCalibrator", "fuse_detectors",
+           "fuse_scores", "fuse_surprisals", "own_history_lane", "round_robin_order", "tail_exceedance"]
 
 FUSION_RULES = ("mean", "max", "fisher", "cauchy")
 _MIN_REFERENCE = 50
+#: Largest reservable share of the queue: beyond half, the lane would be the queue.
+LANE_MAX_SHARE = 0.5
 
 
 class FusionError(ValueError):
@@ -283,3 +297,69 @@ def fuse_detectors(rule: str, scores: Mapping[str, np.ndarray], reference_mask: 
     fused = fuse_surprisals(z, rule)
     probs = {n: -np.expm1(-v) for n, v in z.items()}
     return fused, FusedScorer(rule, cal, probs, z, dict(detectors), dict(matrices), dict(feature_names))
+
+
+def _best_row_per_entity(rows: np.ndarray, entities: np.ndarray, score: np.ndarray) -> pd.DataFrame:
+    """Each entity's highest-scoring row (ties: lowest row index), entities ordered by that score."""
+    f = pd.DataFrame({"row": rows, "entity": entities[rows], "score": score[rows]})
+    f = f.sort_values(["score", "row"], ascending=[False, True], kind="stable")
+    return f.drop_duplicates("entity").reset_index(drop=True)
+
+
+def own_history_lane(primary, lane, entities, rows, share: float, queue_pct: float = 95.0) -> tuple:
+    """Reserve ``share`` of the P``queue_pct`` entity queue for the ``lane`` detector (ledger 13.4).
+
+    The queue holds ``k = ceil(n_entities * (100 - queue_pct) / 100)`` entities
+    of ``rows``, one per entity (its highest-scoring row), as the OOT export
+    and the planted re-check build it. The first ``k - q`` places go to the
+    best entities by ``primary``; the ``q = round(share * k)`` reserved places
+    go to the best entities by ``lane`` that are not already among them and
+    have lane evidence (score > 0; the own-history detector scores 0 when it
+    abstains). Each picked entity's highest-``lane`` row gets a score between
+    the last place the primary earned and the best entity left out, in lane
+    order. The reserved places therefore come last in the queue, and any
+    queue cut on the returned score holds exactly these entities. Other rows keep their
+    primary score (and its unit), so bands, drivers and explanations still
+    read the fused score. With fewer than ``q`` lane candidates, the unused
+    places stay with ``primary``.
+
+    Returns ``(scores, picked_rows)``. ``share == 0`` returns ``primary`` unchanged.
+    """
+    primary = np.asarray(primary, dtype=float)
+    lane = np.asarray(lane, dtype=float)
+    entities = np.asarray(entities)
+    if not 0.0 <= float(share) <= LANE_MAX_SHARE:
+        raise FusionError(f"own_history_lane share={share!r}: expected 0 <= share <= {LANE_MAX_SHARE}")
+    if not (primary.shape == lane.shape == entities.shape):
+        raise FusionError(f"own_history_lane: primary {primary.shape}, lane {lane.shape} and entities "
+                          f"{entities.shape} must have the same length")
+    idx = np.flatnonzero(np.asarray(rows, dtype=bool)) if np.asarray(rows).dtype == bool \
+        else np.asarray(rows, dtype=int)
+    out = primary.copy()
+    if share == 0 or idx.size == 0:
+        return out, np.zeros(0, dtype=int)
+    if not np.all(np.isfinite(primary[idx])):
+        raise FusionError("own_history_lane: the primary score has non-finite values in the queue rows")
+    best = _best_row_per_entity(idx, entities, primary)
+    k = int(np.ceil(len(best) * (100.0 - float(queue_pct)) / 100.0))
+    q = int(round(float(share) * k))
+    taken = set(best["entity"].iloc[:k - q])
+    cand = _best_row_per_entity(idx, entities, np.nan_to_num(lane, nan=0.0, posinf=0.0, neginf=0.0))
+    cand = cand.loc[~cand["entity"].isin(taken) & (cand["score"] > 0)].iloc[:q]
+    picked = cand["row"].to_numpy(dtype=int)
+    out[picked] = _reserved_values(best["score"].to_numpy(dtype=float), k - q, len(picked))
+    return out, picked
+
+
+def _reserved_values(ranked: np.ndarray, n_first: int, n_picked: int) -> np.ndarray:
+    """Scores strictly between the last primary place (``ranked[n_first - 1]``) and the best
+    entity left out (``ranked[n_first]``), descending: the reserved places sit at the end of the
+    queue, after every place the primary earned, and above every entity left out."""
+    if n_picked == 0:
+        return np.zeros(0)
+    top = float(ranked[0])
+    hi = float(ranked[n_first - 1]) if n_first > 0 else top + max(abs(top), 1.0)
+    lo = float(ranked[n_first]) if n_first < len(ranked) else hi - max(abs(hi), 1.0)
+    if not hi > lo:   # a tie at the boundary: no room between them, so go above the top instead
+        lo, hi = top, top + max(abs(top), 1.0) * 1e-6 * (n_picked + 1)
+    return lo + (hi - lo) * np.arange(n_picked, 0, -1) / (n_picked + 1)

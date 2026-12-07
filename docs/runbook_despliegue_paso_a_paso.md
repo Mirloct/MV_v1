@@ -177,7 +177,7 @@ data:
   identification_columns: [despuestocolaboradoragrupado, numedad, codmatricula]
   time_column: codmes
   entity_column: codclavepartycli
-  document_type_column: tipdoc        # nombre REAL de la columna del tipo de documento
+  document_type_column: tippartyidentificacion   # ya declarada en configs/pipeline.yaml
 dashboard:
   identity_columns: [despuestocolaborador]
 diagnostic:
@@ -200,7 +200,7 @@ diagnostic:
 
 | Clave | Elige | Si no sabes |
 |---|---|---|
-| `data.document_type_column` | El nombre real de la columna | Déjala comentada y anota "nombre pendiente" en el paso 11. Pablo lo tiene que confirmar (ledger 12.3) |
+| `data.document_type_column` | `tippartyidentificacion` (confirmado por Pablo, ya viene declarada) | No la cambies. Todas las entidades se puntúan, también 7/L y a/b: el tipo es solo información |
 | `features.panel_features` | `false` | Déjala así: en el mart real esas variables ya vienen calculadas |
 | `fusion.own_history` | `false` | Déjala así. La corrida igual la mide (paso 6); se activa solo con decisión de Pablo |
 | `diagnostic.stability_refits` | `3` | Déjalo. `0` ahorra tiempo pero quita la columna "Estabilidad" del dashboard |

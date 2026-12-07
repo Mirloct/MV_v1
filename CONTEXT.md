@@ -254,6 +254,11 @@ Produced by `src/data`, consumed by every downstream module:
   and entities per group. The error taxonomy adds a "Tipo de documento del
   titular" dimension, so a queue that over-represents fictitious IDs (7/L) or
   guardian IDs (a/b) shows its lift. Nothing is excluded automatically.
+  The mart's column is `tippartyidentificacion` (declared in configs/pipeline.yaml;
+  skipped with a warning on the synthetic panel, which has none). Document-type
+  policy decided by Pablo on 2026-12-07: the type is information only. Every
+  entity is scored, fictitious (7/L) and guardian (a/b) IDs included. No exclusion,
+  no separate model.
 
 ## Preprocessing contract
 
@@ -448,6 +453,11 @@ The check also scores the own-history detector (`src/models/own_history.py`) and
 fusion runs, decision `fusion_own_history`: the shipped fusion with and without it as a
 third member (ledger 11.10). `fusion.own_history` is **off** by default; see
 `docs/panel_features.md` for the measured effect (seeds 601–620) and its limits.
+Decision `own_history_lane` (ledger 13.4) compares that fusion's P95 queue with and
+without a reserved own-history lane (`fusion.own_history_lane_share`, 0 to 0.5,
+**off** by default; it needs `fusion.own_history`). F5 measured 0.25: local recall
+0.05 → 0.17, collective 0.95 → 0.88. `features.history_depth` (FUS-018 candidate)
+exists, but it is **off** because F8 refuted it (seeds 1001–1020).
 
 ## Tabular foundation-model challengers (opt-in, benchmarks only)
 

@@ -38,6 +38,8 @@ Arms (all fitted on train rows, scored out of sample on OOT)
 * ``fusion_shipped_own_history``: the shipped fusion plus ``own_history`` (third member).
 * ``if_panel_ctx`` / ``if_panel_peer``: forest with panel features and the month
   or peer-group (``segment``) residual (PR #18).
+* ``if_panel_ctx_depth``: ``if_panel_ctx`` plus the ``history_depth`` column
+  (FUS-018, ledger 13.5; family F8).
 * ``knn_panel`` / ``lof_panel``: kNN distance and LOF on the standardised panel
   view (the same columns as ``if_panel_ctx``), so local-density methods see the
   within-entity contrasts. PR #18 benchmarked them without panel features only.
@@ -68,7 +70,7 @@ from sklearn.metrics import average_precision_score, roc_auc_score  # noqa: E402
 from score_fusion_benchmark import _entity_queue_rows, _load_seed, _population, _recall, _vae  # noqa: E402
 from src.evaluation.benchmark_stats import chance_recall, compare_family, holm_adjust, paired_comparison  # noqa: E402
 from src.models import IsolationForestDetector  # noqa: E402
-from src.models.fusion import ScoreCalibrator, fuse_surprisals  # noqa: E402
+from src.models.fusion import ScoreCalibrator, fuse_surprisals, own_history_lane  # noqa: E402
 from src.models.own_history import OwnHistoryDetector  # noqa: E402
 from src.preprocessing import fit_transform_panel, split_matrix_for_model  # noqa: E402
 
@@ -169,27 +171,12 @@ def _own_z_feature_max(df, schema, train, seed, method, min_history=3):
 def lane_scores(primary, lane, oot, ents, share) -> np.ndarray:
     """Scores whose P95 entity queue = top (k - q) by ``primary``, then the q best by ``lane`` not yet in it.
 
-    Queue policy, not a new detector. q = round(share * k) slots are reserved for
-    the lane detector's highest entities that the primary queue did not already
-    take (a lane that re-queued the primary's own picks would add nothing: the
-    own-history detector's top entities are mostly globals the fusion already
-    has). The chosen entities' OOT rows are lifted above every other row, in
-    queue order, so the entity-deduplicated P95 queue is exactly this set.
+    The pipeline's own queue policy (``src.models.fusion.own_history_lane``,
+    ledger 13.4), so the benchmark measures exactly what the option ships. A
+    lane that re-queued the primary's own picks would add nothing: the
+    own-history detector's top entities are mostly globals the fusion already has.
     """
-    k = _entity_queue_rows(primary, oot, ents)[1]
-    q = int(round(share * k))
-    idx = np.flatnonzero(oot)
-
-    def by_entity(s):
-        return pd.Series(s[idx], index=idx).groupby(ents[idx]).max().sort_values(ascending=False, kind="stable")
-
-    first = list(by_entity(primary).index[:k - q])
-    taken = set(first)
-    extra = [e for e in by_entity(lane).index if e not in taken][:q]
-    order = {e: i for i, e in enumerate(first + extra)}
-    base = pd.Series(primary).rank(pct=True).to_numpy()          # in (0, 1]
-    bonus = np.array([len(order) - order[e] if (o and e in order) else 0.0 for e, o in zip(ents, oot)])
-    return np.where(bonus > 0, 2.0 + bonus, base)
+    return own_history_lane(primary, lane, ents, oot, share)[0]
 
 
 def build_arms(df, schema, train, val, seed, workdir, with_vae=True) -> tuple[dict, OwnHistoryDetector]:
@@ -211,6 +198,8 @@ def build_arms(df, schema, train, val, seed, workdir, with_vae=True) -> tuple[di
     arms["own_z_feat_robust_h5"] = _own_z_feature_max(df, schema, train, seed, "robust", min_history=5)
     arms["if_panel_classic"] = _forest(df, schema, train, val, seed, add_panel_features=True,
                                        contextual_residual="period", own_z_method="classic")[1]
+    arms["if_panel_ctx_depth"] = _forest(df, schema, train, val, seed, add_panel_features=True,
+                                         contextual_residual="period", history_depth=True)[1]
     return arms, det
 
 
@@ -268,6 +257,7 @@ def arm_metrics(arms, types, oot, ents, short=()) -> dict:
         ent = _entity_frame(s, types, oot, ents)
         out[name] = {**_recall(q, types, oot, ents), **type_separability(s, types, oot, ents),
                      "fpr5_short": short_history_fpr(s, types, oot, ents, short),
+                     "fpr5_short_gap": abs(short_history_fpr(s, types, oot, ents, short) - FPR),
                      "oot_entity_pr_auc": float(average_precision_score(ent["t"] != "none", ent["s"])),
                      "oot_pr_auc": float(average_precision_score(y[oot], s[oot]))}
     return out
@@ -343,6 +333,9 @@ FAMILIES = {
     "F6_robust_vs_classic_own_z": ("own_z_feat_classic", ["own_z_feat_robust", "own_z_feat_robust_h5"],
                                    ["auc_flat_spike", "auc_early_jump", "fpr5_short"]),
     "F7_forest_robust_vs_classic_own_z": ("if_panel_classic", ["if_panel_ctx"], ["auc_flat_spike", "fpr5_short"]),
+    # Ledger 13.5 (FUS-018), pre-registered in docs/panel_features.md before seeds 1001-1020.
+    "F8_history_depth_indicator": ("if_panel_ctx", ["if_panel_ctx_depth"],
+                                   ["auc_early_jump", "fpr5_short_gap", "auc_macro"]),
 }
 
 

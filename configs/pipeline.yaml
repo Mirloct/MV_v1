@@ -21,8 +21,10 @@ data:
   # (nunca número). 1 DNI, 2 carnet de identidad, 3 carnet de extranjería,
   # 4 pasaporte, 5 libreta tributaria, 6 RUC, 7 y L identificadores ficticios,
   # a y b CI y DNI de tutor o representante. Código fuera de esa lista: aviso.
-  # Declarada y ausente del panel: se detiene.
-  # document_type_column: tipdoc
+  # Declarada y ausente de un panel real: se detiene (en el sintético se omite).
+  # Nombre en el mart confirmado por Pablo el 2026-12-07. Política: todas las
+  # entidades se puntúan, también 7/L y a/b; el tipo es solo información.
+  document_type_column: tippartyidentificacion
 
 diagnostic:
   # Corre el capítulo "Diagnóstico cruzado IF-VAE" (false lo omite).
@@ -148,6 +150,10 @@ features:
   #   peer   : desvío frente a su grupo (peer_group_column) en el mismo mes
   # contextual_residual: none
   # peer_group_column: segment
+  # Profundidad de historia (FUS-018): columna history_depth = periodos previos de
+  # la entidad, con tope. Distingue "sin historia aún" de "sin cambio". Apagado
+  # hasta que la prueba pre-registrada lo respalde (docs/panel_features.md, F8).
+  # history_depth: false
 
 fusion:
   # Detector de historia propia (src/models/own_history.py) como tercer puntaje
@@ -157,4 +163,9 @@ fusion:
   # own_history: false
   # own_history_scale: log        # log: sign(x)*log1p|x| (bajadas y subidas pesan igual); raw
   # own_history_context: period   # period: resta la mediana del mes (shocks comunes); none
+  # Carril reservado (ledger 13.4): fracción de la cola P95 (0 a 0.5) para las mejores
+  # entidades del detector de historia propia que la fusión no puso en cola. 0 = apagado.
+  # Requiere own_history: true. El re-chequeo plantado la compara en cada corrida
+  # (decisión own_history_lane). Medido en F5 con 0.25: locales 0.05 -> 0.17, colectivas 0.95 -> 0.88.
+  # own_history_lane_share: 0
   # Las columnas son features.panel_columns.

@@ -181,3 +181,53 @@ def test_ctx_z_is_counted_as_a_panel_family_feature():
 
     assert feature_family("num__income_ctx_z", ()) == FEATURE_FAMILY_PANEL
     assert _RE_PANEL_HIST.match("num__income_ctx_z")
+
+
+# -- history_depth (FUS-018, ledger 13.5) ------------------------------------- #
+def test_history_depth_counts_prior_periods_caps_them_and_keeps_row_order():
+    df = _panel({1: [10, 11, 12, 13, 14, 15, 16], 2: [5, 6]})
+    shuffled = df.sample(frac=1.0, random_state=0).reset_index(drop=True)
+    eng = PanelFeatureEngineer("e", "t", feature_cols=["income"], ratio_features=(), lag_horizons=(1, 3),
+                               own_z_min_history=4, history_depth=True).fit(shuffled)
+    out = eng.transform(shuffled)
+    assert eng.history_depth_cap() == 4                      # max(largest horizon 3, own_z_min_history 4)
+    month = (shuffled["t"].dt.year - 2024) * 12 + shuffled["t"].dt.month - 1
+    expected = np.minimum(month.to_numpy(), 4)               # prior periods, in time order, capped
+    assert np.array_equal(out["history_depth"].to_numpy(), expected)
+    # An OOT row far into the panel reads the same as one at the cap: no tenure clock.
+    assert out["history_depth"].max() == 4
+
+
+def test_history_depth_is_off_by_default_and_refuses_a_name_clash():
+    df = _panel({1: [10, 11, 12, 13]})
+    eng = PanelFeatureEngineer("e", "t", feature_cols=["income"], ratio_features=()).fit(df)
+    assert "history_depth" not in eng.get_feature_names_out()
+    clash = df.assign(history_depth=1.0)
+    with pytest.raises(ValueError, match="history_depth"):
+        PanelFeatureEngineer("e", "t", feature_cols=["income"], ratio_features=(), history_depth=True).fit(clash)
+
+
+def test_history_depth_separates_an_early_row_from_a_flat_row_that_share_the_neutral_fill():
+    """The FUS-018 case: an entity's 2nd period and a long-history entity with no change
+    have identical lag/diff/own_z features; only history_depth tells them apart."""
+    df = _panel({"old": [10.0] * 8, "new": [10.0] * 2}, start="2024-01-01")
+    df.loc[df["e"] == "new", "t"] = df.loc[df["e"] == "new", "t"] + pd.DateOffset(months=6)
+    eng = PanelFeatureEngineer("e", "t", feature_cols=["income"], ratio_features=(), lag_horizons=(1,),
+                               history_depth=True).fit(df)
+    out = eng.transform(df)
+    old_last, new_last = out.iloc[7], out.iloc[9]
+    contrasts = ["income_diff1", "income_own_z"]
+    assert np.allclose(old_last[contrasts].to_numpy(float), new_last[contrasts].to_numpy(float))
+    assert (old_last["history_depth"], new_last["history_depth"]) == (3.0, 1.0)
+
+
+def test_history_depth_config_key_reaches_the_pipeline_kwargs(tmp_path):
+    import main
+    from src.utils.config_file import apply_config_file
+
+    cfg = tmp_path / "p.yaml"
+    cfg.write_text("features:\n  panel_features: true\n  history_depth: true\n", encoding="utf-8")
+    config = main.PipelineConfig()
+    apply_config_file(config, str(cfg))
+    assert main._panel_feature_kwargs(config)["history_depth"] is True
+    assert main._panel_feature_kwargs(main.PipelineConfig())["history_depth"] is False

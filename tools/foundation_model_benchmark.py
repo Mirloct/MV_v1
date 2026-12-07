@@ -28,7 +28,7 @@ Wilcoxon tests, Wilcoxon p Holm-adjusted over the whole family
 (challengers x 4 references) per metric. Chance levels are reported beside the
 metrics (PR-AUC baseline = prevalence; random-queue recall = queue share).
 
-Seeds (registry in docs/statistical_audit_2026-11-30.md): 701-705 public (706-710 kept in reserve),
+Seeds (registry in docs/statistical_audit_2026-11-30.md): 701-705 public (reserve for a rerun: 1001-1010; 706-710 were read by round 2 F5),
 711-720 panel, pre-registered for this comparison only.
 
     python tools/foundation_model_benchmark.py public --data-dir DIR --seed-start 701 \

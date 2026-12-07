@@ -47,6 +47,7 @@ __all__ = [
     "GROUND_TRUTH_PATH",
     "SYNTHETIC_MARKER_SUFFIX",
     "synthetic_marker_for",
+    "panel_fingerprint",
     "DEV_SEGMENT",
     "dev_variant",
     "LOG_FILE",
@@ -123,6 +124,23 @@ SYNTHETIC_MARKER_SUFFIX = ".synthetic.json"
 def synthetic_marker_for(data_path: str) -> str:
     """Path of the provenance marker that belongs with ``data_path``."""
     return data_path + SYNTHETIC_MARKER_SUFFIX
+
+
+def panel_fingerprint(data_path: str) -> dict:
+    """Size and SHA-256 of the panel file, as stamped in the synthetic marker.
+
+    The marker is matched to its panel by file NAME, and the usual way to go
+    from a smoke test to real data is to copy the real CSV over the same
+    ``data.csv``. Without the content fingerprint the stale marker would make
+    the real panel read as synthetic.
+    """
+    import hashlib
+
+    digest = hashlib.sha256()
+    with open(data_path, "rb") as fh:
+        for chunk in iter(lambda: fh.read(1 << 20), b""):
+            digest.update(chunk)
+    return {"panel_bytes": os.path.getsize(data_path), "panel_sha256": digest.hexdigest()}
 
 
 #: Subdirectory that holds artifacts from non-official (synthetic-data) runs.

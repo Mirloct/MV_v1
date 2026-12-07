@@ -26,6 +26,7 @@ repeated pattern has no deep dive.
 | P-15 | A threshold or calibration reference is set without a stated null or an out-of-sample check | STAT-004, STAT-007, STAT-012 | 3 | [DD-04](#dd-04-claims-without-a-null) |
 | P-16 | Labels are collected only where the model already alerted, then used to tune or evaluate it | STAT-011 | 1 | — |
 | P-17 | A synthetic-data assumption hard-coded in a production path | FUS-015 | 1 | — |
+| P-18 | A neutral fill for "not computable" sits where "normal" sits, so missing evidence reads as evidence of normality | FUS-018 | 1 | — |
 
 ## DD-01 Closed detector lists
 

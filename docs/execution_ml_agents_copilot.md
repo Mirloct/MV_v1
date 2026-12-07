@@ -321,6 +321,8 @@ no detección de fraude real.
 | Reintento del agente | Corregir un lote, consolidar cobertura total, publicar sobre corrida actual | Política/paquete/corte deben quedar congelados |
 | Auditoría histórica | Render --out separado; conservar origen y decisión | No reemplazar la cola operativa por accidente |
 
+La columna **Estabilidad** dice cuántos reajustes con otra semilla vuelven a poner el caso en la cola P95 del detector que lo trajo (p. ej. IF 3/3). *Inestable* no descarta el caso: indica que su inclusión depende de la semilla y conviene leer la evidencia con más cuidado. *No medida* significa que esa corrida no tuvo reajustes o que el caso vino solo por la fusión.
+
 Después de publicar, abrir Solo IF, Solo IF+VAE, Intersección y Casos revisados;
 comparar contadores/filas, buscar una señal, abrir perfil, cambiar estado y volver a
 las pestañas. Descargar historia completa y casos gestionados. Abrir otra pestaña

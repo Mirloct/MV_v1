@@ -52,6 +52,7 @@ from src.reporting.analyst_selection import (
     decision_cells, resolve_dashboard_selection, selection_banner, selection_chrome,
     selection_presentation,
 )
+from src.reporting.case_stability_view import queued_by, stability_header, stability_view
 from src.utils import paths
 from src.utils.logging_config import setup_logging
 
@@ -208,6 +209,7 @@ def build_analyst_dashboard(
     selection_created_at: Optional[str] = None,
     vae_label: str = "IF+VAE",
     fusion: Optional[dict] = None,
+    case_stability: Optional[dict] = None,
 ) -> str:
     """Render the single, unified analyst review-queue dashboard.
 
@@ -366,7 +368,9 @@ def build_analyst_dashboard(
         f"<th>{html.escape(' / '.join(str(c) for c in identity_columns))}</th>"
         if has_identity else ""
     )
-    n_header_cols = 8 + (1 if has_identity else 0) + (2 if agent_mode else 0) + (1 if fused["present"] else 0)
+    stability_th = stability_header(case_stability)
+    n_header_cols = (8 + (1 if has_identity else 0) + (2 if agent_mode else 0) + (1 if fused["present"] else 0)
+                     + stability_th.count("<th"))
 
     for i, eid in enumerate(entity_ids, start=1):
         if_pctl = float(if_percentile_by_entity.get(eid, float("nan")))
@@ -392,6 +396,8 @@ def build_analyst_dashboard(
         band = "p99" if max(if_pctl, vae_pctl) >= 99.0 else "p95"
         band_label = _band_label(tab, vae_label)
         profile_key = f"p{i}"
+        stability_td, stability_profile = stability_view(
+            case_stability, eid, queued_by(eid, iforest=if_review_ids, vae=vae_review_ids, fusion=fusion_review_ids))
         safe_eid = html.escape(eid, quote=True)
         safe_top5 = html.escape(shown_top5, quote=True)
         identities = _identities_for(eid)
@@ -416,6 +422,7 @@ def build_analyst_dashboard(
           <td class="scorecell">{_pct_bar(if_pctl, 'if')}</td>
           <td class="scorecell">{_pct_bar(vae_pctl, 'vae')}</td>
           {fusion_td}
+          {stability_td}
           <td class="vars5" title="{safe_top5}">{safe_top5 or '&mdash;'}</td>
           {decision_cells(selection['decisions_by_entity'].get(eid))}
           <td class="monthscell">
@@ -448,6 +455,7 @@ def build_analyst_dashboard(
             "fusion_months": fusion_months, "fusion_top5": fusion_top5,
             "records": records_by_entity.get(eid, []),
             "agent_review": selection["decisions_by_entity"].get(eid),
+            "stability": stability_profile,
             "run_id": selection["run_id"], "policy_version": selection["policy_version"],
         }
 
@@ -543,7 +551,7 @@ def build_analyst_dashboard(
             <thead>
               <tr>
                 <th></th><th>ID</th>{identity_th}<th title="Cola P95 que trajo el caso: IF, {html.escape(vae_label)}, AMBOS o FUSIÓN">Cola</th>
-                <th>Percentil IF</th><th>Percentil {html.escape(vae_label)}</th>{fusion_html['th']}
+                <th>Percentil IF</th><th>Percentil {html.escape(vae_label)}</th>{fusion_html['th']}{stability_th}
                 <th title="Variables que más explican el puntaje según el modelo; con fusión, las del modelo que más pesó">Top-5 variables</th>{agent_headers}<th>Meses ({n_months})</th><th>Estado del caso</th>
               </tr>
             </thead>
@@ -586,6 +594,10 @@ def build_analyst_dashboard(
         <option value="cerrado">Cerrado</option>
       </select>
       <small id="mCaseChanged">Sin cambios registrados</small>
+    </div>
+    <div id="stabilityPanel" hidden>
+      <div class="mfieldlabel" title="Veces que un reajuste con otra semilla vuelve a poner el caso en la cola P95 del detector que lo trajo">Estabilidad al reajustar</div>
+      <div id="mStability"></div>
     </div>
     <div id="agentReviewPanel" hidden>
       <div class="mfieldlabel">Prioridad del agente</div><div id="mAgentPriority"></div>
@@ -836,6 +848,7 @@ function openProfile(id){{
   ACTIVE_PROFILE = r;
   document.getElementById("mId").textContent = r.id;
   renderAgentReview(r);
+  renderStability(r);
   (r.identities||[]).forEach(function(it, i){{
     var el = document.getElementById("mIdentity_"+i);
     if (el) el.textContent = (it && it.value) || "No disponible";
@@ -867,6 +880,12 @@ function openProfile(id){{
   document.getElementById("downloadBtn").disabled = recordCount === 0 || RECORD_COLUMNS.length === 0;
 
   document.getElementById("overlay").classList.add("open");
+}}
+function renderStability(r){{
+  var st=r.stability;
+  document.getElementById("stabilityPanel").hidden=!st;
+  if(!st) return;
+  document.getElementById("mStability").textContent=st.label+(st.detail?" — "+st.detail:"");
 }}
 function renderAgentReview(r){{
   var review=r.agent_review;
@@ -1086,6 +1105,8 @@ tbody tr{cursor:pointer}
 tbody tr:hover{background:var(--surface-2)}
 tbody tr[hidden]{display:none}
 tbody td{padding:9px 10px;border-bottom:1px solid var(--border);font-size:12.5px;vertical-align:middle}
+.stabcell{white-space:nowrap}.stabcell small{display:block;color:#666;font-size:11px}
+.stab-ok{color:#2f7d4a}.stab-bad{color:#b03a2e;font-weight:600}.stab-none{color:#777}
 .agent-justification{min-width:200px;max-width:420px;white-space:normal;overflow-wrap:anywhere}
 #mAgentJustification,#mAgentEvidence,#mAgentReasons,#mAgentUncertainties{white-space:pre-wrap;overflow-wrap:anywhere}
 .idx{width:30px;color:var(--ink-mute);font-family:"IBM Plex Mono",monospace;font-size:11px}

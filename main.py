@@ -1079,6 +1079,28 @@ def _write_case_stability(stability: dict, keys, schema, oot_mask) -> Optional[d
     return paths
 
 
+def _write_queue_stability(stability: dict, keys, schema, oot_mask, agent_export_result: dict) -> Optional[dict]:
+    """STAT-013 follow-up: per queued case, share of seeded refits whose own P95 queue keeps it.
+
+    Written as a sidecar bound to the sealed package's manifest hash (never inside the
+    package); the triaged dashboard shows it per case. Best-effort, like the suite.
+    """
+    from src.evaluation.agent_handoff import result_path
+    from src.evaluation.refit_stability import write_queue_stability
+
+    package = result_path(agent_export_result, "package_dir", None)
+    if not package or not os.path.isdir(package):
+        return None
+    try:
+        entities = keys.loc[np.asarray(oot_mask), schema.entity_col or "entity_id"].to_numpy()
+        out = write_queue_stability(stability, entities, package)
+    except Exception as exc:  # noqa: BLE001 - diagnostic only
+        setup_logging().warning("Per-case queue stability failed: %s", exc)
+        return None
+    setup_logging().info("Per-case queue stability (%d case-detector rows): %s", out["rows"], out["path"])
+    return out
+
+
 def _review_figures(review: Optional[dict], models: dict, oot_mask) -> list:
     """Conformal QQ of OOT p-values and, with labels, the forest plot of the rule re-check."""
     from src.reporting.decision_visuals import append_figure_links, conformal_qq, forest_plot
@@ -3078,6 +3100,7 @@ def run_pipeline(config: PipelineConfig) -> dict:
                     if block.get("status") == "EXECUTED" and block.get("pairwise_jaccard")
                 }
                 _write_case_stability(_stability, keys, schema, oot_mask)
+                _write_queue_stability(_stability, keys, schema, oot_mask, agent_export_result)
             except Exception as exc:  # noqa: BLE001 - never block the report above
                 logger.warning(
                     "IF-VAE diagnostic suite failed (%s); the report chapter for it "

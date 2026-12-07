@@ -11,6 +11,14 @@ the later one says so, but earlier numbers are not deleted.
 
 ---
 
+## 2026-12-07 — Per-case refit stability in the analyst dashboard (gap 18, STAT-013)
+
+* The diagnostic suite keeps each refit's raw OOT scores; `refit_stability.queue_inclusion_by_case`
+  re-applies the shipped P95 rule per refit. `main._write_queue_stability` writes
+  `agent_triage/<run_id>_case_stability.json` beside the sealed package, bound to its
+  manifest SHA-256; the triaged dashboard shows "Estabilidad" per case and in the profile
+  ("No medida" when absent, mismatched or fusion-only). The package itself is unchanged.
+
 ## 2026-12-01 — Real-data re-check in the runbook; next steps printed by the packet tool
 
 * **Runbook.** `docs/execution_ml_agents_copilot.md` gains section 6: when to run the

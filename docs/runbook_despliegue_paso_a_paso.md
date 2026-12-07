@@ -394,6 +394,34 @@ Antes, los dos fallaban y la corrida seguía sin etiquetas, sin que se notara.
 
 ---
 
+## Paso 9b. Devolver lo revisado al modelo y a la memoria de patrones
+
+**Qué haces.** Cuando los analistas cierren casos, agrega a cada uno la columna `resultado`
+(`confirmado`, `descartado` o `indeterminado`) y, si lo conocen, `patron` y `revisor`.
+Luego: `python tools/pattern_memory.py intake casos.xlsx`. El comando valida, junta todo en
+`data/reviewed_labels/reviewed_labels.csv` y te dice cuántos casos hay y qué pasa después.
+Si los confirmados comparten un patrón: `python tools/pattern_memory.py candidates` muestra los
+que encontró la corrida y `register` lo guarda con nombre, estado, quién lo decidió y por qué.
+
+**Por qué.** "Cerrado" en el dashboard solo dice que el analista terminó. Sin `resultado`, el
+modelo no sabe si el caso era real, y por eso el comando se niega a convertirlo en etiqueta.
+El registro de patrones es la memoria: cada corrida comprueba que lo ya confirmado siga llegando
+a la cola.
+
+**Qué eliges.** `indeterminado` si no hay evidencia (cuenta como desconocido, nunca como
+normal). Estado del patrón: `confirmed` (es real), `benign` (revisado y normal), `watch`
+(en observación), `retired` (ya no aplica).
+
+**Qué cambió.** Es nuevo: herramienta `tools/pattern_memory.py` y la fase 8e de `main.py`.
+No cambia ningún score ni la cola. Con menos de 30 episodios maduros las etiquetas no
+reentrenan nada; el registro sí funciona desde el primer patrón.
+
+**Sale bien si** `artifacts/reports/pattern_memory.md` lista el patrón con veredicto `held`.
+Si dice `leaking`, las entidades que quedaron bajo el corte están en `pattern_memory_leaks.csv`:
+decide una persona qué hacer (ver `docs/pattern_memory.md`).
+
+---
+
 ## Paso 10. Paquete de evidencia para la revisión independiente
 
 **Qué haces**

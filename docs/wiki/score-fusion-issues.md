@@ -353,3 +353,57 @@ Research behind these fixes is in [score_fusion.md](../score_fusion.md)
   F8: `--seed-start 1001` (rows `if_panel_ctx`, `if_panel_ctx_depth`).
 - **Recurrence:** P-18
 
+## FUS-019 Reviewed outcomes never reached the model, and no script carried them
+
+- **Context:** Pablo asked whether the model can learn from reviewed cases when
+  it keeps finding the same pattern, and whether that is a script.
+- **Symptom:** The only way reviews entered the model was a labels file dropped
+  in `data/reviewed_labels/` and read by the main run (gate 4.5). Nothing
+  produced that file from analysts' work. The dashboard export holds the work
+  status (Sin revisión, En revisión, Cerrado) and no outcome, so "Cerrado" could
+  be mistaken for "confirmed".
+- **Diagnostics:** Read `analyst_dashboard.py::exportReviewedCases` (columns:
+  entity, identities, estado, change timestamps), `event_labels.find_labels_file`
+  (one file is read, so a second file would shadow the first) and the label
+  contract (unlisted is never negative).
+- **Root cause:** The label contract was written for a finished labels file, not
+  for the step before it. The step between an analyst closing a case and a
+  labelled episode had no owner.
+- **Fix:** `tools/pattern_memory.py intake` validates a reviewed-cases file
+  (required `resultado`: confirmado, descartado, indeterminado), refuses a
+  dashboard export without it and says why, refuses conflicts, is idempotent by
+  file hash, and merges into the single `reviewed_labels.csv` a run reads
+  (a second file beside it would be shadowed by it). What the labels can change
+  is unchanged: below 30 mature episodes nothing is trained (gate 4.5). Open
+  follow-up: ledger 15.5, the dashboard export still lacks the outcome column.
+- **Proof:** `tests/test_pattern_registry.py::test_dashboard_export_without_outcome_is_refused_with_the_reason`,
+  `tests/test_pattern_registry.py::test_intake_output_is_read_by_the_run_loader_with_unknown_as_unknown`
+- **Replay:** `python tools/pattern_memory.py intake casos.csv --labels-dir /tmp/labels`
+- **Recurrence:** P-19
+
+## FUS-020 A pattern analysts confirmed was not remembered by the next run
+
+- **Context:** Same question: how to avoid forgetting patterns found over time.
+- **Symptom:** Phase 8d describes the patterns in this run's queue and keeps
+  nothing. A pattern confirmed in one window can fall below the cut after a
+  retrain (window moved, detector re-tuned, another pattern took the capacity)
+  and no run reports it.
+- **Diagnostics:** Read `pattern_dominance.py` (per-run, writes
+  `pattern_dominance_<model>.json`, no state across runs) and searched the repo
+  for any store of decided patterns: none besides second-pass specs, which
+  record exclusions, not what was confirmed.
+- **Root cause:** The pipeline measured what it found, never what it stopped
+  finding. There was no register of decided patterns and no regression check
+  against it (Breck et al. 2017; the continual-learning remedy is rehearsal of
+  old cases, Kirkpatrick et al. 2017).
+- **Fix:** An append-only, hash-chained register of patterns
+  (`artifacts/pattern_registry.jsonl`; signatures only, no entity ids) and
+  Phase 8e, which reports per pattern how many OOT entities match, how many are
+  in the queue, which fell below the cut and whether capture dropped since the
+  previous run. It changes no score and no queue. A confirmed pattern that
+  leaks is a decision for a person: widen the queue, a lane, or a second pass.
+- **Proof:** `tests/test_pattern_registry.py::test_pattern_entities_missing_from_the_queue_are_leaks_and_named`,
+  `tests/test_pattern_registry.py::test_editing_a_line_is_detected`
+- **Replay:** `python tools/pattern_memory.py register ...` then `python main.py`, and read
+  `artifacts/reports/pattern_memory.md`
+- **Recurrence:** P-19

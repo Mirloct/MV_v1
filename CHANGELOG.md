@@ -11,6 +11,18 @@ the later one says so, but earlier numbers are not deleted.
 
 ---
 
+## 2026-12-07 — Pattern memory and intake of reviewed cases
+
+* **Question (Pablo):** can reviewed cases improve the model when it keeps finding the same pattern, is that
+  a script, and how are discovered patterns not forgotten? Answer in `docs/pattern_memory.md`.
+* **Found (FUS-019, FUS-020):** no script turned analyst work into the labels file a run reads; the dashboard
+  export has a work status, not an outcome; no run remembered a confirmed pattern.
+* **Added:** `tools/pattern_memory.py` (`intake`, `candidates`, `register`, `set-status`, `list`, `verify`),
+  `src/evaluation/pattern_registry.py` (append-only hash-chained register, per-run check, history) and
+  Phase 8e. Outputs `reports/pattern_memory.{json,md}` (in the evidence packet) and
+  `pattern_memory_leaks.csv` (entity ids, not in the packet). Nothing changes a score, the queue or a default.
+* **Limit stated:** below 30 mature episodes labels train nothing; the register works from the first pattern.
+
 ## 2026-12-07 — Round 3: own-history lane as an option, missing-history indicator refuted
 
 * **Lane option (ledger 13.4).** `fusion.own_history_lane_share` (CLI

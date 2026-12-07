@@ -27,6 +27,7 @@ repeated pattern has no deep dive.
 | P-16 | Labels are collected only where the model already alerted, then used to tune or evaluate it | STAT-011 | 1 | — |
 | P-17 | A synthetic-data assumption hard-coded in a production path | FUS-015 | 1 | — |
 | P-18 | A neutral fill for "not computable" sits where "normal" sits, so missing evidence reads as evidence of normality | FUS-018 | 1 | — |
+| P-19 | A human decision (review outcome, pattern verdict) has no owner between the tool that shows it and the pipeline that could use it, so it is lost or misread | FUS-019, FUS-020 | 2 | [DD-07](#dd-07-decisions-without-a-home) |
 
 ## DD-01 Closed detector lists
 
@@ -111,3 +112,19 @@ correlation; a spike after a flat history; no z before 3 prior periods).
 **Research question for the next recurrence:** should every docstring that
 gives a score a probabilistic or statistical meaning name the test that
 checks it, enforced by a lint over `src/`?
+
+## DD-07 Decisions without a home
+
+**Shared cause:** FUS-019 and FUS-020 are one gap seen from two sides. An
+analyst decides something (this case is real, this pattern is benign) in the
+dashboard or a spreadsheet, and the pipeline has no place that takes the
+decision in, validates it and keeps it. The decision either never arrives
+(a "Cerrado" status is not an outcome) or arrives once and is forgotten by the
+next retrain.
+
+**Systemic fix applied now:** one validated entry point for outcomes
+(`tools/pattern_memory.py intake`), one append-only register for pattern
+decisions with the reason and the person, and a per-run check against it
+(Phase 8e). **Research question for the next recurrence:** should the dashboard
+write the outcome and the pattern tag itself (ledger 15.5), so no step depends
+on someone editing a spreadsheet by hand?

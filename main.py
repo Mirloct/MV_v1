@@ -1728,6 +1728,30 @@ def _default_check_phase(config, ctx, logger, figures: list):
     return result
 
 
+def _pattern_memory_phase(config, df, schema, keys, models, masks, pattern_dominance, run_id, logger):
+    """Phase 8e: check that confirmed/cleared patterns in the registry still reach (or fill) the queue.
+
+    The queue is the union of every model's entity-deduplicated OOT queue, like the agent candidate set.
+    Diagnostic only: it never changes a score or the queue. See ``src/evaluation/pattern_registry.py``.
+    """
+    from src.evaluation.pattern_dominance import _numeric_columns, entity_queue
+    from src.evaluation.pattern_registry import pattern_memory_phase
+
+    try:
+        entities = keys[schema.entity_col or "entity_id"].astype(str).to_numpy()
+        percentile = float(getattr(config, "oot_min_percentile", None) or 95.0)
+        queued: set = set()
+        for value in models.values():
+            scores = value[1] if isinstance(value, tuple) else value
+            rows, _ = entity_queue(scores, masks["oot"], entities, percentile)
+            queued |= {str(e) for e in entities[rows]}
+        return pattern_memory_phase(df, _numeric_columns(df, schema), masks, entities, queued,
+                                    pattern_dominance, run_id, REPORTS_DIR, logger)
+    except Exception as exc:  # noqa: BLE001 - diagnostic only
+        logger.warning("Pattern memory skipped (%s: %s); the run continues.", type(exc).__name__, exc)
+        return {"status": "error", "error": f"{type(exc).__name__}: {exc}"}
+
+
 @serialized_artifacts
 @_finalize_failed_pipeline
 def run_pipeline(config: PipelineConfig) -> dict:
@@ -3043,6 +3067,11 @@ def run_pipeline(config: PipelineConfig) -> dict:
                                                scoring_context, oot_mask),
         )
         # Kept out of model_specs (iterated as {model: {metrics, ...}} by the report).
+
+    # -- Phase 8e: pattern memory (registry of confirmed/cleared patterns) --- #
+    with log_phase("Phase 8e: pattern memory"):
+        _pattern_memory_phase(config, df, schema, keys, models,
+                              {"train": train_mask, "oot": oot_mask}, pattern_dominance, ctx.run_id, logger)
 
     # -- Phase 8c: reviewed event labels, gate 4.5, challengers ------------- #
     # data.csv carries no target; a separate reviewed-labels CSV is read HERE,

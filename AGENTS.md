@@ -217,7 +217,9 @@ into helpers that own their branching (see `apply_second_pass_phase`,
   A missing card is a critical health check and a "NO reportable" banner; never circulate such a
   report. New evidence a reader needs (a new default check, a new drift verdict) is
   added to the card in the same PR. Each data source has a datasheet in `docs/datasheets/`
-  (Gebru et al. 2021); a generator change updates the synthetic sheet.
+  (Gebru et al. 2021); a generator change updates the synthetic sheet. Each run also writes
+  `datasheet.md` (`src/reporting/datasheet.py`), measured on the panel it modelled; an answer
+  only the mart owner can give prints as pending, never as a guess.
 - Fail clearly with phase, cause and remedy. Optional diagnostics may degrade
   with an explicit status; required operational artifacts must not silently fail.
 - Activate scoped parallel workers on disjoint files when helpful; preserve
@@ -242,5 +244,6 @@ configs/second_pass.example.yaml, docs/second_pass.md. Modelling review: docs/mo
 Score fusion (default ensemble): src/models/fusion.py, docs/score_fusion.md, tools/score_fusion_benchmark.py.
 Architecture review and drift simulation: docs/architecture_review_2026-11-30.md,
 tests/test_source_drift_contracts.py, src/utils/assumptions.py (validate_key_plausibility).
-Model card and datasheets: src/reporting/model_card.py, docs/datasheets/, tests/test_model_card.py.
+Model card and datasheets: src/reporting/model_card.py, src/reporting/datasheet.py (per-run, measured),
+docs/datasheets/ (narrative sheets), tests/test_model_card.py, tests/test_datasheet.py.
 Quality gate: scripts/quality_gate.py, scripts/complexity_baseline.json, tests/test_quality_gate.py.

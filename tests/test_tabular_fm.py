@@ -187,3 +187,13 @@ def test_real_tabpfn_od_runs_offline_and_finds_dependency_anomalies(monkeypatch)
     factory = tabular_fm.tabpfn_regressor_factory(TABPFN_PATH, n_estimators=1)
     s = FeatureWisePredictionDetector(factory, max_context=300).fit(X[y == 0][:300]).score_samples(X)
     assert roc_auc_score(y, s) > 0.9
+
+
+def test_test_row_cap_keeps_prevalence_and_leaves_small_sets_alone():
+    y = np.r_[np.ones(80, int), np.zeros(7920, int)]                 # 1% anomalies, 8,000 rows
+    idx = np.arange(8000)
+    kept = fmb.cap_rows(idx, y, 4000, seed=1)
+    assert len(kept) == 4000 and len(np.unique(kept)) == 4000
+    assert y[kept].sum() == 40                                       # stratified: exactly half the anomalies
+    assert np.array_equal(fmb.cap_rows(idx[:500], y, 4000, seed=1), idx[:500])
+    assert np.array_equal(fmb.cap_rows(idx, y, None, seed=1), idx)

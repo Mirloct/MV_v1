@@ -67,6 +67,78 @@ Seeds 701–720 (registry in `docs/statistical_audit_2026-11-30.md`).
   switches before the real-data run (ledger 9.8); the arm stays opt-in and a
   positive result only nominates it for the real-data planted check.
 
-## Results
+## Results (read 2026-12-07)
 
-Pending: filled in from the JSON files once the runs finish.
+**H1 is not supported in either setting. TabPFN-OD stays opt-in; nothing changes.**
+JSON: `docs/validation/2026-12-07_foundation_models/foundation_model_{public_seeds701-705,panel_seeds711-720}.json`.
+
+### Panel, chronological split, seeds 711–720 (unit = seed, n = 10)
+
+Entity-level, OOT block, P95 queue. Chance: random-queue recall 0.050, entity
+prevalence 0.063 (the entity PR-AUC baseline).
+
+| Arm | All-types recall | Macro-types recall | Entity PR-AUC |
+|---|---|---|---|
+| iforest (shipped view) | **0.466** | **0.442** | **0.440** |
+| ecod | 0.266 | 0.243 | 0.253 |
+| robust_z_max (naive) | 0.265 | 0.290 | 0.350 |
+| knn | 0.195 | 0.202 | 0.168 |
+| tabpfn_od | 0.090 | 0.103 | 0.117 |
+| lof | 0.085 | 0.081 | 0.089 |
+
+TabPFN-OD minus each reference, all-types recall, 95% CI, W/T/L, Wilcoxon p Holm-adjusted over 4:
+
+| Contrast | Difference | W/T/L | Holm p |
+|---|---|---|---|
+| vs iforest | −0.376 [−0.448, −0.305] | 0/0/10 | 0.008 |
+| vs ecod | −0.176 [−0.256, −0.096] | 1/0/9 | 0.012 |
+| vs knn | −0.105 [−0.189, −0.021] | 2/0/8 | 0.055 |
+| vs lof | +0.005 [−0.057, +0.067] | 3/0/7 | 1 |
+
+The same direction holds for macro recall and entity PR-AUC (vs iforest −0.340 and
+−0.323, Holm p 0.008). By type, TabPFN-OD finds 0.32 of global and 0.04 of
+collective anomalies against the forest's 0.78 and 1.00, and is at chance on local
+and contextual ones, like every arm here. Likely mechanism (a hypothesis, not
+tested): a row that is extreme on many columns at once stays *predictable* from
+its own other columns, so a prediction-error score misses exactly the anomalies
+the forest isolates. Synthetic panels establish mechanism, not operational rates.
+
+### ADBench Classical, seeds 701–705 (unit = dataset, n = 11)
+
+| Arm | PR-AUC | ROC-AUC | Precision@n | Recall top 5% | Avg rank (PR-AUC) |
+|---|---|---|---|---|---|
+| iforest | **0.499** | **0.859** | **0.498** | **0.431** | **2.36** |
+| robust_z_max (naive) | 0.463 | 0.839 | 0.420 | 0.360 | 3.36 |
+| ecod | 0.390 | 0.803 | 0.379 | 0.359 | 3.64 |
+| tabpfn_od | 0.371 | 0.816 | 0.358 | 0.339 | 3.55 |
+| knn | 0.345 | 0.833 | 0.358 | 0.369 | 3.18 |
+| lof | 0.177 | 0.635 | 0.171 | 0.160 | 4.91 |
+
+Chance: ROC-AUC 0.5; PR-AUC baseline = test prevalence per dataset (0.002 fraud to
+0.35 Pima/breastw; mean 0.099). TabPFN-OD minus each reference, PR-AUC, Holm over 4:
+
+| Contrast | Difference | W/T/L | Holm p |
+|---|---|---|---|
+| vs iforest | −0.128 [−0.352, +0.095] | 4/0/7 | 1 |
+| vs ecod | −0.020 [−0.239, +0.200] | 6/0/5 | 1 |
+| vs knn | +0.025 [−0.100, +0.150] | 4/0/7 | 1 |
+| vs lof | +0.194 [+0.039, +0.348] | 8/0/3 | 0.074 |
+
+On ROC-AUC only the contrast with LOF is significant (+0.181 [+0.056, +0.306],
+Holm p 0.039). TabPFN-OD wins on the sets where the anomaly breaks a dependency
+between columns (annthyroid PR-AUC 0.56 vs forest 0.30; vowels 0.42 vs 0.16; Wilt
+0.08 vs 0.05) and loses heavily where anomalies are extreme values (satimage-2 0.19
+vs 0.95; shuttle 0.36 vs 0.98). With 11 datasets the intervals are wide: the data
+cannot exclude a gain of up to +0.10 PR-AUC over the forest either.
+
+### Why this disagrees with the paper, and what would change the verdict
+
+Ding et al. report TabPFN-OD ahead of kNN and IForest on all 57 ADBench sets.
+Differences here, each against the challenger: 11 sets, not 57; context 1,000 rows,
+2 estimators and 10 targets on CPU (their budget is larger, on GPU); TabPFN v2, not
+a newer non-commercial checkpoint. A re-run with context 10,000, all targets and
+the package's default estimators on a GPU, on seeds 706–710, is the fair next test.
+On the panel the challenger read the Yeo-Johnson view (like kNN and LOF), which the
+audit showed hides global anomalies from the forest (STAT-006); TabPFN applies its
+own input transforms, but the view may still cost it. Promotion would in any case
+require a win on the real-data planted check (ledger 9.8), never on these seeds alone.

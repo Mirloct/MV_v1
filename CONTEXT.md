@@ -449,6 +449,19 @@ fusion runs, decision `fusion_own_history`: the shipped fusion with and without 
 third member (ledger 11.10). `fusion.own_history` is **off** by default; see
 `docs/panel_features.md` for the measured effect (seeds 601–620) and its limits.
 
+## Tabular foundation-model challengers (opt-in, benchmarks only)
+
+`src/models/tabular_fm.py` + `tools/foundation_model_benchmark.py`
+(`docs/tabular_foundation_models.md`). TabPFN-OD (each feature predicted from the
+others by TabPFN in context; score = mean squared robust-scaled error) is an opt-in
+arm compared with IF, ECOD, kNN and LOF on seeds 701–705 (ADBench, unit = dataset)
+and 711–720 (chronological synthetic panel, unit = seed). Nothing in the pipeline
+imports it and no default changes. Offline only: a local `tabpfn-v2-regressor.ckpt`
+(Apache 2.0 + attribution) via `MV_TABPFN_MODEL_PATH`; the module never downloads,
+refuses non-commercial weights (TabPFN 2.5+) unless opted in, and records OutFormer
+as unavailable (no licence, no inference entry point). Optional dependency:
+`requirements-fm.txt` (not in the lock). Results and the verdict: see the doc.
+
 ## IF + VAE score fusion (default) and IF → VAE stacking (opt-in)
 
 **Default since 2026-11-30: score fusion** (`docs/score_fusion.md`). Both

@@ -1,0 +1,1278 @@
+{
+ "args": {
+  "setting": "panel",
+  "data_dir": null,
+  "datasets": [
+   "13_fraud",
+   "23_mammography",
+   "29_Pima",
+   "2_annthyroid",
+   "31_satimage-2",
+   "32_shuttle",
+   "38_thyroid",
+   "40_vowels",
+   "44_Wilt",
+   "4_breastw",
+   "6_cardio"
+  ],
+  "seeds": 10,
+  "seed_start": 711,
+  "n_individuals": 2000,
+  "tabpfn_estimators": 2,
+  "allow_noncommercial_weights": false,
+  "max_context": 1000,
+  "max_targets": 10,
+  "require_challenger": false,
+  "out": "docs/validation/2026-12-07_foundation_models"
+ },
+ "backends": [
+  {
+   "backend": "tabpfn_od",
+   "ready": true,
+   "reason": "ready",
+   "licence": "apache-2.0+attribution",
+   "model_path": "/home/user/fm_weights/tabpfn-v2-regressor.ckpt"
+  },
+  {
+   "backend": "outformer",
+   "ready": false,
+   "reason": "OutFormer has no published inference entry point (eval.py is empty) and no licence file in github.com/psorus/Outformer as of 2026-12-07; its checkpoints are only on Hugging Face. Not wired: a licence and an inference API are needed first.",
+   "licence": "unknown",
+   "model_path": null
+  }
+ ],
+ "challengers": [
+  "tabpfn_od"
+ ],
+ "runs": [
+  {
+   "seed": 711,
+   "seconds": 357.7,
+   "queue_capacity": 100,
+   "chance_recall": 0.05,
+   "population": {
+    "n_entities_oot": 2000,
+    "n_anomalous_entities": {
+     "contextual": 40,
+     "global": 32,
+     "local": 32,
+     "all_types": 102
+    },
+    "row_prevalence_oot": 0.017333333333333333,
+    "entity_prevalence_oot": 0.051
+   },
+   "arms": {
+    "iforest": {
+     "contextual": 0.05,
+     "global": 0.96875,
+     "local": 0.15625,
+     "macro_types": 0.39166666666666666,
+     "all_types": 0.3627450980392157,
+     "oot_pr_auc": 0.20125417669808887,
+     "oot_entity_pr_auc": 0.26319529422831234
+    },
+    "ecod": {
+     "contextual": 0.05,
+     "global": 0.15625,
+     "local": 0.09375,
+     "macro_types": 0.09999999999999999,
+     "all_types": 0.08823529411764706,
+     "oot_pr_auc": 0.04831375406785769,
+     "oot_entity_pr_auc": 0.09229386018516997
+    },
+    "knn": {
+     "contextual": 0.125,
+     "global": 0.5625,
+     "local": 0.03125,
+     "macro_types": 0.23958333333333334,
+     "all_types": 0.22549019607843138,
+     "oot_pr_auc": 0.0703685169809521,
+     "oot_entity_pr_auc": 0.11622576557175796
+    },
+    "lof": {
+     "contextual": 0.2,
+     "global": 0.0,
+     "local": 0.0,
+     "macro_types": 0.06666666666666667,
+     "all_types": 0.0784313725490196,
+     "oot_pr_auc": 0.020569010514059894,
+     "oot_entity_pr_auc": 0.062035048829403694
+    },
+    "robust_z_max": {
+     "contextual": 0.075,
+     "global": 1.0,
+     "local": 0.0625,
+     "macro_types": 0.37916666666666665,
+     "all_types": 0.35294117647058826,
+     "oot_pr_auc": 0.3292662940639514,
+     "oot_entity_pr_auc": 0.37722239984465833
+    },
+    "tabpfn_od": {
+     "contextual": 0.05,
+     "global": 0.03125,
+     "local": 0.03125,
+     "macro_types": 0.0375,
+     "all_types": 0.0392156862745098,
+     "oot_pr_auc": 0.019847371948968132,
+     "oot_entity_pr_auc": 0.05142296455233131
+    }
+   }
+  },
+  {
+   "seed": 712,
+   "seconds": 353.1,
+   "queue_capacity": 100,
+   "chance_recall": 0.05,
+   "population": {
+    "n_entities_oot": 2000,
+    "n_anomalous_entities": {
+     "collective": 32,
+     "contextual": 37,
+     "global": 34,
+     "local": 31,
+     "all_types": 133
+    },
+    "row_prevalence_oot": 0.022333333333333334,
+    "entity_prevalence_oot": 0.0665
+   },
+   "arms": {
+    "iforest": {
+     "collective": 1.0,
+     "contextual": 0.0,
+     "global": 0.8529411764705882,
+     "local": 0.0,
+     "macro_types": 0.4632352941176471,
+     "all_types": 0.45112781954887216,
+     "oot_pr_auc": 0.39277303656896423,
+     "oot_entity_pr_auc": 0.42007341224870076
+    },
+    "ecod": {
+     "collective": 1.0,
+     "contextual": 0.02702702702702703,
+     "global": 0.14705882352941177,
+     "local": 0.0,
+     "macro_types": 0.29352146263910966,
+     "all_types": 0.2781954887218045,
+     "oot_pr_auc": 0.20832768772102506,
+     "oot_entity_pr_auc": 0.25582994698959416
+    },
+    "knn": {
+     "collective": 0.25,
+     "contextual": 0.0,
+     "global": 0.6470588235294118,
+     "local": 0.03225806451612903,
+     "macro_types": 0.2323292220113852,
+     "all_types": 0.22556390977443608,
+     "oot_pr_auc": 0.15619685955102885,
+     "oot_entity_pr_auc": 0.19270348734024817
+    },
+    "lof": {
+     "collective": 0.21875,
+     "contextual": 0.0,
+     "global": 0.029411764705882353,
+     "local": 0.06451612903225806,
+     "macro_types": 0.0781694734345351,
+     "all_types": 0.07518796992481203,
+     "oot_pr_auc": 0.04304591079991982,
+     "oot_entity_pr_auc": 0.08419306557573847
+    },
+    "robust_z_max": {
+     "collective": 0.0625,
+     "contextual": 0.0,
+     "global": 1.0,
+     "local": 0.03225806451612903,
+     "macro_types": 0.27368951612903225,
+     "all_types": 0.2706766917293233,
+     "oot_pr_auc": 0.3207962888975478,
+     "oot_entity_pr_auc": 0.3582535597155006
+    },
+    "tabpfn_od": {
+     "collective": 0.0,
+     "contextual": 0.0,
+     "global": 0.029411764705882353,
+     "local": 0.03225806451612903,
+     "macro_types": 0.015417457305502846,
+     "all_types": 0.015037593984962405,
+     "oot_pr_auc": 0.021474557352074167,
+     "oot_entity_pr_auc": 0.0575346335753633
+    }
+   }
+  },
+  {
+   "seed": 713,
+   "seconds": 365.7,
+   "queue_capacity": 100,
+   "chance_recall": 0.05,
+   "population": {
+    "n_entities_oot": 2000,
+    "n_anomalous_entities": {
+     "collective": 67,
+     "contextual": 25,
+     "global": 23,
+     "local": 29,
+     "all_types": 141
+    },
+    "row_prevalence_oot": 0.024166666666666666,
+    "entity_prevalence_oot": 0.0705
+   },
+   "arms": {
+    "iforest": {
+     "collective": 1.0,
+     "contextual": 0.08,
+     "global": 0.43478260869565216,
+     "local": 0.034482758620689655,
+     "macro_types": 0.3873163418290855,
+     "all_types": 0.5531914893617021,
+     "oot_pr_auc": 0.511631022973939,
+     "oot_entity_pr_auc": 0.5497009804143327
+    },
+    "ecod": {
+     "collective": 0.7313432835820896,
+     "contextual": 0.04,
+     "global": 0.08695652173913043,
+     "local": 0.034482758620689655,
+     "macro_types": 0.22319564098547742,
+     "all_types": 0.36879432624113473,
+     "oot_pr_auc": 0.3058829888944499,
+     "oot_entity_pr_auc": 0.3595385298726616
+    },
+    "knn": {
+     "collective": 0.208955223880597,
+     "contextual": 0.04,
+     "global": 0.43478260869565216,
+     "local": 0.034482758620689655,
+     "macro_types": 0.1795551477992347,
+     "all_types": 0.1773049645390071,
+     "oot_pr_auc": 0.15540104780491554,
+     "oot_entity_pr_auc": 0.19809673493221425
+    },
+    "lof": {
+     "collective": 0.13432835820895522,
+     "contextual": 0.04,
+     "global": 0.0,
+     "local": 0.06896551724137931,
+     "macro_types": 0.060823468862583635,
+     "all_types": 0.0851063829787234,
+     "oot_pr_auc": 0.06744050897614473,
+     "oot_entity_pr_auc": 0.11864217813454024
+    },
+    "robust_z_max": {
+     "collective": 0.029850746268656716,
+     "contextual": 0.08,
+     "global": 1.0,
+     "local": 0.0,
+     "macro_types": 0.27746268656716416,
+     "all_types": 0.1773049645390071,
+     "oot_pr_auc": 0.26569423101207823,
+     "oot_entity_pr_auc": 0.3106413582316596
+    },
+    "tabpfn_od": {
+     "collective": 0.04477611940298507,
+     "contextual": 0.12,
+     "global": 0.8260869565217391,
+     "local": 0.0,
+     "macro_types": 0.24771576898118106,
+     "all_types": 0.16312056737588654,
+     "oot_pr_auc": 0.12148604058742385,
+     "oot_entity_pr_auc": 0.1865629537298596
+    }
+   }
+  },
+  {
+   "seed": 714,
+   "seconds": 367.6,
+   "queue_capacity": 100,
+   "chance_recall": 0.05,
+   "population": {
+    "n_entities_oot": 2000,
+    "n_anomalous_entities": {
+     "contextual": 30,
+     "global": 35,
+     "local": 32,
+     "all_types": 96
+    },
+    "row_prevalence_oot": 0.016166666666666666,
+    "entity_prevalence_oot": 0.048
+   },
+   "arms": {
+    "iforest": {
+     "contextual": 0.1,
+     "global": 0.9142857142857143,
+     "local": 0.09375,
+     "macro_types": 0.36934523809523806,
+     "all_types": 0.3854166666666667,
+     "oot_pr_auc": 0.16340837927129379,
+     "oot_entity_pr_auc": 0.23372632056526557
+    },
+    "ecod": {
+     "contextual": 0.1,
+     "global": 0.17142857142857143,
+     "local": 0.0625,
+     "macro_types": 0.11130952380952382,
+     "all_types": 0.10416666666666667,
+     "oot_pr_auc": 0.05233293130025822,
+     "oot_entity_pr_auc": 0.09600402375113917
+    },
+    "knn": {
+     "contextual": 0.1,
+     "global": 0.45714285714285713,
+     "local": 0.0625,
+     "macro_types": 0.20654761904761906,
+     "all_types": 0.20833333333333334,
+     "oot_pr_auc": 0.08889878314126248,
+     "oot_entity_pr_auc": 0.1358440823610286
+    },
+    "lof": {
+     "contextual": 0.03333333333333333,
+     "global": 0.02857142857142857,
+     "local": 0.0625,
+     "macro_types": 0.04146825396825397,
+     "all_types": 0.041666666666666664,
+     "oot_pr_auc": 0.015910403523453444,
+     "oot_entity_pr_auc": 0.04807748235092908
+    },
+    "robust_z_max": {
+     "contextual": 0.06666666666666667,
+     "global": 1.0,
+     "local": 0.03125,
+     "macro_types": 0.3659722222222222,
+     "all_types": 0.3854166666666667,
+     "oot_pr_auc": 0.38233174453734636,
+     "oot_entity_pr_auc": 0.42401230199602585
+    },
+    "tabpfn_od": {
+     "contextual": 0.0,
+     "global": 0.05714285714285714,
+     "local": 0.0,
+     "macro_types": 0.019047619047619046,
+     "all_types": 0.020833333333333332,
+     "oot_pr_auc": 0.01642689214514273,
+     "oot_entity_pr_auc": 0.04374729743641242
+    }
+   }
+  },
+  {
+   "seed": 715,
+   "seconds": 374.1,
+   "queue_capacity": 100,
+   "chance_recall": 0.05,
+   "population": {
+    "n_entities_oot": 2000,
+    "n_anomalous_entities": {
+     "collective": 24,
+     "contextual": 29,
+     "global": 29,
+     "local": 31,
+     "all_types": 112
+    },
+    "row_prevalence_oot": 0.018833333333333334,
+    "entity_prevalence_oot": 0.056
+   },
+   "arms": {
+    "iforest": {
+     "collective": 1.0,
+     "contextual": 0.0,
+     "global": 1.0,
+     "local": 0.06451612903225806,
+     "macro_types": 0.5161290322580645,
+     "all_types": 0.48214285714285715,
+     "oot_pr_auc": 0.39901646057136453,
+     "oot_entity_pr_auc": 0.4396437642829193
+    },
+    "ecod": {
+     "collective": 0.9583333333333334,
+     "contextual": 0.0,
+     "global": 0.13793103448275862,
+     "local": 0.03225806451612903,
+     "macro_types": 0.28213060808305523,
+     "all_types": 0.24107142857142858,
+     "oot_pr_auc": 0.11622101222327688,
+     "oot_entity_pr_auc": 0.16602322353215562
+    },
+    "knn": {
+     "collective": 0.25,
+     "contextual": 0.034482758620689655,
+     "global": 0.41379310344827586,
+     "local": 0.03225806451612903,
+     "macro_types": 0.18263348164627363,
+     "all_types": 0.17857142857142858,
+     "oot_pr_auc": 0.09506091360792485,
+     "oot_entity_pr_auc": 0.13686334541831885
+    },
+    "lof": {
+     "collective": 0.16666666666666666,
+     "contextual": 0.034482758620689655,
+     "global": 0.034482758620689655,
+     "local": 0.06451612903225806,
+     "macro_types": 0.07503707823507601,
+     "all_types": 0.07142857142857142,
+     "oot_pr_auc": 0.028915249709362233,
+     "oot_entity_pr_auc": 0.06507078053104613
+    },
+    "robust_z_max": {
+     "collective": 0.0,
+     "contextual": 0.0,
+     "global": 1.0,
+     "local": 0.03225806451612903,
+     "macro_types": 0.25806451612903225,
+     "all_types": 0.26785714285714285,
+     "oot_pr_auc": 0.303701880606352,
+     "oot_entity_pr_auc": 0.34021132813824717
+    },
+    "tabpfn_od": {
+     "collective": 0.041666666666666664,
+     "contextual": 0.034482758620689655,
+     "global": 0.034482758620689655,
+     "local": 0.06451612903225806,
+     "macro_types": 0.04378707823507601,
+     "all_types": 0.044642857142857144,
+     "oot_pr_auc": 0.022739822831680467,
+     "oot_entity_pr_auc": 0.06115625706765902
+    }
+   }
+  },
+  {
+   "seed": 716,
+   "seconds": 367.9,
+   "queue_capacity": 100,
+   "chance_recall": 0.05,
+   "population": {
+    "n_entities_oot": 2000,
+    "n_anomalous_entities": {
+     "collective": 29,
+     "contextual": 33,
+     "global": 28,
+     "local": 28,
+     "all_types": 118
+    },
+    "row_prevalence_oot": 0.019666666666666666,
+    "entity_prevalence_oot": 0.059
+   },
+   "arms": {
+    "iforest": {
+     "collective": 1.0,
+     "contextual": 0.0,
+     "global": 0.8928571428571429,
+     "local": 0.07142857142857142,
+     "macro_types": 0.49107142857142855,
+     "all_types": 0.4745762711864407,
+     "oot_pr_auc": 0.36481067901215614,
+     "oot_entity_pr_auc": 0.4024969132274728
+    },
+    "ecod": {
+     "collective": 0.8275862068965517,
+     "contextual": 0.030303030303030304,
+     "global": 0.25,
+     "local": 0.14285714285714285,
+     "macro_types": 0.31268659501418117,
+     "all_types": 0.3050847457627119,
+     "oot_pr_auc": 0.19227996950048656,
+     "oot_entity_pr_auc": 0.2393509129849561
+    },
+    "knn": {
+     "collective": 0.20689655172413793,
+     "contextual": 0.06060606060606061,
+     "global": 0.5714285714285714,
+     "local": 0.03571428571428571,
+     "macro_types": 0.21866136736826391,
+     "all_types": 0.211864406779661,
+     "oot_pr_auc": 0.10547779080210301,
+     "oot_entity_pr_auc": 0.1541011344498141
+    },
+    "lof": {
+     "collective": 0.2413793103448276,
+     "contextual": 0.09090909090909091,
+     "global": 0.0,
+     "local": 0.03571428571428571,
+     "macro_types": 0.09200067174205105,
+     "all_types": 0.09322033898305085,
+     "oot_pr_auc": 0.037107591797894524,
+     "oot_entity_pr_auc": 0.0794479224867968
+    },
+    "robust_z_max": {
+     "collective": 0.0,
+     "contextual": 0.06060606060606061,
+     "global": 1.0,
+     "local": 0.0,
+     "macro_types": 0.26515151515151514,
+     "all_types": 0.2542372881355932,
+     "oot_pr_auc": 0.2853881754602127,
+     "oot_entity_pr_auc": 0.32240856497094206
+    },
+    "tabpfn_od": {
+     "collective": 0.0,
+     "contextual": 0.030303030303030304,
+     "global": 0.0,
+     "local": 0.03571428571428571,
+     "macro_types": 0.016504329004329004,
+     "all_types": 0.01694915254237288,
+     "oot_pr_auc": 0.019664721720555313,
+     "oot_entity_pr_auc": 0.05880289993801073
+    }
+   }
+  },
+  {
+   "seed": 717,
+   "seconds": 359.1,
+   "queue_capacity": 100,
+   "chance_recall": 0.05,
+   "population": {
+    "n_entities_oot": 2000,
+    "n_anomalous_entities": {
+     "collective": 30,
+     "contextual": 30,
+     "global": 28,
+     "local": 28,
+     "all_types": 115
+    },
+    "row_prevalence_oot": 0.019666666666666666,
+    "entity_prevalence_oot": 0.0575
+   },
+   "arms": {
+    "iforest": {
+     "collective": 1.0,
+     "contextual": 0.06666666666666667,
+     "global": 0.8214285714285714,
+     "local": 0.07142857142857142,
+     "macro_types": 0.48988095238095236,
+     "all_types": 0.48695652173913045,
+     "oot_pr_auc": 0.39337068412558135,
+     "oot_entity_pr_auc": 0.454792465724609
+    },
+    "ecod": {
+     "collective": 0.8666666666666667,
+     "contextual": 0.03333333333333333,
+     "global": 0.10714285714285714,
+     "local": 0.03571428571428571,
+     "macro_types": 0.26071428571428573,
+     "all_types": 0.26956521739130435,
+     "oot_pr_auc": 0.1521452148602117,
+     "oot_entity_pr_auc": 0.2148102913739139
+    },
+    "knn": {
+     "collective": 0.1,
+     "contextual": 0.03333333333333333,
+     "global": 0.42857142857142855,
+     "local": 0.03571428571428571,
+     "macro_types": 0.1494047619047619,
+     "all_types": 0.14782608695652175,
+     "oot_pr_auc": 0.0942134607727329,
+     "oot_entity_pr_auc": 0.14708649670255014
+    },
+    "lof": {
+     "collective": 0.13333333333333333,
+     "contextual": 0.1,
+     "global": 0.0,
+     "local": 0.14285714285714285,
+     "macro_types": 0.09404761904761905,
+     "all_types": 0.09565217391304348,
+     "oot_pr_auc": 0.0358787995781021,
+     "oot_entity_pr_auc": 0.0828259626697096
+    },
+    "robust_z_max": {
+     "collective": 0.06666666666666667,
+     "contextual": 0.03333333333333333,
+     "global": 1.0,
+     "local": 0.03571428571428571,
+     "macro_types": 0.2839285714285715,
+     "all_types": 0.26956521739130435,
+     "oot_pr_auc": 0.28771390809707514,
+     "oot_entity_pr_auc": 0.3475242885141531
+    },
+    "tabpfn_od": {
+     "collective": 0.03333333333333333,
+     "contextual": 0.06666666666666667,
+     "global": 1.0,
+     "local": 0.07142857142857142,
+     "macro_types": 0.29285714285714287,
+     "all_types": 0.2782608695652174,
+     "oot_pr_auc": 0.21800432888205892,
+     "oot_entity_pr_auc": 0.2889204855352574
+    }
+   }
+  },
+  {
+   "seed": 718,
+   "seconds": 355.9,
+   "queue_capacity": 100,
+   "chance_recall": 0.05,
+   "population": {
+    "n_entities_oot": 2000,
+    "n_anomalous_entities": {
+     "collective": 75,
+     "contextual": 31,
+     "global": 32,
+     "local": 30,
+     "all_types": 165
+    },
+    "row_prevalence_oot": 0.028333333333333332,
+    "entity_prevalence_oot": 0.0825
+   },
+   "arms": {
+    "iforest": {
+     "collective": 1.0,
+     "contextual": 0.06451612903225806,
+     "global": 0.46875,
+     "local": 0.06666666666666667,
+     "macro_types": 0.39998319892473116,
+     "all_types": 0.5515151515151515,
+     "oot_pr_auc": 0.5910003599730174,
+     "oot_entity_pr_auc": 0.6290285851984233
+    },
+    "ecod": {
+     "collective": 0.7466666666666667,
+     "contextual": 0.06451612903225806,
+     "global": 0.21875,
+     "local": 0.03333333333333333,
+     "macro_types": 0.26581653225806456,
+     "all_types": 0.38181818181818183,
+     "oot_pr_auc": 0.3666448478561312,
+     "oot_entity_pr_auc": 0.4365176050729629
+    },
+    "knn": {
+     "collective": 0.13333333333333333,
+     "contextual": 0.0,
+     "global": 0.625,
+     "local": 0.0,
+     "macro_types": 0.18958333333333333,
+     "all_types": 0.17575757575757575,
+     "oot_pr_auc": 0.17354469795663768,
+     "oot_entity_pr_auc": 0.22480821250494776
+    },
+    "lof": {
+     "collective": 0.12,
+     "contextual": 0.12903225806451613,
+     "global": 0.03125,
+     "local": 0.03333333333333333,
+     "macro_types": 0.07840389784946236,
+     "all_types": 0.09090909090909091,
+     "oot_pr_auc": 0.05917333295120885,
+     "oot_entity_pr_auc": 0.12451318116220361
+    },
+    "robust_z_max": {
+     "collective": 0.02666666666666667,
+     "contextual": 0.03225806451612903,
+     "global": 1.0,
+     "local": 0.0,
+     "macro_types": 0.2647311827956989,
+     "all_types": 0.20606060606060606,
+     "oot_pr_auc": 0.28196355237831644,
+     "oot_entity_pr_auc": 0.33740277313683564
+    },
+    "tabpfn_od": {
+     "collective": 0.05333333333333334,
+     "contextual": 0.0,
+     "global": 0.125,
+     "local": 0.0,
+     "macro_types": 0.044583333333333336,
+     "all_types": 0.048484848484848485,
+     "oot_pr_auc": 0.028403392367103177,
+     "oot_entity_pr_auc": 0.08681969752089089
+    }
+   }
+  },
+  {
+   "seed": 719,
+   "seconds": 348.7,
+   "queue_capacity": 100,
+   "chance_recall": 0.05,
+   "population": {
+    "n_entities_oot": 2000,
+    "n_anomalous_entities": {
+     "collective": 44,
+     "contextual": 32,
+     "global": 31,
+     "local": 38,
+     "all_types": 143
+    },
+    "row_prevalence_oot": 0.024333333333333332,
+    "entity_prevalence_oot": 0.0715
+   },
+   "arms": {
+    "iforest": {
+     "collective": 1.0,
+     "contextual": 0.03125,
+     "global": 0.6129032258064516,
+     "local": 0.07894736842105263,
+     "macro_types": 0.43077514855687604,
+     "all_types": 0.45454545454545453,
+     "oot_pr_auc": 0.4523680578193834,
+     "oot_entity_pr_auc": 0.5241135103574346
+    },
+    "ecod": {
+     "collective": 1.0,
+     "contextual": 0.03125,
+     "global": 0.12903225806451613,
+     "local": 0.07894736842105263,
+     "macro_types": 0.30980740662139217,
+     "all_types": 0.34965034965034963,
+     "oot_pr_auc": 0.2809882782486178,
+     "oot_entity_pr_auc": 0.37120529052696427
+    },
+    "knn": {
+     "collective": 0.3409090909090909,
+     "contextual": 0.0,
+     "global": 0.3870967741935484,
+     "local": 0.07894736842105263,
+     "macro_types": 0.201738308380923,
+     "all_types": 0.1958041958041958,
+     "oot_pr_auc": 0.13764079268502097,
+     "oot_entity_pr_auc": 0.18811380523251167
+    },
+    "lof": {
+     "collective": 0.2727272727272727,
+     "contextual": 0.09375,
+     "global": 0.03225806451612903,
+     "local": 0.13157894736842105,
+     "macro_types": 0.13257857115295568,
+     "all_types": 0.13286713286713286,
+     "oot_pr_auc": 0.05970684148133773,
+     "oot_entity_pr_auc": 0.10898270140789675
+    },
+    "robust_z_max": {
+     "collective": 0.09090909090909091,
+     "contextual": 0.0,
+     "global": 1.0,
+     "local": 0.0,
+     "macro_types": 0.2727272727272727,
+     "all_types": 0.23776223776223776,
+     "oot_pr_auc": 0.29357424022734413,
+     "oot_entity_pr_auc": 0.34951089257774964
+    },
+    "tabpfn_od": {
+     "collective": 0.06818181818181818,
+     "contextual": 0.0,
+     "global": 1.0,
+     "local": 0.02631578947368421,
+     "macro_types": 0.2736244019138756,
+     "all_types": 0.23776223776223776,
+     "oot_pr_auc": 0.20640722901094757,
+     "oot_entity_pr_auc": 0.2656648616134443
+    }
+   }
+  },
+  {
+   "seed": 720,
+   "seconds": 358.4,
+   "queue_capacity": 100,
+   "chance_recall": 0.05,
+   "population": {
+    "n_entities_oot": 2000,
+    "n_anomalous_entities": {
+     "collective": 35,
+     "contextual": 38,
+     "global": 31,
+     "local": 39,
+     "all_types": 141
+    },
+    "row_prevalence_oot": 0.024166666666666666,
+    "entity_prevalence_oot": 0.0705
+   },
+   "arms": {
+    "iforest": {
+     "collective": 1.0,
+     "contextual": 0.02631578947368421,
+     "global": 0.8387096774193549,
+     "local": 0.07692307692307693,
+     "macro_types": 0.485487135954029,
+     "all_types": 0.46099290780141844,
+     "oot_pr_auc": 0.39699442556631265,
+     "oot_entity_pr_auc": 0.4789215370573597
+    },
+    "ecod": {
+     "collective": 1.0,
+     "contextual": 0.0,
+     "global": 0.03225806451612903,
+     "local": 0.05128205128205128,
+     "macro_types": 0.2708850289495451,
+     "all_types": 0.2695035460992908,
+     "oot_pr_auc": 0.23932179107277404,
+     "oot_entity_pr_auc": 0.3019928632067687
+    },
+    "knn": {
+     "collective": 0.34285714285714286,
+     "contextual": 0.10526315789473684,
+     "global": 0.41935483870967744,
+     "local": 0.02564102564102564,
+     "macro_types": 0.2232790412756457,
+     "all_types": 0.20567375886524822,
+     "oot_pr_auc": 0.12789771186195337,
+     "oot_entity_pr_auc": 0.18998537133997304
+    },
+    "lof": {
+     "collective": 0.22857142857142856,
+     "contextual": 0.05263157894736842,
+     "global": 0.03225806451612903,
+     "local": 0.05128205128205128,
+     "macro_types": 0.09118578082924432,
+     "all_types": 0.0851063829787234,
+     "oot_pr_auc": 0.06177759274862418,
+     "oot_entity_pr_auc": 0.11520535057215979
+    },
+    "robust_z_max": {
+     "collective": 0.02857142857142857,
+     "contextual": 0.02631578947368421,
+     "global": 1.0,
+     "local": 0.0,
+     "macro_types": 0.2637218045112782,
+     "all_types": 0.22695035460992907,
+     "oot_pr_auc": 0.2817943770781787,
+     "oot_entity_pr_auc": 0.33166715264426233
+    },
+    "tabpfn_od": {
+     "collective": 0.05714285714285714,
+     "contextual": 0.02631578947368421,
+     "global": 0.06451612903225806,
+     "local": 0.0,
+     "macro_types": 0.03699369391219985,
+     "all_types": 0.03546099290780142,
+     "oot_pr_auc": 0.023722775841060462,
+     "oot_entity_pr_auc": 0.06576713284508229
+    }
+   }
+  }
+ ],
+ "unit": "seed (one synthetic panel each)",
+ "chance": {
+  "random_queue_recall": 0.05,
+  "entity_prevalence_oot": 0.0633
+ },
+ "per_unit": {
+  "iforest": {
+   "all_types": [
+    0.3627450980392157,
+    0.45112781954887216,
+    0.5531914893617021,
+    0.3854166666666667,
+    0.48214285714285715,
+    0.4745762711864407,
+    0.48695652173913045,
+    0.5515151515151515,
+    0.45454545454545453,
+    0.46099290780141844
+   ],
+   "macro_types": [
+    0.39166666666666666,
+    0.4632352941176471,
+    0.3873163418290855,
+    0.36934523809523806,
+    0.5161290322580645,
+    0.49107142857142855,
+    0.48988095238095236,
+    0.39998319892473116,
+    0.43077514855687604,
+    0.485487135954029
+   ],
+   "oot_entity_pr_auc": [
+    0.26319529422831234,
+    0.42007341224870076,
+    0.5497009804143327,
+    0.23372632056526557,
+    0.4396437642829193,
+    0.4024969132274728,
+    0.454792465724609,
+    0.6290285851984233,
+    0.5241135103574346,
+    0.4789215370573597
+   ]
+  },
+  "ecod": {
+   "all_types": [
+    0.08823529411764706,
+    0.2781954887218045,
+    0.36879432624113473,
+    0.10416666666666667,
+    0.24107142857142858,
+    0.3050847457627119,
+    0.26956521739130435,
+    0.38181818181818183,
+    0.34965034965034963,
+    0.2695035460992908
+   ],
+   "macro_types": [
+    0.09999999999999999,
+    0.29352146263910966,
+    0.22319564098547742,
+    0.11130952380952382,
+    0.28213060808305523,
+    0.31268659501418117,
+    0.26071428571428573,
+    0.26581653225806456,
+    0.30980740662139217,
+    0.2708850289495451
+   ],
+   "oot_entity_pr_auc": [
+    0.09229386018516997,
+    0.25582994698959416,
+    0.3595385298726616,
+    0.09600402375113917,
+    0.16602322353215562,
+    0.2393509129849561,
+    0.2148102913739139,
+    0.4365176050729629,
+    0.37120529052696427,
+    0.3019928632067687
+   ]
+  },
+  "knn": {
+   "all_types": [
+    0.22549019607843138,
+    0.22556390977443608,
+    0.1773049645390071,
+    0.20833333333333334,
+    0.17857142857142858,
+    0.211864406779661,
+    0.14782608695652175,
+    0.17575757575757575,
+    0.1958041958041958,
+    0.20567375886524822
+   ],
+   "macro_types": [
+    0.23958333333333334,
+    0.2323292220113852,
+    0.1795551477992347,
+    0.20654761904761906,
+    0.18263348164627363,
+    0.21866136736826391,
+    0.1494047619047619,
+    0.18958333333333333,
+    0.201738308380923,
+    0.2232790412756457
+   ],
+   "oot_entity_pr_auc": [
+    0.11622576557175796,
+    0.19270348734024817,
+    0.19809673493221425,
+    0.1358440823610286,
+    0.13686334541831885,
+    0.1541011344498141,
+    0.14708649670255014,
+    0.22480821250494776,
+    0.18811380523251167,
+    0.18998537133997304
+   ]
+  },
+  "lof": {
+   "all_types": [
+    0.0784313725490196,
+    0.07518796992481203,
+    0.0851063829787234,
+    0.041666666666666664,
+    0.07142857142857142,
+    0.09322033898305085,
+    0.09565217391304348,
+    0.09090909090909091,
+    0.13286713286713286,
+    0.0851063829787234
+   ],
+   "macro_types": [
+    0.06666666666666667,
+    0.0781694734345351,
+    0.060823468862583635,
+    0.04146825396825397,
+    0.07503707823507601,
+    0.09200067174205105,
+    0.09404761904761905,
+    0.07840389784946236,
+    0.13257857115295568,
+    0.09118578082924432
+   ],
+   "oot_entity_pr_auc": [
+    0.062035048829403694,
+    0.08419306557573847,
+    0.11864217813454024,
+    0.04807748235092908,
+    0.06507078053104613,
+    0.0794479224867968,
+    0.0828259626697096,
+    0.12451318116220361,
+    0.10898270140789675,
+    0.11520535057215979
+   ]
+  },
+  "robust_z_max": {
+   "all_types": [
+    0.35294117647058826,
+    0.2706766917293233,
+    0.1773049645390071,
+    0.3854166666666667,
+    0.26785714285714285,
+    0.2542372881355932,
+    0.26956521739130435,
+    0.20606060606060606,
+    0.23776223776223776,
+    0.22695035460992907
+   ],
+   "macro_types": [
+    0.37916666666666665,
+    0.27368951612903225,
+    0.27746268656716416,
+    0.3659722222222222,
+    0.25806451612903225,
+    0.26515151515151514,
+    0.2839285714285715,
+    0.2647311827956989,
+    0.2727272727272727,
+    0.2637218045112782
+   ],
+   "oot_entity_pr_auc": [
+    0.37722239984465833,
+    0.3582535597155006,
+    0.3106413582316596,
+    0.42401230199602585,
+    0.34021132813824717,
+    0.32240856497094206,
+    0.3475242885141531,
+    0.33740277313683564,
+    0.34951089257774964,
+    0.33166715264426233
+   ]
+  },
+  "tabpfn_od": {
+   "all_types": [
+    0.0392156862745098,
+    0.015037593984962405,
+    0.16312056737588654,
+    0.020833333333333332,
+    0.044642857142857144,
+    0.01694915254237288,
+    0.2782608695652174,
+    0.048484848484848485,
+    0.23776223776223776,
+    0.03546099290780142
+   ],
+   "macro_types": [
+    0.0375,
+    0.015417457305502846,
+    0.24771576898118106,
+    0.019047619047619046,
+    0.04378707823507601,
+    0.016504329004329004,
+    0.29285714285714287,
+    0.044583333333333336,
+    0.2736244019138756,
+    0.03699369391219985
+   ],
+   "oot_entity_pr_auc": [
+    0.05142296455233131,
+    0.0575346335753633,
+    0.1865629537298596,
+    0.04374729743641242,
+    0.06115625706765902,
+    0.05880289993801073,
+    0.2889204855352574,
+    0.08681969752089089,
+    0.2656648616134443,
+    0.06576713284508229
+   ]
+  }
+ },
+ "mean": {
+  "iforest": {
+   "all_types": 0.46632102375469087,
+   "macro_types": 0.44248904373547193,
+   "oot_entity_pr_auc": 0.43956927833048304
+  },
+  "ecod": {
+   "all_types": 0.26560852450405203,
+   "macro_types": 0.2430067084074635,
+   "oot_entity_pr_auc": 0.2533566547496286
+  },
+  "knn": {
+   "all_types": 0.1952189856459839,
+   "macro_types": 0.20233156161007737,
+   "oot_entity_pr_auc": 0.16838284358533645
+  },
+  "lof": {
+   "all_types": 0.08495760831988347,
+   "macro_types": 0.08103814817884478,
+   "oot_entity_pr_auc": 0.08889936737204242
+  },
+  "robust_z_max": {
+   "all_types": 0.26487723462223983,
+   "macro_types": 0.29046159543284544,
+   "oot_entity_pr_auc": 0.34988546197700343
+  },
+  "tabpfn_od": {
+   "all_types": 0.08997681393740273,
+   "macro_types": 0.10280308245902596,
+   "oot_entity_pr_auc": 0.1166399183814311
+  }
+ },
+ "paired_tests": {
+  "all_types": {
+   "tabpfn_od vs iforest": {
+    "n": 10,
+    "mean_diff": -0.3763442098172883,
+    "ci_low": -0.4475082281870885,
+    "ci_high": -0.30518019144748804,
+    "wins": 0,
+    "ties": 0,
+    "losses": 10,
+    "p_sign": 0.001953125,
+    "p_wilcoxon": 0.001953125,
+    "p_holm": 0.0078125,
+    "ci_excludes_zero": true,
+    "family_size": 4
+   },
+   "tabpfn_od vs ecod": {
+    "n": 10,
+    "mean_diff": -0.1756317105666493,
+    "ci_low": -0.25561959499537634,
+    "ci_high": -0.09564382613792227,
+    "wins": 1,
+    "ties": 0,
+    "losses": 9,
+    "p_sign": 0.021484375,
+    "p_wilcoxon": 0.00390625,
+    "p_holm": 0.01171875,
+    "ci_excludes_zero": true,
+    "family_size": 4
+   },
+   "tabpfn_od vs knn": {
+    "n": 10,
+    "mean_diff": -0.10524217170858119,
+    "ci_low": -0.18903740620510406,
+    "ci_high": -0.0214469372120583,
+    "wins": 2,
+    "ties": 0,
+    "losses": 8,
+    "p_sign": 0.109375,
+    "p_wilcoxon": 0.02734375,
+    "p_holm": 0.0546875,
+    "ci_excludes_zero": true,
+    "family_size": 4
+   },
+   "tabpfn_od vs lof": {
+    "n": 10,
+    "mean_diff": 0.005019205617519253,
+    "ci_low": -0.05650538035235643,
+    "ci_high": 0.06654379158739494,
+    "wins": 3,
+    "ties": 0,
+    "losses": 7,
+    "p_sign": 0.34375,
+    "p_wilcoxon": 1.0,
+    "p_holm": 1.0,
+    "ci_excludes_zero": false,
+    "family_size": 4
+   }
+  },
+  "macro_types": {
+   "tabpfn_od vs iforest": {
+    "n": 10,
+    "mean_diff": -0.3396859612764459,
+    "ci_low": -0.4331389096400345,
+    "ci_high": -0.24623301291285732,
+    "wins": 0,
+    "ties": 0,
+    "losses": 10,
+    "p_sign": 0.001953125,
+    "p_wilcoxon": 0.001953125,
+    "p_holm": 0.0078125,
+    "ci_excludes_zero": true,
+    "family_size": 4
+   },
+   "tabpfn_od vs ecod": {
+    "n": 10,
+    "mean_diff": -0.14020362594843752,
+    "ci_low": -0.23078859149736963,
+    "ci_high": -0.049618660399505424,
+    "wins": 2,
+    "ties": 0,
+    "losses": 8,
+    "p_sign": 0.109375,
+    "p_wilcoxon": 0.009765625,
+    "p_holm": 0.029296875,
+    "ci_excludes_zero": true,
+    "family_size": 4
+   },
+   "tabpfn_od vs knn": {
+    "n": 10,
+    "mean_diff": -0.09952847915105141,
+    "ci_low": -0.19791730418535602,
+    "ci_high": -0.0011396541167467966,
+    "wins": 3,
+    "ties": 0,
+    "losses": 7,
+    "p_sign": 0.34375,
+    "p_wilcoxon": 0.037109375,
+    "p_holm": 0.07421875,
+    "ci_excludes_zero": true,
+    "family_size": 4
+   },
+   "tabpfn_od vs lof": {
+    "n": 10,
+    "mean_diff": 0.02176493428018118,
+    "ci_low": -0.05574447314597551,
+    "ci_high": 0.09927434170633788,
+    "wins": 3,
+    "ties": 0,
+    "losses": 7,
+    "p_sign": 0.34375,
+    "p_wilcoxon": 1.0,
+    "p_holm": 1.0,
+    "ci_excludes_zero": false,
+    "family_size": 4
+   }
+  },
+  "oot_entity_pr_auc": {
+   "tabpfn_od vs iforest": {
+    "n": 10,
+    "mean_diff": -0.3229293599490518,
+    "ci_low": -0.40614342314988305,
+    "ci_high": -0.23971529674822056,
+    "wins": 0,
+    "ties": 0,
+    "losses": 10,
+    "p_sign": 0.001953125,
+    "p_wilcoxon": 0.001953125,
+    "p_holm": 0.0078125,
+    "ci_excludes_zero": true,
+    "family_size": 4
+   },
+   "tabpfn_od vs ecod": {
+    "n": 10,
+    "mean_diff": -0.1367167363681975,
+    "ci_low": -0.22103756619100745,
+    "ci_high": -0.05239590654538756,
+    "wins": 1,
+    "ties": 0,
+    "losses": 9,
+    "p_sign": 0.021484375,
+    "p_wilcoxon": 0.009765625,
+    "p_holm": 0.029296875,
+    "ci_excludes_zero": true,
+    "family_size": 4
+   },
+   "tabpfn_od vs knn": {
+    "n": 10,
+    "mean_diff": -0.05174292520390532,
+    "ci_low": -0.11907221575598644,
+    "ci_high": 0.015586365348175799,
+    "wins": 2,
+    "ties": 0,
+    "losses": 8,
+    "p_sign": 0.109375,
+    "p_wilcoxon": 0.193359375,
+    "p_holm": 0.38671875,
+    "ci_excludes_zero": false,
+    "family_size": 4
+   },
+   "tabpfn_od vs lof": {
+    "n": 10,
+    "mean_diff": 0.027740551009388714,
+    "ci_low": -0.03493686091314144,
+    "ci_high": 0.09041796293191887,
+    "wins": 3,
+    "ties": 0,
+    "losses": 7,
+    "p_sign": 0.34375,
+    "p_wilcoxon": 1.0,
+    "p_holm": 1.0,
+    "ci_excludes_zero": false,
+    "family_size": 4
+   }
+  }
+ }
+}

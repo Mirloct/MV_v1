@@ -613,8 +613,12 @@ def _model_card_section_md(context: dict) -> str:
     path = context.get("model_card")
     if not path:
         return f"## Model card\n\n**{_NOT_REPORTABLE}**\n"
+    sheet = context.get("datasheet")
+    sheet_md = (f" Ficha de datos de la corrida: [{os.path.basename(sheet)}]({os.path.basename(sheet)})."
+                if sheet else " Ficha de datos de la corrida: **no escrita**.")
     return (f"## Model card\n\nUso previsto, usos fuera de alcance, métricas frente al azar, puntos "
-            f"ciegos, deriva y procedencia de etiquetas: [{os.path.basename(path)}]({os.path.basename(path)}).\n")
+            f"ciegos, deriva y procedencia de etiquetas: [{os.path.basename(path)}]({os.path.basename(path)})."
+            f"{sheet_md}\n")
 
 
 def _model_card_section_html(context: dict) -> str:
@@ -622,8 +626,13 @@ def _model_card_section_html(context: dict) -> str:
     if not path:
         return f"<h2>Model card</h2><div class='note'><strong>{html.escape(_NOT_REPORTABLE)}</strong></div>"
     name = html.escape(os.path.basename(path))
+    sheet = context.get("datasheet")
+    sheet_name = html.escape(os.path.basename(sheet)) if sheet else ""
+    sheet_html = (f" Ficha de datos de la corrida: <a href='{sheet_name}'>{sheet_name}</a>." if sheet
+                  else " Ficha de datos de la corrida: <strong>no escrita</strong>.")
     return ("<h2>Model card</h2><div class='note'>Uso previsto, usos fuera de alcance, métricas frente "
-            f"al azar, puntos ciegos, deriva y procedencia de etiquetas: <a href='{name}'>{name}</a>.</div>")
+            f"al azar, puntos ciegos, deriva y procedencia de etiquetas: <a href='{name}'>{name}</a>."
+            f"{sheet_html}</div>")
 
 
 def _build_markdown(context: dict, out_dir: str) -> str:

@@ -40,6 +40,7 @@ core diagnostics present; `1` built, but the run failed or a core diagnostic is 
 | `evidence/reports/detector_comparison.{json,md}` | VAE vs ECOD vs IF: drift, agreement, queue overlap, labelled metrics when labels exist |
 | `evidence/reports/pattern_dominance_*.{json,md}` | Whether one pattern saturates a queue |
 | `evidence/reports/anomaly_report.md`, `model_documentation.md`, `model_card.md` (when the run writes one) | Run parameters, including the drift verdict per detector (`oot_exceedance_verdict`) |
+| `evidence/reports/datasheet.md`, `datasheet.json` | Measured composition of the mart (rows, persons, months, window, key integrity, per-column type, missing rate, zero share). Aggregates and column names only; the owner uses it to fill ledger 10.4 |
 | `evidence/modeling_decisions.{jsonl,md}`, `evidence/logs/run_events.jsonl` | Decisions taken in the run and lifecycle events |
 | `evidence/logs/execution_warnings.log` | WARNING, ERROR and CRITICAL lines only |
 | `manifest.json` | Commit, dirty flag, versions, config, SHA-256 of every file, redaction counts, leak-scan result |

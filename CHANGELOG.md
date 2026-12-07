@@ -31,6 +31,20 @@ the later one says so, but earlier numbers are not deleted.
   counts and the queue's lift so that decision can be made on real numbers.
 * **Assumption.** Letters are matched exactly as given (`L`, `a`, `b`); `l`,
   `A` or `B` are reported as unknown codes rather than guessed.
+## 2026-12-07 — Datasheet generated per run; model card with CIs and evidence status
+
+* **Datasheet per run** (`src/reporting/datasheet.py`, gap analysis item 20). Measured on
+  the panel the run modelled, aggregates only. Owner-only answers for the real mart print
+  as pending (ledger 10.4). New ledger row 10.5. Added to the real-data evidence packet
+  allowlist so the owner gets the measured sheet from the isolated run.
+* **Model card** (gap analysis item 19, building on PR #14). Recall cells carry a 95%
+  t-interval over plantings and a mark when the lift over chance is above zero. Evidence
+  files older than the run are named and not cited (the reports directory is shared
+  across runs, so a skipped phase used to cite the previous run's file). New section
+  "Estado de la evidencia" says what is still pending on real data. Ledger row 10.6.
+* **Generator.** Missingness mechanisms are now module constants (`MCAR_COLUMNS`,
+  `MNAR_COLUMNS`, rates) so the synthetic datasheet cites the generator, not a copy.
+  No behaviour change.
 
 ## 2026-12-01 — Real-data re-check in the runbook; next steps printed by the packet tool
 

@@ -1081,6 +1081,9 @@ def _write_synthetic_marker(out_path: str, logger: logging.Logger, **facts) -> O
         **facts,
     }
     try:
+        # Fingerprint of the exact bytes written: a real panel later copied
+        # over the same file name must not inherit this marker (loader checks).
+        payload.update(paths.panel_fingerprint(out_path))
         with open(marker, "w", encoding="utf-8") as fh:
             json.dump(payload, fh, indent=2, default=str)
         logger.info("Marked panel as synthetic: %s", marker)

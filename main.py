@@ -1589,10 +1589,13 @@ def _fusion_check_decisions(config, panel, score_frame, if_arm):
                                    [config.fusion_rule], suffix="_own_history")
     score_frame = with_fusion_arms(panel, score_frame, [if_arm, "vae"], [config.fusion_rule], suffix="_if_vae")
     fused = f"fusion_{config.fusion_rule}"
+    # The reference of a decision must be one of its arms (`decide` pairs every arm
+    # with it); `fused` itself is not, so the shipped twin stands in for it.
+    shipped_twin = f"{fused}_own_history" if config.fusion_own_history else f"{fused}_if_vae"
     decisions = {
         "fusion_rule": (fused, [f"fusion_{r}" for r in FUSION_RULES]),
         "fusion_vs_single_detector": (fused, [fused, if_arm, "vae", "ecod", "own_history"]),
-        "fusion_own_history": (fused, [f"{fused}_if_vae", f"{fused}_own_history"]),
+        "fusion_own_history": (shipped_twin, [f"{fused}_if_vae", f"{fused}_own_history"]),
     }
     return score_frame, decisions
 
@@ -3941,7 +3944,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
                              "gate 4.5 and (if authorised) run supervised challengers. Does "
                              "nothing when no labels file is found (default ON).")
     parser.add_argument("--labels-path", type=str, default=None,
-                        help="CSV/parquet with at least entity_id, codmes and target (plus "
+                        help="CSV (comma or semicolon), xlsx or parquet with at least entity_id, codmes and target (plus "
                              "optional label_status, episode_id, maturity_date). Default: the "
                              "newest file under data/reviewed_labels/.")
     parser.add_argument("--labels-dir", type=str, default=None,

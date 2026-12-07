@@ -210,9 +210,39 @@ def test_recheck_compares_fusion_with_and_without_own_history_using_the_shipped_
         config = main.PipelineConfig(score_fusion=True, fusion_own_history=on)
         frame_fn, decisions = main._fusion_check_decisions(config, panel, score, "iforest_untransformed")
         arms = frame_fn(df)
-        assert decisions["fusion_own_history"] == ("fusion_cauchy", ["fusion_cauchy_if_vae",
-                                                                     "fusion_cauchy_own_history"])
         twin = "fusion_cauchy_own_history" if on else "fusion_cauchy_if_vae"
         other = "fusion_cauchy_if_vae" if on else "fusion_cauchy_own_history"
+        assert decisions["fusion_own_history"] == (twin, ["fusion_cauchy_if_vae",
+                                                          "fusion_cauchy_own_history"])
         assert np.allclose(arms["fusion_cauchy"], arms[twin])          # the reference IS what shipped
         assert not np.allclose(arms["fusion_cauchy"], arms[other])
+
+
+
+def test_recheck_with_fusion_decisions_runs_end_to_end_for_both_settings():
+    """Phase 7d end to end with the decisions main builds. `decide` pairs each arm
+    with the decision's reference; a reference outside its arms made the phase fail
+    with KeyError 'fusion_cauchy' on every default fusion run (found 2026-12-07)."""
+    import main
+    from src.evaluation.default_check import Panel, run_check
+
+    df = _panel(n_ent=200, seed=7)
+    df["t"] = df.groupby("ent").cumcount()
+    val = (df["t"] == 7).to_numpy()
+    train = df.loc[df["t"] < 6, ["bal"]]
+    panel = Panel(frame=df, val_rows=val, entity_col="ent", time_col="t", numeric_cols=("bal",),
+                  train_max=train.max(), train_min=train.min(), train_quantiles=train.quantile([0.02, 0.95, 0.98]))
+
+    def score(frame):
+        rows = frame.loc[val, "bal"].to_numpy(float)
+        dev = np.abs(rows - np.median(rows))
+        return {"iforest_untransformed": dev, "vae": dev + 0.1, "ecod": dev * 0.5, "own_history": dev ** 2}
+
+    for on in (False, True):
+        config = main.PipelineConfig(score_fusion=True, fusion_own_history=on)
+        frame_fn, decisions = main._fusion_check_decisions(config, panel, score, "iforest_untransformed")
+        for name, (reference, arms) in decisions.items():
+            assert reference in arms, name
+        result = run_check(panel, frame_fn, decisions, n_plantings=3)
+        assert set(result["decisions"]) == set(decisions)
+        assert result["decisions"]["fusion_own_history"]["reference"] == decisions["fusion_own_history"][0]

@@ -91,6 +91,33 @@ the later one says so, but earlier numbers are not deleted.
 * Ledger U.1 closed: Pablo merged PR #7 on 2026-11-30, which is his acceptance. The proof
   now reads who merged it instead of looking for an APPROVED review he never needed to file.
 
+## 2026-12-07 — Tester runbook; three bugs found by following it
+
+* **Runbook.** `docs/runbook_despliegue_paso_a_paso.md`: eleven steps from an empty
+  machine to the evidence packet. Each step says what to run, why, what to choose,
+  what changed since 2026-11-30, how to know it worked and what to do if it fails.
+  Added to `docs/documentation.html`.
+* **Stale synthetic marker.** The marker is matched to its panel by file name, and
+  the usual handover is to copy the real CSV over the smoke test's `data.csv`. The
+  real panel then still read as synthetic (models to `_dev`, model card "synthetic")
+  and was scored against the generator's `ground_truth.parquet`. The marker now
+  records the panel's size and SHA-256 (older markers: the row count); on mismatch
+  the panel is real and the planted labels are ignored, both with a warning.
+  `tests/test_synthetic_marker.py` (4 of 5 fail on the old loader).
+* **Label files from Excel.** `--labels-path` and `data/reviewed_labels/` now read
+  `.xlsx` and semicolon-separated CSV (Excel's "CSV" on a Spanish locale). Both used
+  to fail the contract check, and the run fell back to label-free with only a log
+  line. Excel lock files (`~$...`) are skipped. `tests/test_label_file_formats.py`
+  (3 of 4 fail on the old reader).
+* **Phase 7d crashed on every default fusion run.** Since the own-history decision
+  (PR #22) its reference arm `fusion_<rule>` was not among the arms it compares, and
+  `decide` pairs every arm with the reference: `KeyError: 'fusion_cauchy'`, caught and
+  logged, so `real_data_default_check.{json,md}` (ledger 9.8, the main input of the
+  real-data review) was never written. The reference is now the shipped twin
+  (`_if_vae`, or `_own_history` when that option is on). Found by running the runbook's
+  smoke test end to end; `tests/test_own_history.py::test_recheck_with_fusion_decisions_runs_end_to_end_for_both_settings`
+  runs the check with the decisions main builds.
+
 ## 2026-12-01 — Real-data re-check in the runbook; next steps printed by the packet tool
 
 * **Runbook.** `docs/execution_ml_agents_copilot.md` gains section 6: when to run the

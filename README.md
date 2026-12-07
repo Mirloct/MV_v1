@@ -36,6 +36,10 @@ Está construido sobre un diseño estrictamente cronológico y
 libre de fugas — ver [`docs/leakage_free_pipeline.md`](docs/leakage_free_pipeline.md)
 para la derivación de 7 fases y el checklist anti-fugas.
 
+> **¿Vas a instalar o probar el proyecto?** Sigue el
+> [runbook paso a paso](docs/runbook_despliegue_paso_a_paso.md): dice qué correr, qué
+> elegir y cómo saber que cada paso salió bien.
+
 ## Requisitos e instalación
 
 - **Python 3.12+** (esta máquina corre 3.13 sin problemas).
@@ -697,6 +701,8 @@ raíz del proyecto.
 
 ## Documentación
 
+- [`docs/runbook_despliegue_paso_a_paso.md`](docs/runbook_despliegue_paso_a_paso.md) — **empieza aquí si vas a instalar o probar**:
+  once pasos, de una máquina vacía al paquete de evidencia, con qué elegir y cómo saber que salió bien.
 - [`docs/documentation.html`](docs/documentation.html) — toda la documentación
   consolidada en una página offline navegable. Regenerar con
   `python docs/build_docs.py` tras editar cualquier `.md`; **nunca editarla a

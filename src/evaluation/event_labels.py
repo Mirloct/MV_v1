@@ -176,7 +176,7 @@ class EventLabels:
 # Locating and reading the file                                               #
 # --------------------------------------------------------------------------- #
 def find_labels_file(path: Optional[str], default_dir: Optional[str] = None) -> Optional[str]:
-    """Resolve the labels file: an explicit file, else the best CSV/parquet in a
+    """Resolve the labels file: an explicit file, else the best CSV/parquet/xlsx in a
     directory (``current/reviewed_labels.*`` first, then the newest). ``None``
     when nothing is there -- the caller falls back to the unsupervised run."""
     for candidate in (path, default_dir):
@@ -196,16 +196,38 @@ def find_labels_file(path: Optional[str], default_dir: Optional[str] = None) -> 
 def _best_in_directory(directory: str) -> Optional[str]:
     for sub in ("current", ""):
         for name in _LABEL_FILE_NAMES:
-            for ext in (".csv", ".parquet"):
+            for ext in _LABEL_SUFFIXES:
                 p = os.path.join(directory, sub, os.path.splitext(name)[0] + ext)
                 if os.path.isfile(p):
                     return os.path.abspath(p)
-    files = [
+    files = _label_files_under(directory)
+    return os.path.abspath(max(files, key=os.path.getmtime)) if files else None
+
+
+def _label_files_under(directory: str) -> list:
+    """Candidate label files below ``directory``; Excel lock files (``~$``) and
+    quarantine/fixture/schema folders are not labels."""
+    return [
         os.path.join(root, f) for root, _d, names in os.walk(directory) for f in names
-        if f.lower().endswith((".csv", ".parquet"))
+        if f.lower().endswith(_LABEL_SUFFIXES) and not f.startswith("~$")
         and not any(part in ("quarantine", "fixtures", "schema") for part in root.split(os.sep))
     ]
-    return os.path.abspath(max(files, key=os.path.getmtime)) if files else None
+
+
+_EXCEL_SUFFIXES = (".xlsx", ".xlsm")
+_LABEL_SUFFIXES = (".csv", ".parquet") + _EXCEL_SUFFIXES
+
+
+def _csv_separator(path: str) -> str:
+    """``;`` when the header row is split by semicolons and has no comma.
+
+    Excel in a Spanish (or other comma-decimal) locale saves "CSV" with ``;``;
+    read with ``,`` the whole row becomes one column and the contract check
+    reports the key columns as missing.
+    """
+    with open(path, encoding="utf-8-sig", errors="replace") as fh:
+        header = fh.readline()
+    return ";" if ";" in header and "," not in header else ","
 
 
 def _read_table(path: str) -> pd.DataFrame:
@@ -216,10 +238,15 @@ def _read_table(path: str) -> pd.DataFrame:
             raise EventLabelsEmptyError(f"El archivo {os.path.basename(path)!r} está vacío (0 bytes).")
         if path.lower().endswith((".parquet", ".pq")):
             frame = pd.read_parquet(path).astype(object)
+        elif path.lower().endswith(_EXCEL_SUFFIXES):
+            # The audit worksheet is usually filled in Excel; saved as a workbook
+            # it used to fail here as undecodable CSV.
+            frame = pd.read_excel(path, dtype=str)
         else:
             # Everything as text first: keeps leading zeros in ids and lets the target
             # and period be validated explicitly instead of silently coerced by pandas.
-            frame = pd.read_csv(path, dtype=str, keep_default_na=True, encoding="utf-8-sig")
+            frame = pd.read_csv(path, dtype=str, keep_default_na=True, encoding="utf-8-sig",
+                                sep=_csv_separator(path))
     except EventLabelsError:
         raise
     except pd.errors.EmptyDataError as exc:

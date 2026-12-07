@@ -11,6 +11,16 @@ the later one says so, but earlier numbers are not deleted.
 
 ---
 
+## 2026-12-07 — Input drift report between runs
+
+* **Question (Pablo):** can consecutive retrains make the model forget, and what are the best practices?
+  Every run refits from scratch, so weights are not overwritten; the reference (train median and scale,
+  forest density) moves. Phase 8f stores train quantiles per variable and reports PSI and a KS-like distance
+  against the previous run (`reports/drift_report.md`). Diagnostic only.
+* **Not built, with reason:** rehearsal of confirmed cases in the train block (it would teach unsupervised
+  detectors that anomalies are normal) and feedback-driven queue reordering (changes what analysts see).
+  Ledger 16.1, 16.2.
+
 ## 2026-12-07 — Pattern memory and intake of reviewed cases
 
 * **Question (Pablo):** can reviewed cases improve the model when it keeps finding the same pattern, is that

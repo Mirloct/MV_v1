@@ -41,6 +41,7 @@ ALLOWLIST = (
     "reports/detector_comparison.json", "reports/detector_comparison.md",
     "reports/pattern_dominance_*.json", "reports/pattern_dominance_*.md",
     "reports/pattern_memory.json", "reports/pattern_memory.md",
+    "reports/drift_report.json", "reports/drift_report.md",
     "reports/anomaly_report.md", "reports/model_documentation.md", "reports/model_card.md",
     "reports/datasheet.md", "reports/datasheet.json",
     "reports/**/label_gate*.json", "reports/**/label_gate*.md",

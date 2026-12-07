@@ -419,6 +419,8 @@ reentrenan nada; el registro sí funciona desde el primer patrón.
 **Sale bien si** `artifacts/reports/pattern_memory.md` lista el patrón con veredicto `held`.
 Si dice `leaking`, las entidades que quedaron bajo el corte están en `pattern_memory_leaks.csv`:
 decide una persona qué hacer (ver `docs/pattern_memory.md`).
+Mira también `drift_report.md`: si las variables del patrón salen `shifted`, la ventana de
+entrenamiento se movió y esa es la causa probable (fase 8f; compara con la corrida anterior).
 
 ---
 

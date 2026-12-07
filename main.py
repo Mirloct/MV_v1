@@ -233,6 +233,10 @@ class PipelineConfig:
     # "infer from name hints"; an ambiguous inference stops the run and names both.
     time_column: str = ""
     entity_column: str = ""
+    # Identity-document type column (`data.document_type_column`). Empty = not
+    # declared. When set, the column is read as text codes (never a number) and
+    # checked against the codebook in src/data/document_type.py.
+    document_type_column: str = ""
     # Headline deliverable: everyone at or above this percentile of the OOT
     # score distribution, each row graded p90/p95/p99 so the queue can be
     # triaged. A percentile rather than a fixed headcount because the cut then
@@ -669,6 +673,37 @@ def _validate_segment_column(config: "PipelineConfig", df, logger) -> None:
     logger.warning("%s La sección 8 por segmento quedará NOT_APPLICABLE.", msg)
 
 
+def _apply_document_type(config: "PipelineConfig", df, schema, logger) -> Optional[dict]:
+    """Read the declared document-type column as text codes and report its groups.
+
+    A declared column missing from the panel stops the run (like the segment
+    column): a silent no-op would let the codes reach the model as numbers in a
+    later panel. Codes outside the codebook are a warning plus a health check.
+    """
+    name = (config.document_type_column or "").strip()
+    if not name:
+        return None
+    if name not in df.columns:
+        raise ValueError(f"data.document_type_column {name!r} no existe en el panel. "
+                         f"Columnas disponibles: {', '.join(map(str, df.columns))}.")
+    from src.data.document_type import normalise_document_type, summarise_document_types
+
+    df[name] = normalise_document_type(df[name])
+    summary = summarise_document_types(df, name, schema.entity_col).as_dict()
+    observability.check(
+        name="data.document_type_codes_known", category="data",
+        definition="Every value of the document-type column is a code of the approved codebook "
+                   "(1-6 documents, 7/L fictitious IDs, a/b guardian or representative IDs).",
+        expected="no unknown codes", severity="warning", passed=not summary["unknown_codes"],
+        observed=summary, evidence="src/data/document_type.py (codebook)",
+    )
+    logger.info("Tipo de documento (%s): filas por grupo %s; entidades por grupo %s.",
+                name, summary["rows_by_group"], summary["entities_by_group"])
+    if summary["unknown_codes"]:
+        logger.warning("Tipo de documento: códigos fuera del diccionario %s.", summary["unknown_codes"])
+    return summary
+
+
 def _resolve_identification_columns(config: "PipelineConfig", df, logger, *, synthetic: bool = False) -> tuple:
     """The columns no modelling phase may see: ``identification_columns`` plus every
     field in ``analyst_identity_columns`` (folded in automatically -- an identity
@@ -1007,7 +1042,8 @@ def _error_taxonomy_phase(config, models: dict, df, keys, schema, oot_mask, run_
 
     try:
         return run_taxonomy(models, df, keys, schema, oot_mask, run_id=run_id,
-                            segment_col=config.diagnostic_segment_column, out_dir=REPORTS_DIR, logger=logger)
+                            segment_col=config.diagnostic_segment_column, out_dir=REPORTS_DIR, logger=logger,
+                            document_col=config.document_type_column)
     except Exception as exc:  # evidence, not load-bearing
         logger.warning("Error taxonomy failed (%s); the queue is unaffected.", exc)
         return None
@@ -1656,6 +1692,7 @@ def run_pipeline(config: PipelineConfig) -> dict:
         # models -- this removes them, so nothing downstream ever sees them.
         # The helper logs rows before / dropped / after to execution.log.
         _validate_segment_column(config, df, logger)
+        _apply_document_type(config, df, schema, logger)
         df, zero_filter_stats = drop_exact_zero_rows(
             df, schema, logger, cutoff=config.exact_zero_row_cutoff,
         )

@@ -17,7 +17,11 @@ OOT population on label-free characteristics:
                        classic source of false alarms in panel detectors;
 * ``missing``       -- share of missing raw fields on that row
                        (``0``, ``(0, 20%]``, ``>20%``);
-* ``segment``       -- the §8 segment column, when the panel has it.
+* ``segment``       -- the §8 segment column, when the panel has it;
+* ``document``      -- identity-document group of the holder
+                       (``src/data/document_type.py``: own ID, tax ID,
+                       fictitious ID 7/L, guardian or representative ID a/b),
+                       when ``data.document_type_column`` is declared.
 
 Without labels the table is descriptive: ``lift_queue`` = share of the queue
 in a category / share of the population, so a category the queue
@@ -64,6 +68,7 @@ class TaxonomyInputs:
     missing_share: np.ndarray
     driver: Optional[np.ndarray] = None
     segment: Optional[np.ndarray] = None
+    document: Optional[np.ndarray] = None
 
 
 def _history_bucket(h: float) -> str:
@@ -88,6 +93,10 @@ def entity_view(inputs: TaxonomyInputs) -> pd.DataFrame:
         frame["driver"] = inputs.driver.astype(str)
     if inputs.segment is not None:
         frame["segment"] = pd.Series(inputs.segment).astype("string").fillna("(vacío)").to_numpy()
+    if inputs.document is not None:
+        from src.data.document_type import document_group
+
+        frame["document"] = document_group(pd.Series(inputs.document)).to_numpy()
     top = frame.sort_values("score", ascending=False, kind="stable").drop_duplicates("entity")
     return top.set_index("entity")
 
@@ -102,7 +111,7 @@ def taxonomy_table(view: pd.DataFrame, queue_ids, audit_ids, inclusion_probabili
     """Long table: one row per (dimension, category). See the module docstring for the columns."""
     queue_ids = [str(i) for i in queue_ids]
     audit_ids = [str(i) for i in audit_ids]
-    dims = [d for d in ("driver", "history", "missing", "segment") if d in view.columns]
+    dims = [d for d in ("driver", "history", "missing", "segment", "document") if d in view.columns]
     rows = []
     for dim in dims:
         pop, q, a = view[dim].value_counts(), _group_counts(view, dim, queue_ids), _group_counts(view, dim, audit_ids)
@@ -134,7 +143,8 @@ def _labelled(view, dim, cat, queue_ids, audit_ids, inclusion_probability, label
 
 
 _DIM_LABELS = {"driver": "Detector que dirige la fila", "history": "Periodos de historia",
-               "missing": "Campos vacíos en la fila", "segment": "Segmento"}
+               "missing": "Campos vacíos en la fila", "segment": "Segmento",
+               "document": "Tipo de documento del titular"}
 
 
 def render_taxonomy_markdown(table: pd.DataFrame, *, k: int, n_audit: int, inclusion_probability: float,
@@ -202,18 +212,20 @@ def _optional_column(df: pd.DataFrame, name: str):
 
 
 def pipeline_inputs(models: dict, df: pd.DataFrame, keys: pd.DataFrame, schema, oot_mask,
-                    segment_col: str = "") -> tuple:
+                    segment_col: str = "", document_col: str = "") -> tuple:
     """``(shipped model name, TaxonomyInputs)`` for the OOT block of a pipeline run."""
     shipped = "fusion" if "fusion" in models else "vae"
     m = np.asarray(oot_mask, dtype=bool)
     driver = models["fusion"][0].driver()[m] if shipped == "fusion" else None
     segment = _optional_column(df, segment_col)
+    document = _optional_column(df, document_col)
     period = keys[schema.time_col].to_numpy() if schema.time_col in keys.columns else np.zeros(len(keys))
     return shipped, TaxonomyInputs(
         entity=keys[schema.entity_col].astype(str).to_numpy()[m], period=period[m],
         score=np.asarray(models[shipped][1], dtype=float)[m], history=_entity_history(keys, schema)[m],
         missing_share=_row_missing_share(df, schema)[m], driver=driver,
-        segment=None if segment is None else segment[m])
+        segment=None if segment is None else segment[m],
+        document=None if document is None else document[m])
 
 
 def period_label(period) -> str:
@@ -240,11 +252,11 @@ def _audit_draw(view: pd.DataFrame, queue_ids, run_id: str, shipped: str, period
 
 
 def run_taxonomy(models: dict, df: pd.DataFrame, keys: pd.DataFrame, schema, oot_mask, *, run_id: str,
-                 segment_col: str, out_dir: str, logger=None) -> Optional[dict]:
+                 segment_col: str, out_dir: str, logger=None, document_col: str = "") -> Optional[dict]:
     """Queue at the P95 entity cut, the run's audit draw below it, and the written table."""
     if not np.any(oot_mask) or not schema.entity_col:
         return None
-    shipped, inputs = pipeline_inputs(models, df, keys, schema, oot_mask, segment_col)
+    shipped, inputs = pipeline_inputs(models, df, keys, schema, oot_mask, segment_col, document_col)
     view = entity_view(inputs)
     k = int(np.ceil(len(view) * QUEUE_SHARE))
     queue_ids = list(view.sort_values("score", ascending=False, kind="stable").index[:k])

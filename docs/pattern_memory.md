@@ -66,6 +66,24 @@ An edited, removed or reordered line fails verification (`python tools/pattern_m
 only: it holds no entity identifier, so it can be shared. Back it up like any decision log
 (`modeling_decisions.jsonl` is the sibling).
 
+## Input drift (Phase 8f)
+
+Every run stores 21 quantiles per numeric variable of its train block (`artifacts/drift_history.jsonl`; no rows,
+no ids) and measures its own train block against the previous run's: PSI over the previous deciles (0.10
+moderate, 0.25 shifted, Siddiqi 2006) and a KS-like distance. Output: `reports/drift_report.md`. Read it next to
+`pattern_memory.md`: a pattern that leaks while its variables are `shifted` points at the window, not the
+detector. Diagnostic only; it is not a gate. Limit: on discrete or mostly-constant variables (counts) the KS-like
+distance is inflated by tied quantiles (a smoke run showed 0.72 next to PSI 0.08), so read PSI first.
+
+## Why rehearsal is not built
+
+In supervised continual learning, rehearsal replays old labelled examples so a new fit keeps them. Here the
+detectors are unsupervised and trained on the bulk of the data as "normal". Putting confirmed anomalies back
+into the train block would teach the forest and the VAE that they are normal, which is the opposite of the goal.
+The right replay for this design is a check, not training data: the register's signatures every run, and once
+enough episodes exist, a golden set of confirmed entities that each retrain must still queue (not built; needs
+reviewed episodes first).
+
 ## What it cannot do
 
 * It does not retrain anything and does not change a score, the queue or a default. Below 30 mature

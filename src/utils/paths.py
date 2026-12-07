@@ -48,6 +48,7 @@ __all__ = [
     "SYNTHETIC_MARKER_SUFFIX",
     "synthetic_marker_for",
     "PATTERN_REGISTRY_PATH",
+    "DRIFT_HISTORY_PATH",
     "PATTERN_HISTORY_PATH",
     "panel_fingerprint",
     "DEV_SEGMENT",
@@ -101,6 +102,7 @@ MODELING_DECISIONS_MD = os.path.join(DEFAULT_ARTIFACTS_DIR, "modeling_decisions.
 #: decisions, so a second pass and every later run read and extend the same memory. Signatures only:
 #: variable names and thresholds, never an entity identifier.
 PATTERN_REGISTRY_PATH = os.path.join(DEFAULT_ARTIFACTS_DIR, "pattern_registry.jsonl")
+DRIFT_HISTORY_PATH = os.path.join(DEFAULT_ARTIFACTS_DIR, "drift_history.jsonl")
 PATTERN_HISTORY_PATH = os.path.join(DEFAULT_ARTIFACTS_DIR, "pattern_memory_history.jsonl")
 LOGS_DIR = os.path.join(ARTIFACTS_DIR, "logs")
 MODELS_DIR = os.path.join(ARTIFACTS_DIR, "models")

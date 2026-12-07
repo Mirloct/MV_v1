@@ -3073,6 +3073,13 @@ def run_pipeline(config: PipelineConfig) -> dict:
         _pattern_memory_phase(config, df, schema, keys, models,
                               {"train": train_mask, "oot": oot_mask}, pattern_dominance, ctx.run_id, logger)
 
+    # -- Phase 8f: input drift against the previous run (diagnostic) -------- #
+    with log_phase("Phase 8f: input drift"):
+        from src.evaluation.drift_monitor import drift_phase
+        from src.evaluation.pattern_dominance import _numeric_columns
+
+        drift_phase(df, _numeric_columns(df, schema), train_mask, ctx.run_id, REPORTS_DIR, logger)
+
     # -- Phase 8c: reviewed event labels, gate 4.5, challengers ------------- #
     # data.csv carries no target; a separate reviewed-labels CSV is read HERE,
     # after both detectors are fitted and scored, so labels can never touch

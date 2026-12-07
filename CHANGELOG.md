@@ -82,6 +82,15 @@ the later one says so, but earlier numbers are not deleted.
   manifest SHA-256; the triaged dashboard shows "Estabilidad" per case and in the profile
   ("No medida" when absent, mismatched or fusion-only). The package itself is unchanged.
 
+## 2026-12-07 — Status rows brought in line with the evidence (round-2 re-score)
+
+* STAT-006 marked fixed in `docs/statistical_audit_2026-11-30.md` and the issue wiki: the
+  forest reads `iforest_numeric_view: untransformed`, confirmed on seeds 201–220 (ledger 9.7).
+  Seeds 201–220 marked spent in the registry. The stale "handed to ML engineering" STAT-013
+  row is removed; the fixed row stays.
+* Ledger U.1 closed: Pablo merged PR #7 on 2026-11-30, which is his acceptance. The proof
+  now reads who merged it instead of looking for an APPROVED review he never needed to file.
+
 ## 2026-12-01 — Real-data re-check in the runbook; next steps printed by the packet tool
 
 * **Runbook.** `docs/execution_ml_agents_copilot.md` gains section 6: when to run the

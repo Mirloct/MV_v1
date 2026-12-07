@@ -312,9 +312,40 @@ Research behind these fixes is in [score_fusion.md](../score_fusion.md)
   changes.
 - **Root cause:** The test bed does not contain the failure mode being fixed,
   so the benchmark cannot confirm or refute the fix.
-- **Fix:** The fix is justified by unit tests, not by the benchmark, and
-  `docs/panel_features.md` states that limit. Open: add flat-history spikes to
-  the generator.
-- **Proof:** `tests/test_panel_contrast_features.py::test_robust_own_z_sees_a_spike_after_a_flat_history_that_classic_hides`
-- **Replay:** `python tools/score_fusion_benchmark.py --seeds 20 --seed-start 401`
+- **Fix:** First justified by unit tests only. Closed 2026-12-07: the
+  generator now has optional history shapes (flat-history spikes, early jumps,
+  late entrants), off by default. Pre-registered F6 on seeds 801–820 confirmed
+  all three predictions: flat-spike AUC 0.62 → 0.99, early-jump AUC
+  0.96 → 0.74 (abstains at 2 prior values, by design), and short-history false
+  alarms 0.44 → 0.19 (all Holm p<0.001).
+- **Proof:** `tests/test_panel_contrast_features.py::test_robust_own_z_sees_a_spike_after_a_flat_history_that_classic_hides`,
+  `tests/test_history_shapes.py::test_flat_spike_has_a_constant_history_then_one_moderate_oot_jump`
+- **Replay:** `python tools/anomaly_coverage_benchmark.py --seed-start 801 --seeds 20 --no-vae --shapes`
 - **Recurrence:** P-13
+
+## FUS-018 Panel-feature forests read "no history" as "perfectly normal"
+
+- **Context:** Round 2, seeds 801–820 with late entrants planted (not a
+  pre-registered hypothesis; seen while reading F6/F7).
+- **Symptom:** Every forest with panel features ranks early jumps *below*
+  clean entities (entity AUC 0.21) and almost never queues a clean
+  short-history entity (`fpr5_short` 0.001–0.002 against a nominal 0.05). The
+  forest without panel features does not (early-jump AUC 0.59).
+- **Diagnostics:** Per-type AUC and short-history false-alarm rate per arm
+  (`tools/anomaly_coverage_benchmark.py --shapes`). The rows involved have 1–3
+  prior periods, so most lag/diff/ratio/own_z columns hold the neutral fill.
+- **Root cause:** The neutral fill (0 for diffs and z, 1 for ratios) is the
+  most typical value of those columns, so a row with no history sits in the
+  densest part of the space and takes long isolation paths. "Unknown" becomes
+  "normal".
+- **Fix:** Open. Candidate: a per-row missing-history indicator, or a
+  history-depth column, so the forest can separate "no history" from "no
+  change". To be pre-registered and tested on fresh seeds before any change.
+  Meanwhile the own-history member and its lane cover the first months
+  (abstaining below 3 prior values) and the docs state the gap.
+- **Proof:** `tests/test_history_shapes.py::test_early_jump_comes_at_the_3rd_or_4th_observed_month_of_a_late_entrant`,
+  `tests/test_history_shapes.py::test_short_history_false_alarm_rate_is_the_share_above_the_clean_95th_percentile`
+- **Replay:** `python tools/anomaly_coverage_benchmark.py --seed-start 801 --seeds 20 --no-vae --shapes`
+  (rows `if_panel_ctx`, `if_panel_classic`; columns `auc_early_jump`, `fpr5_short`).
+- **Recurrence:** P-18
+

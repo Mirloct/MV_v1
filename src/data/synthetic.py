@@ -40,6 +40,26 @@ definitions are load-bearing for evaluation:
     fraud). The signal is the synchronisation and near-identity, not the
     per-row value.
 
+Optional history shapes (off by default; :func:`_inject_history_shapes`)
+-----------------------------------------------------------------------
+Added 2026-12-07 so the R-10 change to ``own_z`` (robust median/MAD, at least
+3 prior periods, scale floor) can be confirmed or refuted: the four types above
+never plant the two cases it changes. All three use their own random stream,
+so with the fractions at 0 the panel is byte-identical to before.
+
+``flat_spike``
+    An entity whose ``account_balance`` is exactly constant over every period
+    before one OOT month, where it moves to 1.8-2.5x that level. Ordinary for
+    the population; a mean/std z is 0 here (zero prior std), a floored robust z
+    is large.
+``early_jump``
+    A late entrant (first observed a few months before the end) whose balance
+    moves to 4-6x (or 1/6-1/4 of) the median of its prior months at its 3rd or
+    4th observed month (2 or 3 prior values), inside the OOT block.
+late entrants (no label)
+    Clean entities first observed in one of the last few months, so OOT holds
+    rows with 1-3 prior values. They measure false alarms on short histories.
+
 Reproducibility
 ---------------
 Output is a pure function of ``(n_individuals, n_periods, seed)`` and the
@@ -943,6 +963,76 @@ def _inject_anomalies(
     return ground_truth
 
 
+#: Last periods that count as OOT for the history shapes (the benchmarks' split).
+_SHAPE_OOT_PERIODS = 3
+
+
+def _plant_flat_spike(rows, bal, pidx, labels, rng, first_oot: int, n_periods: int) -> None:
+    """Constant balance before one OOT month, then 1.8-2.5x that level (in place)."""
+    level = float(np.nanmedian(bal[rows])) if np.isfinite(bal[rows]).any() else 1000.0
+    spike_p = int(rng.integers(first_oot, n_periods))
+    bal[rows] = level
+    hit = rows[pidx[rows] == spike_p]
+    bal[hit] = level * rng.uniform(1.8, 2.5)
+    labels[hit] = "flat_spike"
+
+
+def _plant_early_jump(rows, bal, pidx, labels, keep, rng, first_oot: int, n_periods: int) -> None:
+    """Late entry so an OOT month is the 3rd or 4th observed; that month moves 4-6x (in place)."""
+    k = int(rng.integers(3, 5))
+    jump_p = int(rng.integers(first_oot, n_periods))
+    entry = jump_p - (k - 1)
+    keep[rows[pidx[rows] < entry]] = False
+    hit = rows[pidx[rows] == jump_p]
+    prior = bal[rows[(pidx[rows] >= entry) & (pidx[rows] < jump_p)]]
+    level = float(np.nanmedian(prior)) if np.isfinite(prior).any() else float(np.nanmedian(bal[rows]))
+    factor = rng.uniform(4.0, 6.0)
+    bal[hit] = level * (factor if rng.random() < 0.5 else 1.0 / factor)
+    labels[hit] = "early_jump"
+
+
+def _inject_history_shapes(df: pd.DataFrame, ground_truth: pd.DataFrame, seed: int, n_periods: int,
+                           logger: logging.Logger, frac_flat_spike: float = 0.0,
+                           frac_early_jump: float = 0.0, frac_late_entry: float = 0.0) -> tuple:
+    """Plant flat-history spikes and early jumps, and make some clean entities late entrants.
+
+    Fractions are of entities. Only entities with no planted row are used, each at most once.
+    Returns ``(df, ground_truth, counts)``; rows before a late entrant's entry are dropped from both.
+    """
+    counts = {"flat_spike": 0, "early_jump": 0, "late_entry_clean": 0}
+    if max(frac_flat_spike, frac_early_jump, frac_late_entry) <= 0 or n_periods < 6:
+        return df, ground_truth, counts
+    rng = np.random.default_rng([int(seed), 7_2026])        # own stream: default output unchanged
+    ents = df["entity_id"].to_numpy()
+    order = {p: i for i, p in enumerate(sorted(pd.DatetimeIndex(df["period"]).unique()))}
+    pidx = np.array([order[p] for p in pd.DatetimeIndex(df["period"])])
+    dirty = set(ents[ground_truth["is_anomaly"].to_numpy(dtype=bool)])
+    pool = rng.permutation(np.array(sorted(set(ents) - dirty), dtype=object))
+    n_ent = len(set(ents))
+    sizes = [int(round(f * n_ent)) for f in (frac_flat_spike, frac_early_jump, frac_late_entry)]
+    flat, jump, late = np.split(pool[:sum(sizes)], np.cumsum(sizes)[:2])
+    first_oot = n_periods - _SHAPE_OOT_PERIODS
+    labels = ground_truth["anomaly_type"].to_numpy(dtype=object).copy()
+    keep = np.ones(len(df), dtype=bool)
+    bal = df["account_balance"].to_numpy(dtype="float64", copy=True)
+
+    for e in flat:
+        _plant_flat_spike(np.flatnonzero(ents == e), bal, pidx, labels, rng, first_oot, n_periods)
+    for e in jump:
+        _plant_early_jump(np.flatnonzero(ents == e), bal, pidx, labels, keep, rng, first_oot, n_periods)
+    for e in late:
+        rows = np.flatnonzero(ents == e)
+        entry = int(rng.integers(first_oot - 2, n_periods - 1))
+        keep[rows[pidx[rows] < entry]] = False
+
+    df["account_balance"] = bal
+    ground_truth = ground_truth.assign(anomaly_type=labels, is_anomaly=labels != "none")
+    counts = {"flat_spike": int((labels == "flat_spike").sum()), "early_jump": int((labels == "early_jump").sum()),
+              "late_entry_clean": len(late)}
+    logger.info("History shapes: %s; %d rows dropped before late entries.", counts, int((~keep).sum()))
+    return (df.loc[keep].reset_index(drop=True), ground_truth.loc[keep].reset_index(drop=True), counts)
+
+
 def _write_ground_truth(gt_df: pd.DataFrame, ground_truth_path: str, logger: logging.Logger) -> str:
     """Write the ground truth and return the path actually written.
 
@@ -1014,6 +1104,9 @@ def generate_synthetic_panel(
     frac_local: float = _FRAC_LOCAL_DEFAULT,
     frac_contextual: float = _FRAC_CONTEXTUAL_DEFAULT,
     frac_collective: float = _FRAC_COLLECTIVE_DEFAULT,
+    frac_flat_spike: float = 0.0,
+    frac_early_jump: float = 0.0,
+    frac_late_entry: float = 0.0,
 ) -> PanelGenerationResult:
     """Generate a synthetic monthly banking panel and write it to disk.
 
@@ -1098,6 +1191,9 @@ def generate_synthetic_panel(
             synchronised groups of 20-50 entities; the number of groups is
             derived from `frac_collective` so the type stays measurable at
             any panel size.
+        frac_flat_spike, frac_early_jump, frac_late_entry: Fractions of
+            entities for the optional history shapes (default 0: off, panel
+            unchanged). See "Optional history shapes" in the module docstring.
 
     Returns:
         A `PanelGenerationResult` with the real `out_path` and
@@ -1136,6 +1232,12 @@ def generate_synthetic_panel(
                 frac_contextual=frac_contextual, frac_collective=frac_collective,
             )
         anomaly_counts = dict(ground_truth.attrs.get("_anomaly_counts", {}))
+        with log_phase("history shapes (optional)", logger):
+            df, ground_truth, shape_counts = _inject_history_shapes(
+                df, ground_truth, seed, n_periods, logger, frac_flat_spike=frac_flat_spike,
+                frac_early_jump=frac_early_jump, frac_late_entry=frac_late_entry)
+        if any(shape_counts.values()):
+            anomaly_counts.update(shape_counts)
 
         # Injection rewrote account_balance / monthly_transactions_amount /
         # withdrawal_amount, so every column derived from them is now stale.

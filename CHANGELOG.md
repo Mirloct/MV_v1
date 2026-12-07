@@ -29,6 +29,7 @@ the later one says so, but earlier numbers are not deleted.
   H1 not supported; no default change. Runs on CPU took ~60 min (panel) and ~75 min
   (public).
 * **Ledger** 14.1–14.4 (14.4, OutFormer, open). Seed registry row 701–720.
+
 ## 2026-12-07 — Identity-document type codebook
 
 * **Codebook.** Pablo gave the meaning of the document-type codes (2026-12-05):

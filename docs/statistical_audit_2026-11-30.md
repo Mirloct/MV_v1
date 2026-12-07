@@ -63,6 +63,8 @@ same family-wise error and is never less powerful.
 | 301–310 | Second-pass route benchmark rerun | spent |
 | 401–420 | Gap review: panel contrast arms (classic / robust own_z, month residual), kNN, LOF; read once (docs/panel_features.md) | spent |
 | 501–520 | Gap review, pre-registered: own-history detector (`own_z_max`, `fusion_if_panel_ownz`) vs `if_panel_robust` on local and all-types recall, Holm (docs/panel_features.md) | spent |
+| 901–905 | Gap follow-up (2026-12-07): development of the own-history scale/context and the coverage benchmark; chose `log` + `period` (docs/panel_features.md) | spent |
+| 601–620 | Gap follow-up (2026-12-07), pre-registered families F1–F4 of docs/panel_features.md (own history in fusion, scale/context, kNN/LOF on the panel view, peer residual) | reserved, read once |
 
 ## 3. Results on 20 fresh seeds (101–120)
 

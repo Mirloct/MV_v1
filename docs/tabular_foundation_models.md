@@ -49,8 +49,14 @@ on train + validation and scored on test (public) or OOT (panel) only.
 
 Seeds 701–720 (registry in `docs/statistical_audit_2026-11-30.md`).
 
-* **Public, seeds 701–710**, the eleven ADBench Classical sets of the 2026-11-30 run.
-  Unit = dataset (metric averaged over its 10 seeds), n = 11. Primary metric: PR-AUC.
+* **Public, seeds 701–705**, the eleven ADBench Classical sets of the 2026-11-30 run.
+  Unit = dataset (metric averaged over its 5 seeds), n = 11. Primary metric: PR-AUC.
+  Scored test rows capped at 4,000 per dataset and seed by a stratified draw
+  (prevalence kept); this touches only fraud and shuttle (8,000 test rows each).
+  *Amendment, 2026-12-07 15:03 UTC, before any public result was read:* the
+  first registration said seeds 701–710 with no cap; the first fraud seed had
+  not finished after 12 CPU-minutes, so ten uncapped seeds would not fit the
+  session. Seeds 706–710 stay unread, in reserve.
 * **Panel, seeds 711–720**, synthetic panel, 2,000 entities, chronological split
   (2 validation, 3 test, 3 OOT periods). Unit = seed, n = 10. Primary metric:
   entity recall of all planted types in the OOT P95 queue.

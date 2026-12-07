@@ -28,11 +28,11 @@ Wilcoxon tests, Wilcoxon p Holm-adjusted over the whole family
 (challengers x 4 references) per metric. Chance levels are reported beside the
 metrics (PR-AUC baseline = prevalence; random-queue recall = queue share).
 
-Seeds (registry in docs/statistical_audit_2026-11-30.md): 701-710 public,
+Seeds (registry in docs/statistical_audit_2026-11-30.md): 701-705 public (706-710 kept in reserve),
 711-720 panel, pre-registered for this comparison only.
 
-    python tools/foundation_model_benchmark.py public --data-dir DIR \
-        --seed-start 701 --seeds 10 --tabpfn-model-path PATH/tabpfn-v2-regressor.ckpt
+    python tools/foundation_model_benchmark.py public --data-dir DIR --seed-start 701 \
+        --seeds 5 --max-test-rows 4000 --tabpfn-model-path PATH/tabpfn-v2-regressor.ckpt
     python tools/foundation_model_benchmark.py panel --seed-start 711 --seeds 10 \
         --tabpfn-model-path PATH/tabpfn-v2-regressor.ckpt
 
@@ -121,6 +121,7 @@ def _public_one(path: str, seed: int, factories: dict, opts: argparse.Namespace)
     data = np.load(path, allow_pickle=False)
     X, y = np.asarray(data["X"], dtype=float), np.asarray(data["y"]).astype(int)
     train, val, test = _split(y, seed, len(y))
+    test = cap_rows(test, y, opts.max_test_rows, seed)
     Z = np.nan_to_num(StandardScaler().fit(X[train]).transform(X))
     fit = np.concatenate([train, val])
     t0 = time.perf_counter()
@@ -130,6 +131,16 @@ def _public_one(path: str, seed: int, factories: dict, opts: argparse.Namespace)
             "n_features": int(X.shape[1]), "prevalence": float(y[test].mean()),
             "seconds": round(time.perf_counter() - t0, 1),
             "arms": {name: _metrics(y[test], s) for name, s in arms.items()}}
+
+
+def cap_rows(idx: np.ndarray, y: np.ndarray, cap: Optional[int], seed: int) -> np.ndarray:
+    """Stratified subsample of ``idx`` to ``cap`` rows (prevalence kept); ``None`` keeps all."""
+    if cap is None or len(idx) <= cap:
+        return idx
+    from sklearn.model_selection import train_test_split
+
+    kept, _ = train_test_split(idx, train_size=cap, stratify=y[idx], random_state=seed)
+    return np.sort(kept)
 
 
 def per_dataset(runs: list, metrics=PUBLIC_METRICS) -> dict:
@@ -248,6 +259,8 @@ def _parser() -> argparse.ArgumentParser:
     ap.add_argument("--allow-noncommercial-weights", action="store_true")
     ap.add_argument("--max-context", type=int, default=1000)
     ap.add_argument("--max-targets", type=int, default=10)
+    ap.add_argument("--max-test-rows", type=int, default=None,
+                    help="public: stratified cap on scored test rows per dataset and seed (CPU budget)")
     ap.add_argument("--require-challenger", action="store_true",
                     help="exit 2 instead of running the classical arms alone when no challenger is ready")
     ap.add_argument("--out", default="docs/validation/2026-12-07_foundation_models")

@@ -66,6 +66,33 @@ An edited, removed or reordered line fails verification (`python tools/pattern_m
 only: it holds no entity identifier, so it can be shared. Back it up like any decision log
 (`modeling_decisions.jsonl` is the sibling).
 
+## Decision: the pattern lane is on by default (2026-12-07)
+
+**Decision (project owner, Pablo):** a confirmed pattern should not be able to slip below the cut after a
+retrain, so the remedy is on by default: `fusion.pattern_lane_share = 0.1` (CLI `--pattern-lane-share`, 0 turns it
+off, maximum 0.5). It reserves 10% of the fused P95 queue for entities that match a *confirmed* pattern of the
+register and fell below the cut, ordered by how much of their deviation sits on the signature variables. It is the
+mechanism of the own-history lane (`own_history_lane`), fed by the register instead of a detector.
+
+**Why this does not break "no default switches before the real-data run":** the lane is inert until someone
+registers a confirmed pattern (an empty or all-`benign` register changes no row), it never lifts `watch`,
+`benign` or `retired` patterns, and the owner asked for it explicitly. A damaged register never stops a run: the
+queue stays the fused queue and the log says why.
+
+**Per-run check (AGENTS.md rule 9):** `pattern_memory.md` has a column "Por el carril" with how many of a
+pattern's queued entities got there only through the lane, next to capture. If the lane is carrying most of a
+pattern, the detectors no longer rank it and that needs a person (a second pass, a larger queue, or demoting the
+pattern to `watch`). The planted-anomaly re-check does not measure this lane: its effect depends on the analysts'
+patterns, not on planted ones. Known limit: with `own_history_lane_share > 0` too, the pattern lane takes its
+places from the end of the queue and can displace the other lane's picks.
+
+**Golden set.** Entities analysts confirmed (`reviewed_labels.csv`, `target = 1`, status confirmed) that are in
+this run's out-of-time window: how many the queue holds. Reported in `pattern_memory.md`; the ones it misses are in
+`pattern_memory_leaks.csv` with pattern `golden`.
+
+**Rehearsal stays off, and is not an option.** Replaying confirmed cases inside the train block would teach the
+unsupervised detectors that they are normal (see below). The lane and the golden set are the replay that fits.
+
 ## Input drift (Phase 8f)
 
 Every run stores 21 quantiles per numeric variable of its train block (`artifacts/drift_history.jsonl`; no rows,
@@ -92,9 +119,12 @@ reviewed episodes first).
   excluding a dominant pattern) are decisions for a person with a written reason.
 * The signature is a marginal-deviation rule (same as Phase 8d). A pattern that only shows in the combination
   of variables has no crisp signature, and `register` takes the variables an analyst names, not a guess.
+* The lane promotes entities the signature matches, not entities that are truly the pattern; a loose signature
+  (a smoke run matched 101 entities with a 57-entity queue) fills the lane with ordinary cases. Register a
+  tight signature, and read `n_match` before confirming one.
 * Not yet: the dashboard export does not carry `resultado` or `patron` (ledger 15.5), so the analyst adds
-  them. An active-learning lane that reorders the queue from feedback (Das et al. 2016) is deliberately not
-  built: it would change what analysts see, and the project rule is no default switches before the real-data run.
+  them. The feedback lane (Das et al. 2016) is now the pattern lane above, limited to registered patterns and not a
+  learned reranker.
 
 ## References
 

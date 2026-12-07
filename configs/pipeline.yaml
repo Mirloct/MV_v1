@@ -168,4 +168,10 @@ fusion:
   # Requiere own_history: true. El re-chequeo plantado la compara en cada corrida
   # (decisión own_history_lane). Medido en F5 con 0.25: locales 0.05 -> 0.17, colectivas 0.95 -> 0.88.
   # own_history_lane_share: 0
+  # Carril de patrones (ledger 17.1). ENCENDIDO por defecto (0.1) por decisión del dueño del
+  # proyecto, 2026-12-07: reserva esa fracción de la cola P95 fusionada para entidades que
+  # coinciden con un patrón CONFIRMADO del registro (tools/pattern_memory.py) y quedaron bajo
+  # el corte. No hace nada mientras el registro no tenga un patrón confirmado. 0 = apagado.
+  # Cada corrida informa en pattern_memory.md cuántas entidades entraron solo por el carril.
+  # pattern_lane_share: 0.1
   # Las columnas son features.panel_columns.

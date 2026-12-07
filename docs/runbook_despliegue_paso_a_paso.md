@@ -413,7 +413,13 @@ normal). Estado del patrón: `confirmed` (es real), `benign` (revisado y normal)
 (en observación), `retired` (ya no aplica).
 
 **Qué cambió.** Es nuevo: herramienta `tools/pattern_memory.py` y la fase 8e de `main.py`.
-No cambia ningún score ni la cola. Con menos de 30 episodios maduros las etiquetas no
+Decisión del dueño del proyecto (2026-12-07): el **carril de patrones** viene **encendido** (10 %
+de la cola). Reserva esos lugares para entidades que coinciden con un patrón `confirmed` y quedaron
+bajo el corte. Mientras el registro no tenga un patrón `confirmed`, no cambia nada. Para apagarlo:
+`--pattern-lane-share 0` (o `fusion.pattern_lane_share: 0` en `configs/pipeline.yaml`).
+Ojo: un patrón `confirmed` con firma floja llena el carril con casos normales; revisa `n_match`
+antes de confirmar. `pattern_memory.md` dice cuántas entidades entraron solo por el carril, y
+también cuántos casos confirmados (conjunto de oro) siguen en la cola. Con menos de 30 episodios maduros las etiquetas no
 reentrenan nada; el registro sí funciona desde el primer patrón.
 
 **Sale bien si** `artifacts/reports/pattern_memory.md` lista el patrón con veredicto `held`.

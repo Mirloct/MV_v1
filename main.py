@@ -110,6 +110,11 @@ def _check_ensemble_mode(config: "PipelineConfig") -> None:
     if config.fusion_rule not in FUSION_RULES:
         raise ValueError(f"--fusion-rule {config.fusion_rule!r} is not one of {FUSION_RULES}")
     _check_lane(config)
+    from src.models.fusion import LANE_MAX_SHARE
+
+    if not 0.0 <= float(config.pattern_lane_share) <= LANE_MAX_SHARE:
+        raise ValueError(f"fusion.pattern_lane_share={config.pattern_lane_share!r}: expected a share between 0 "
+                         f"and {LANE_MAX_SHARE} of the P95 queue (0 = off).")
 
 
 def _check_lane(config: "PipelineConfig") -> None:
@@ -292,6 +297,10 @@ class PipelineConfig:
     # Needs fusion_own_history. The planted re-check reports the queue with and
     # without it on every run (decision "own_history_lane").
     own_history_lane_share: float = 0.0
+    # Pattern lane (ledger 17.1), ON by default at 10% by decision of the project owner (2026-12-07): reserve
+    # this share of the fused P95 queue for entities that match a *confirmed* pattern in the register and
+    # fell below the cut. Inert while the register has no confirmed pattern. 0 = off.
+    pattern_lane_share: float = 0.1
     # Standardise the VAE's one-hot input on the train rows when not stacking.
     # Stacking always did this implicitly (build_stacked_matrix rescales every
     # column); measured to be what made the stacked VAE beat the parallel one.
@@ -1064,6 +1073,37 @@ def _apply_own_history_lane(config, models: dict, df, schema, oot_mask, logger) 
     models["fusion"] = (scorer, lifted, params, X_if, names_if)
 
 
+def _apply_pattern_lane(config, models: dict, df, schema, train_mask, oot_mask, logger) -> None:
+    """Ledger 17.1: reserve part of the fused OOT queue for entities carrying a confirmed pattern.
+
+    Same mechanism as the own-history lane (``own_history_lane``), with the lane score taken from the register
+    (``pattern_lane_scores``). Inert without a confirmed pattern; never raises, because a damaged register must
+    not stop a run. Pattern entities the queue already holds consume none of the reserved places.
+    """
+    share = float(getattr(config, "pattern_lane_share", 0.0) or 0.0)
+    if share <= 0 or "fusion" not in models:
+        return
+    try:
+        from src.evaluation.pattern_dominance import _numeric_columns
+        from src.evaluation.pattern_registry import current_patterns, pattern_lane_scores, read_registry
+        from src.models.fusion import own_history_lane
+
+        patterns = current_patterns(read_registry(paths.PATTERN_REGISTRY_PATH))
+        lane = pattern_lane_scores(df, _numeric_columns(df, schema), train_mask, oot_mask, patterns)
+        if not np.any(lane > 0):
+            return
+        scorer, fused, params, X_if, names_if = models["fusion"]
+        entities = df[schema.entity_col].to_numpy()
+        lifted, picked = own_history_lane(fused, lane, entities, np.asarray(oot_mask, dtype=bool), share)
+        params = {**params, "pattern_lane": {"share": share, "n_reserved_entities": int(len(picked)),
+                                             "entities": [str(e) for e in entities[picked]]}}
+        logger.info("[fusion] pattern lane: %d of the OOT P95 queue's places went to confirmed-pattern "
+                    "entities the fusion had left out (share %.2f).", len(picked), share)
+        models["fusion"] = (scorer, lifted, params, X_if, names_if)
+    except Exception as exc:  # noqa: BLE001 - the lane is a queue policy, never a reason to stop the run
+        logger.warning("Pattern lane skipped (%s: %s); the queue is the fused queue.", type(exc).__name__, exc)
+
+
 def _model_card_phase(context: dict, config, run_id: str, synthetic: bool, logger) -> Optional[str]:
     """Write ``model_card.md`` (Mitchell et al. 2019) from this run's evidence; None on failure.
 
@@ -1745,8 +1785,9 @@ def _pattern_memory_phase(config, df, schema, keys, models, masks, pattern_domin
             scores = value[1] if isinstance(value, tuple) else value
             rows, _ = entity_queue(scores, masks["oot"], entities, percentile)
             queued |= {str(e) for e in entities[rows]}
+        lane = ((models.get("fusion") or (None, None, {}))[2] or {}).get("pattern_lane", {}).get("entities", [])
         return pattern_memory_phase(df, _numeric_columns(df, schema), masks, entities, queued,
-                                    pattern_dominance, run_id, REPORTS_DIR, logger)
+                                    pattern_dominance, run_id, REPORTS_DIR, logger, lane_entities=lane)
     except Exception as exc:  # noqa: BLE001 - diagnostic only
         logger.warning("Pattern memory skipped (%s: %s); the run continues.", type(exc).__name__, exc)
         return {"status": "error", "error": f"{type(exc).__name__}: {exc}"}
@@ -2765,6 +2806,7 @@ def run_pipeline(config: PipelineConfig) -> dict:
     models.update(_fusion_entry(config, models, val_mask, logger, oot_mask,
                                 extra_members=_own_history_member(config, df, schema, train_mask, logger)))
     _apply_own_history_lane(config, models, df, schema, oot_mask, logger)
+    _apply_pattern_lane(config, models, df, schema, train_mask, oot_mask, logger)
     # VAE vs ECOD side by side on every run (user's choice, 2026-11-30); never changes the queue.
     comparison_result = _detector_comparison_phase(models, train_mask, val_mask, oot_mask, keys, schema,
                                                    labels, logger)
@@ -3944,6 +3986,10 @@ def build_arg_parser() -> argparse.ArgumentParser:
                              "best entities that the fusion did not queue. 0 = off (default). Needs "
                              "--fusion-own-history. The planted-anomaly re-check reports the queue with "
                              "and without it on every run (docs/panel_features.md, ledger 13.4).")
+    parser.add_argument("--pattern-lane-share", type=float, default=None,
+                        help="Share of the fused P95 queue (0-0.5) reserved for entities that match a "
+                             "CONFIRMED pattern of the register (tools/pattern_memory.py) and fell below the "
+                             "cut. Default 0.1; does nothing while no pattern is confirmed. 0 = off.")
     parser.add_argument("--vae-standardize-input", action=argparse.BooleanOptionalAction, default=True,
                         help="Standardise the VAE's one-hot input on the train rows when not "
                              "stacking (default on; stacking always did this).")
@@ -4223,6 +4269,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
 _FILE_MANAGED_DESTS = {
     "fusion_own_history": "fusion_own_history",
     "own_history_lane_share": "own_history_lane_share",
+    "pattern_lane_share": "pattern_lane_share",
     "run_diagnostic_suite": "run_diagnostic_suite",
     "auto_install_suite": "diagnostic_auto_install_suite",
     "diagnostic_segment_column": "diagnostic_segment_column",
@@ -4270,6 +4317,12 @@ def _lane_share_arg(args: argparse.Namespace) -> float:
     """``--own-history-lane-share``; absent (None) means off (0)."""
     value = getattr(args, "own_history_lane_share", None)
     return 0.0 if value is None else float(value)
+
+
+def _pattern_lane_arg(args: argparse.Namespace) -> float:
+    """``--pattern-lane-share``; absent (None) means the default, 0.1 (on)."""
+    value = getattr(args, "pattern_lane_share", None)
+    return 0.1 if value is None else float(value)
 
 
 def config_from_args(args: argparse.Namespace) -> PipelineConfig:
@@ -4326,6 +4379,7 @@ def config_from_args(args: argparse.Namespace) -> PipelineConfig:
         fusion_rule=args.fusion_rule,
         fusion_own_history=bool(args.fusion_own_history),
         own_history_lane_share=_lane_share_arg(args),
+        pattern_lane_share=_pattern_lane_arg(args),
         vae_standardize_input=args.vae_standardize_input,
         run_diagnostic_suite=(False if no_suite else args.run_diagnostic_suite),
         diagnostic_entity_view=args.diagnostic_entity_view,

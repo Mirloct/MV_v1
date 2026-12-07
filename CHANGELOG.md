@@ -11,6 +11,15 @@ the later one says so, but earlier numbers are not deleted.
 
 ---
 
+## 2026-12-07 — Pattern lane on by default, golden set
+
+* **Owner decision (Pablo):** the remedy for forgetting a confirmed pattern is on by default.
+  `fusion.pattern_lane_share = 0.1` reserves part of the fused P95 queue for entities that match a confirmed
+  pattern of the register and fell below the cut. Inert until a pattern is confirmed; `--pattern-lane-share 0`
+  turns it off. Recorded with its safeguards in `docs/pattern_memory.md` (ledger 17.1).
+* **Golden set** (17.2): confirmed entities present in the window and how many the queue holds.
+* **Rehearsal** stays off and is not an option: it would teach unsupervised detectors that anomalies are normal.
+
 ## 2026-12-07 — Input drift report between runs
 
 * **Question (Pablo):** can consecutive retrains make the model forget, and what are the best practices?

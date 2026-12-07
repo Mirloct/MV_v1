@@ -69,9 +69,9 @@ Same sections as the [score-fusion wiki](score-fusion-issues.md), checked by
 - **Symptom:** Global anomalies are perfectly separable on `account_balance` after the transform (seed 1: min 6.10 vs max 4.59 for all other rows), yet their median forest rank is 609 of 6,000 OOT rows. On 20 fresh seeds the same forest on linearly scaled numerics gets macro recall 0.408 vs 0.170 and entity PR-AUC 0.392 vs 0.171 (20/20 seeds), and beats ECOD and every fusion rule.
 - **Diagnostics:** `if_robust`, `if_standard`, `if_quantile` arms (same columns, same forest, only the numeric transform changes).
 - **Root cause:** Yeo-Johnson is fitted to make columns Gaussian, so it pulls the right tail toward the bulk; the forest splits uniformly between a node's min and max, so the gap that isolates an extreme shrinks. The forest is exactly invariant to increasing affine maps, so `robust` and `standard` give identical scores; `quantile` caps everything beyond the training range and is worse still.
-- **Fix:** Open, owned by the ML-engineering review (per-model `iforest_numeric_transform`). The default must be confirmed on fresh seeds (201+) because 101–120 have now been used to see this result.
+- **Fix:** Per-model `iforest_numeric_view` (default `untransformed`, `src/preprocessing/iforest_view.py`): the forest reads the untransformed (linear) view, the VAE keeps Yeo-Johnson. Confirmed on the reserved seeds 201–220 (ledger 9.7): +0.247 all-types recall [95% CI +0.228, +0.267], 20/20 seeds, Holm p<0.001; default set in PR #12.
 - **Proof:** `tests/test_benchmark_stats.py::test_isolation_forest_is_invariant_to_per_column_affine_scaling`, `tests/test_benchmark_stats.py::test_yeo_johnson_shrinks_the_gap_that_isolates_a_planted_extreme`
-- **Replay:** `python tools/score_fusion_benchmark.py --seeds 20 --seed-start 201` once the option exists; compare `if_only` with `if_robust`.
+- **Replay:** `python tools/score_fusion_benchmark.py --seeds 20 --seed-start 201`; compare `if_only` with `if_robust` (result committed in `docs/validation/2026-11-30_statistical_audit/score_fusion_benchmark_seeds201-220.json`).
 - **Recurrence:** P-14
 
 ## STAT-007 The forest's calibration reference is in-sample (measured: negligible)

@@ -65,6 +65,7 @@ same family-wise error and is never less powerful.
 | 501–520 | Gap review, pre-registered: own-history detector (`own_z_max`, `fusion_if_panel_ownz`) vs `if_panel_robust` on local and all-types recall, Holm (docs/panel_features.md) | spent |
 | 901–905 | Gap follow-up (2026-12-07): development of the own-history scale/context and the coverage benchmark; chose `log` + `period` (docs/panel_features.md) | spent |
 | 601–620 | Gap follow-up (2026-12-07), pre-registered families F1–F4 of docs/panel_features.md (own history in fusion, scale/context, kNN/LOF on the panel view, peer residual); read once 2026-12-07 | spent |
+| 701–720 | Criterion 13, pre-registered (docs/tabular_foundation_models.md): TabPFN-OD challenger vs IF, ECOD, kNN, LOF; 701–710 ADBench public (unit = dataset), 711–720 synthetic chronological panel (unit = seed), Holm over 4 comparisons per metric | spent (2026-12-07) |
 
 ## 3. Results on 20 fresh seeds (101–120)
 

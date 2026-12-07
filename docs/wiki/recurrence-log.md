@@ -26,7 +26,7 @@ repeated pattern has no deep dive.
 | P-15 | A threshold or calibration reference is set without a stated null or an out-of-sample check | STAT-004, STAT-007, STAT-012 | 3 | [DD-04](#dd-04-claims-without-a-null) |
 | P-16 | Labels are collected only where the model already alerted, then used to tune or evaluate it | STAT-011 | 1 | — |
 | P-17 | A synthetic-data assumption hard-coded in a production path | FUS-015 | 1 | — |
-| P-18 | A neutral fill for "not computable" sits where "normal" sits, so missing evidence reads as evidence of normality | FUS-018 | 1 | — |
+| P-18 | A neutral fill for "not computable" sits where "normal" sits, so missing evidence reads as evidence of normality | FUS-018, FUS-021 | 2 | [DD-08](#dd-08-unknown-filled-as-normal) |
 | P-19 | A human decision (review outcome, pattern verdict) has no owner between the tool that shows it and the pipeline that could use it, so it is lost or misread | FUS-019, FUS-020 | 2 | [DD-07](#dd-07-decisions-without-a-home) |
 
 ## DD-01 Closed detector lists
@@ -128,3 +128,16 @@ decisions with the reason and the person, and a per-run check against it
 (Phase 8e). **Research question for the next recurrence:** should the dashboard
 write the outcome and the pattern tag itself (ledger 15.5), so no step depends
 on someone editing a spreadsheet by hand?
+
+## DD-08 Unknown filled as normal
+
+**Shared cause:** FUS-018 (no history) and FUS-021 (null denominator) fill "cannot compute" with the most
+typical value of the column (0 for diffs, z and ratios), so the detectors read missing evidence as normal
+evidence. In both cases the neutral fill was chosen to avoid learning a statistic from the data, which is a
+good reason, and the cost was only visible once someone measured where the unknowns are.
+
+**Systemic fix applied now:** measure the collision per run (`missing_zero_collision.md`) and the short-history
+false-alarm rate (`--shapes` benchmark), and keep the own-history member as the mitigation for the first.
+**Research question for the next recurrence:** does a missing indicator, or a model that handles missing values
+natively, beat a neutral fill on the real panel under the planted-anomaly re-check? Until it does, no switch.
+

@@ -146,6 +146,7 @@ Con datos reales, ninguno de los dos debe aplicarse.
 
 **Qué eliges**
 
+- El mart real trae una columna `target` de referencia: el pipeline nunca la usa como variable (queda fuera de los modelos) ni como etiqueta. Déjala en el CSV.
 - Columnas mínimas: una de mes (`codmes`, formato `AAAAMM` o fecha) y una de
   persona (`codclavepartycli` u otra). Con al menos 4 meses arranca; para una
   corrida útil, unos 12 o más (por defecto se reservan 2 de validación, 3 de test y
@@ -199,7 +200,8 @@ diagnostic:
 
 | Clave | Elige | Si no sabes |
 |---|---|---|
-| `data.document_type_column` | `tippartyidentificacion` (confirmado por Pablo, ya viene declarada) | No la cambies. Todas las entidades se puntúan, también 7/L y a/b: el tipo es solo información |
+| `data.document_type_column` | `tippartyidentificacion` (confirmado por Pablo, ya viene declarada) | No la cambies. Todas las entidades se puntúan; según la ficha del mart no hay 7/L (0 %), a/b sin confirmar |
+| `data.seasonal_months` | `[12, 3, 7]` (diciembre, marzo, julio, según la ficha del mart) | Déjala. Solo avisa en `drift_report.md` si la ventana OOT incluye uno de esos meses |
 | `features.panel_features` | `false` | Déjala así: en el mart real esas variables ya vienen calculadas |
 | `fusion.own_history` | `false` | Déjala así. La corrida igual la mide (paso 6); se activa solo con decisión de Pablo |
 | `diagnostic.stability_refits` | `3` | Déjalo. `0` ahorra tiempo pero quita la columna "Estabilidad" del dashboard |
@@ -272,6 +274,7 @@ pregunta que el siguiente da por respondida.
 | 5 | `fusion_rule_review.md` | ¿La regla de fusión es la adecuada? | Recomendación y "Potencia y tamaño de muestra": cuántos casos revisados harían falta para detectar una ganancia de 0,02 |
 | 6 | `anomaly_report.md` / `.html` | ¿Se movió algo respecto de lo esperado? | `oot_exceedance_verdict` por detector: `high` o `low` = deriva; no publiques esa cola sin avisar |
 | 7 | `error_taxonomy.md` | ¿Qué tipo de casos domina la cola? | Grupos sobre o subrepresentados, incluido "Tipo de documento del titular" |
+| 8 | `missing_zero_collision.md` | ¿Un cero imputado se confunde con un cero real? | Columnas `material`: ratios con denominador nulo. Solo informa; no agrega indicador ni cambia nada |
 
 **Por qué.** Un número sin su intervalo y sin el azar al lado no dice nada. Con 5 %
 de la gente en la cola, el azar ya "encuentra" un 5 %. Por eso la tarjeta pone ese
@@ -282,7 +285,7 @@ archivo dice `switch`, anótalo para el paso 11; decide Pablo, por PR.
 
 **Novedad.** Los archivos 2 a 5 y 7 son nuevos. Uno más antiguo que la corrida no se cita: la tarjeta lo marca como desactualizado.
 
-**Sale bien si** los siete existen con la fecha de esta corrida y el log **no** tiene `Default re-check failed`.
+**Sale bien si** los ocho existen con la fecha de esta corrida y el log **no** tiene `Default re-check failed`.
 
 **Si falla.** Un archivo ausente significa que su fase falló: busca su nombre en
 `execution.log`.
@@ -443,6 +446,7 @@ Copia esta lista en el PR o en el mensaje a Pablo. Sin datos individuales.
       `Tipo de documento (tippartyidentificacion)` del log. Es solo información: todas
       se puntúan (decisión de Pablo, ledger 12.4).
 - [ ] Cada decisión `keep`/`switch` de `real_data_default_check.md`, con su IC.
+- [ ] Columnas `material` de `missing_zero_collision.md` (nombre y ambigüedad).
 - [ ] Veredicto de deriva por detector, y si hay patrones registrados, el veredicto de `pattern_memory.md`.
 - [ ] Código de salida del paquete y resultado de `scan`.
 - [ ] Tiempo total de la corrida y memoria máxima, si la viste.

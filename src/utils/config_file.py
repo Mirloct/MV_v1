@@ -198,6 +198,20 @@ def _lane_share(value: Any) -> float:
     return v
 
 
+def _months(value: Any) -> tuple:
+    """A list of calendar months (1-12); duplicates dropped, order preserved."""
+    if value is None:
+        return ()
+    items = [value] if isinstance(value, (int, str)) and not isinstance(value, bool) else list(value)
+    out: list = []
+    for v in items:
+        if isinstance(v, bool) or not float(v).is_integer() or not 1 <= int(v) <= 12:
+            raise ValueError("expected calendar months between 1 and 12, for example [12, 3, 7]")
+        if int(v) not in out:
+            out.append(int(v))
+    return tuple(out)
+
+
 def _percentile(value: Any) -> float:
     v = _pos_float(value)
     if not 0.0 < v < 100.0:
@@ -232,6 +246,7 @@ CONFIG_KEYS: dict[str, tuple[str, Callable[[Any], Any]]] = {
     "data.time_column": ("time_column", _text),
     "data.entity_column": ("entity_column", _text),
     "data.document_type_column": ("document_type_column", _text),
+    "data.seasonal_months": ("seasonal_months", _months),
     "output.oot_min_percentile": ("oot_min_percentile", _percentile),
     # -- Section 9 experiments (src/evaluation/ifvae_experiments.py) ------------
     "experiments.families": ("diagnostic_experiment_families", _families),

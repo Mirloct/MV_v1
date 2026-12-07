@@ -259,6 +259,9 @@ class PipelineConfig:
     # declared. When set, the column is read as text codes (never a number) and
     # checked against the codebook in src/data/document_type.py.
     document_type_column: str = ""
+    # Calendar months the mart owner declared seasonal (`data.seasonal_months`). Only used to say, in
+    # drift_report.md, when the OOT window includes one; changes no score.
+    seasonal_months: tuple = ()
     # Headline deliverable: everyone at or above this percentile of the OOT
     # score distribution, each row graded p90/p95/p99 so the queue can be
     # triaged. A percentile rather than a fixed headcount because the cut then
@@ -3120,7 +3123,14 @@ def run_pipeline(config: PipelineConfig) -> dict:
         from src.evaluation.drift_monitor import drift_phase
         from src.evaluation.pattern_dominance import _numeric_columns
 
-        drift_phase(df, _numeric_columns(df, schema), train_mask, ctx.run_id, REPORTS_DIR, logger)
+        drift_phase(df, _numeric_columns(df, schema), train_mask, ctx.run_id, REPORTS_DIR, logger,
+                    oot_periods=oot_periods, seasonal_months=config.seasonal_months)
+
+    # -- Phase 8g: where an imputed zero is indistinguishable from a real zero (diagnostic) -- #
+    with log_phase("Phase 8g: null/zero collision"):
+        from src.evaluation.missing_zero import missing_zero_phase
+
+        missing_zero_phase(df, _numeric_columns(df, schema), train_mask, REPORTS_DIR, logger)
 
     # -- Phase 8c: reviewed event labels, gate 4.5, challengers ------------- #
     # data.csv carries no target; a separate reviewed-labels CSV is read HERE,

@@ -34,7 +34,7 @@ import pandas as pd
 from src.utils import paths
 
 __all__ = ["QUANTILES", "PSI_MODERATE", "PSI_SHIFTED", "summarise", "compare", "read_last", "drift_phase",
-           "render_markdown"]
+           "render_markdown", "seasonal_overlap"]
 
 QUANTILES = np.linspace(0.0, 1.0, 21)
 PSI_MODERATE, PSI_SHIFTED = 0.10, 0.25
@@ -101,12 +101,30 @@ def read_last(history_path: str, run_id: str) -> Optional[dict]:
     return last
 
 
+def seasonal_overlap(oot_periods: Sequence, months: Sequence[int]) -> list:
+    """The out-of-time periods that fall in a month the owner declared seasonal (``YYYY-MM`` strings)."""
+    wanted = {int(m) for m in months}
+    stamps = pd.to_datetime(pd.Series(list(oot_periods)), errors="coerce").dropna()
+    return [f"{t.year}-{t.month:02d}" for t in stamps if t.month in wanted]
+
+
+def _seasonal_lines(overlap: Sequence[str], months: Sequence[int]) -> list:
+    if not months:
+        return []
+    if not overlap:
+        return ["", f"Meses estacionales declarados ({', '.join(map(str, months))}): ninguno cae en la ventana OOT."]
+    return ["", f"**Estacionalidad.** La ventana OOT incluye {', '.join(overlap)}, mes(es) que el dueño del mart declaró "
+            f"estacionales ({', '.join(map(str, months))}). Una cola o un `oot_exceedance_verdict` alto en esos meses "
+            "puede ser calendario y no anomalía: léelos junto con la corrida de otra ventana antes de actuar."]
+
+
 def render_markdown(result: Mapping) -> str:
     lines = ["# Deriva de entrada entre corridas", ""]
+    seasonal = _seasonal_lines(result.get("seasonal_overlap", []), result.get("seasonal_months", []))
     if result.get("status") == "first_run":
         lines += ["Es la primera corrida con historial: se guardó el resumen de este bloque de entrenamiento "
                   "y la próxima corrida lo compara.", ""]
-        return "\n".join(lines)
+        return "\n".join(lines + seasonal)
     rows = result["variables"]
     shifted = [r for r in rows if r["verdict"] != "stable"]
     lines += [f"Comparado con la corrida `{result['previous_run_id']}`. {len(shifted)} de {len(rows)} variables "
@@ -116,11 +134,20 @@ def render_markdown(result: Mapping) -> str:
     lines += [f"| {r['variable']} | {r['psi']:.3f} | {r['ks']:.3f} | {r['verdict']} |" for r in rows[:15]]
     lines += ["", "Si un patrón confirmado aparece como `leaking` en `pattern_memory.md` y sus variables están "
               "aquí como `shifted`, la causa probable es que la ventana de entrenamiento se movió."]
-    return "\n".join(lines)
+    return "\n".join(lines + seasonal)
+
+
+def _add_seasonality(result: dict, oot_periods: Sequence, months: Sequence[int], logger) -> None:
+    result["seasonal_months"] = [int(m) for m in months]
+    result["seasonal_overlap"] = seasonal_overlap(oot_periods, months) if months else []
+    if result["seasonal_overlap"]:
+        logger.warning("Seasonality: the OOT window includes %s, declared seasonal; read exceedance accordingly.",
+                       ", ".join(result["seasonal_overlap"]))
 
 
 def drift_phase(df: pd.DataFrame, numeric: Sequence[str], train_mask: np.ndarray, run_id: str, out_dir: str,
-                logger, *, history_path: Optional[str] = None) -> dict:
+                logger, *, history_path: Optional[str] = None, oot_periods: Sequence = (),
+                seasonal_months: Sequence[int] = ()) -> dict:
     """Compare with the previous run, write ``drift_report.{json,md}``, store this run's summary; never raises."""
     history_path = history_path or paths.DRIFT_HISTORY_PATH
     try:
@@ -131,6 +158,7 @@ def drift_phase(df: pd.DataFrame, numeric: Sequence[str], train_mask: np.ndarray
         else:
             result = {"status": "compared", "run_id": run_id, "previous_run_id": previous["run_id"],
                       "variables": compare(previous["quantiles"], train)}
+        _add_seasonality(result, oot_periods, seasonal_months, logger)
         os.makedirs(out_dir, exist_ok=True)
         with open(os.path.join(out_dir, "drift_report.json"), "w", encoding="utf-8") as fh:
             json.dump(result, fh, indent=2, ensure_ascii=False)

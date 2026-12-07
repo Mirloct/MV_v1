@@ -35,7 +35,8 @@ def test_lane_reserves_q_places_for_the_lane_detectors_best_entities_not_already
     out, picked = own_history_lane(primary, lane, ents, rows, share=0.4)
     assert _queue(out, ents, rows) == {"e0", "e1", "e2", "e50", "e60"}
     assert list(picked) == [101, 121]
-    assert out[101] > out[121] > primary.max()             # lifted, in lane order
+    # Reserved places come after the primary's places, in lane order, above everyone left out.
+    assert primary[4] > out[101] > out[121] > primary[6]   # e2's best row > e50 > e60 > e3's best row
     untouched = np.setdiff1d(np.arange(len(ents)), picked)
     assert np.array_equal(out[untouched], primary[untouched])   # every other row keeps the fused score
 
@@ -49,6 +50,16 @@ def test_lane_off_or_without_lane_evidence_leaves_the_primary_queue():
     out, picked = own_history_lane(primary, lane, ents, rows, share=0.4)
     assert list(picked) == [121]
     assert _queue(out, ents, rows) == {"e0", "e1", "e2", "e3", "e60"}   # the unused place stays with primary
+
+
+def test_a_tie_at_the_queue_boundary_still_queues_the_reserved_entities_above_everyone_left_out():
+    ents, primary, lane = _two_rows_per_entity()
+    rows = np.ones(len(ents), bool)
+    primary[[4, 6]] = 98.0                                  # e2 and e3 tie at the boundary
+    lane[[101, 121]] = [8.0, 7.0]
+    out, picked = own_history_lane(primary, lane, ents, rows, share=0.4)
+    assert list(picked) == [101, 121]
+    assert {"e50", "e60"} <= _queue(out, ents, rows)
 
 
 def test_lane_only_reads_and_lifts_the_queue_rows():

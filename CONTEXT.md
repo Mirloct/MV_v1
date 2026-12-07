@@ -448,6 +448,11 @@ The check also scores the own-history detector (`src/models/own_history.py`) and
 fusion runs, decision `fusion_own_history`: the shipped fusion with and without it as a
 third member (ledger 11.10). `fusion.own_history` is **off** by default; see
 `docs/panel_features.md` for the measured effect (seeds 601–620) and its limits.
+Decision `own_history_lane` (ledger 13.4) compares that fusion's P95 queue with and
+without a reserved own-history lane (`fusion.own_history_lane_share`, 0 to 0.5,
+**off** by default; it needs `fusion.own_history`). F5 measured 0.25: local recall
+0.05 → 0.17, collective 0.95 → 0.88. `features.history_depth` (FUS-018 candidate)
+exists, but it is **off** because F8 refuted it (seeds 1001–1020).
 
 ## IF + VAE score fusion (default) and IF → VAE stacking (opt-in)
 

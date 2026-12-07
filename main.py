@@ -4225,6 +4225,12 @@ def _explicit_dests(parser: argparse.ArgumentParser, argv: Optional[list]) -> se
     return out
 
 
+def _lane_share_arg(args: argparse.Namespace) -> float:
+    """``--own-history-lane-share``; absent (None) means off (0)."""
+    value = getattr(args, "own_history_lane_share", None)
+    return 0.0 if value is None else float(value)
+
+
 def config_from_args(args: argparse.Namespace) -> PipelineConfig:
     if args.quick and args.full:
         raise SystemExit("--quick and --full are mutually exclusive.")
@@ -4278,7 +4284,7 @@ def config_from_args(args: argparse.Namespace) -> PipelineConfig:
         score_fusion=args.score_fusion,
         fusion_rule=args.fusion_rule,
         fusion_own_history=bool(args.fusion_own_history),
-        own_history_lane_share=float(args.own_history_lane_share or 0.0),
+        own_history_lane_share=_lane_share_arg(args),
         vae_standardize_input=args.vae_standardize_input,
         run_diagnostic_suite=(False if no_suite else args.run_diagnostic_suite),
         diagnostic_entity_view=args.diagnostic_entity_view,

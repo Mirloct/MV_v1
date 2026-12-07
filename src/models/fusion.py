@@ -315,9 +315,10 @@ def own_history_lane(primary, lane, entities, rows, share: float, queue_pct: flo
     best entities by ``primary``; the ``q = round(share * k)`` reserved places
     go to the best entities by ``lane`` that are not already among them and
     have lane evidence (score > 0; the own-history detector scores 0 when it
-    abstains). Each picked entity's highest-``lane`` row is lifted just above
-    the largest ``primary`` score in ``rows``, in lane order, so any queue cut
-    on the returned score holds exactly these entities. Other rows keep their
+    abstains). Each picked entity's highest-``lane`` row gets a score between
+    the last place the primary earned and the best entity left out, in lane
+    order. The reserved places therefore come last in the queue, and any
+    queue cut on the returned score holds exactly these entities. Other rows keep their
     primary score (and its unit), so bands, drivers and explanations still
     read the fused score. With fewer than ``q`` lane candidates, the unused
     places stay with ``primary``.
@@ -346,7 +347,19 @@ def own_history_lane(primary, lane, entities, rows, share: float, queue_pct: flo
     cand = _best_row_per_entity(idx, entities, np.nan_to_num(lane, nan=0.0, posinf=0.0, neginf=0.0))
     cand = cand.loc[~cand["entity"].isin(taken) & (cand["score"] > 0)].iloc[:q]
     picked = cand["row"].to_numpy(dtype=int)
-    top = float(primary[idx].max())
-    step = max(abs(top), 1.0) * 1e-6
-    out[picked] = top + step * np.arange(len(picked), 0, -1)
+    out[picked] = _reserved_values(best["score"].to_numpy(dtype=float), k - q, len(picked))
     return out, picked
+
+
+def _reserved_values(ranked: np.ndarray, n_first: int, n_picked: int) -> np.ndarray:
+    """Scores strictly between the last primary place (``ranked[n_first - 1]``) and the best
+    entity left out (``ranked[n_first]``), descending: the reserved places sit at the end of the
+    queue, after every place the primary earned, and above every entity left out."""
+    if n_picked == 0:
+        return np.zeros(0)
+    top = float(ranked[0])
+    hi = float(ranked[n_first - 1]) if n_first > 0 else top + max(abs(top), 1.0)
+    lo = float(ranked[n_first]) if n_first < len(ranked) else hi - max(abs(hi), 1.0)
+    if not hi > lo:   # a tie at the boundary: no room between them, so go above the top instead
+        lo, hi = top, top + max(abs(top), 1.0) * 1e-6 * (n_picked + 1)
+    return lo + (hi - lo) * np.arange(n_picked, 0, -1) / (n_picked + 1)

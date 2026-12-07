@@ -11,6 +11,24 @@ the later one says so, but earlier numbers are not deleted.
 
 ---
 
+## 2026-12-07 — Round 3: own-history lane as an option, missing-history indicator refuted
+
+* **Lane option (ledger 13.4).** `fusion.own_history_lane_share` (CLI
+  `--own-history-lane-share`, 0 to 0.5, default 0 = off; needs
+  `fusion.own_history`). It reserves that share of the P95 queue for the
+  own-history detector's best entities the fusion did not queue. Only the
+  OOT fused score moves. One implementation, `src/models/fusion.py::own_history_lane`,
+  is shared with the benchmark (same queue as F5 on dev seed 908). The
+  planted re-check gains the decision `own_history_lane` on every run.
+* **F8 (ledger 13.5), pre-registered, seeds 1001–1020.** A capped
+  `history_depth` column does not fix FUS-018. Early-jump AUC went from 0.184
+  to 0.195 (+0.011 [−0.003, +0.024], Holm p 0.69). Short-history false alarms
+  stayed at 0.3%, and macro AUC was unchanged. `features.history_depth` exists
+  but stays off. FUS-018 stays open, mitigated by the own-history member and
+  its lane.
+* **Seed registry.** 701–720 is recorded as used by both F5 and PR #28's
+  challenger. 706–710 are spent. New blocks start at 1001.
+
 ## 2026-12-07 — Round 2: own_z fix confirmed, reserved own-history lane, foundation-model feasibility
 
 * **Generator.** Optional history shapes in `src/data/synthetic.py`: flat-history

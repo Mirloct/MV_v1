@@ -384,8 +384,9 @@ own-history detector, exactly as F5 tested it: the fused score fills k − q
 places, then the q = round(share × k) best own-history entities the fusion did
 not queue (and on which the detector did not abstain) fill the rest. It needs
 `fusion.own_history: true`. Only the OOT fused score changes: each picked
-entity's strongest own-history row is lifted just above the top fused score,
-so the export's P95 cut holds exactly that queue. Every other row keeps its
+entity's strongest own-history row gets a score between the last place the
+fusion earned and the best entity left out. The reserved places therefore come
+last in the queue, and the export's P95 cut holds exactly that queue. Every other row keeps its
 fused surprisal, so bands, drivers and explanations still read the fusion.
 `src/models/fusion.py::own_history_lane` is the single implementation, and the
 benchmark's `lane_scores` now calls it. On dev seed 908 it queues the same
@@ -444,6 +445,38 @@ Indicator Method: From Low to High Dimensions*, KDD. Josse, Prost, Scornet &
 Varoquaux (2019), *On the consistency of supervised learning with missing
 values*, arXiv:1902.06931. Both are about supervised learners. Whether the
 argument carries over to an isolation forest is what F8 tests.
+
+### F8 result (read once, 2026-12-07)
+
+Seeds 1001–1020, `docs/validation/2026-12-07_round3/anomaly_coverage_benchmark_shapes_seeds1001-1020.json`.
+Mean over seeds; paired difference vs `if_panel_ctx` with its 95% CI and Holm p (m = 3).
+
+| Metric | `if_panel_ctx` | `if_panel_ctx_depth` | Difference [95% CI] | Holm p | Prediction |
+|---|---|---|---|---|---|
+| `auc_early_jump` | 0.184 | 0.195 | +0.011 [−0.003, +0.024] | 0.69 | higher: **not supported** |
+| `fpr5_short_gap` | 0.047 | 0.047 | 0.000 [0, 0] (20 ties) | 1 | lower: **not supported** |
+| `auc_macro` | 0.801 | 0.802 | 0.000 [−0.004, +0.004] | 1 | no loss: supported (lower bound −0.004 > −0.01) |
+
+**F8, missing-history indicator: not supported.** With `history_depth` the
+forest still ranks early jumps far below clean entities (0.20, where 0.5 is
+chance). It still flags a clean short-history entity 0.3% of the time against
+a nominal 5%. The column costs nothing, but it fixes nothing either. The
+competing expectation held: one column among about 90 is rarely split on, so the
+forest cannot use it. `features.history_depth` stays off and FUS-018 stays
+open. Measured on the same seeds, the own-history detector catches early jumps
+at AUC 0.77 (short-history false alarms 0.23). The forest without panel
+features reaches 0.59 (0.045). So the working mitigation is still the
+own-history member and its reserved lane, not a forest feature.
+
+A by-product, not pre-registered for this block: F6 replicated on these fresh
+seeds. Robust vs classic `own_z` gives flat-spike AUC +0.37, early-jump AUC
+−0.22 and `fpr5_short` −0.27, all with 20/20 seeds in the same direction and
+Holm p ≈ 1e-5.
+
+What a fix would have to do (not tested here): give short-history rows a
+model that only sees what is defined for them. One way is to score them with a
+forest fitted on the same depth stratum, which is the sense in which the
+own-history detector abstains below 3 prior values.
 
 ## Re-check on the real data
 

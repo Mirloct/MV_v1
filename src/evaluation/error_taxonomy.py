@@ -88,7 +88,8 @@ def entity_view(inputs: TaxonomyInputs) -> pd.DataFrame:
     """One row per entity: its top OOT row (the one the queue ranks) and that row's characteristics."""
     frame = pd.DataFrame({"entity": inputs.entity.astype(str), "score": inputs.score.astype(float),
                           "history": [_history_bucket(h) for h in inputs.history],
-                          "missing": [_missing_bucket(m) for m in inputs.missing_share]})
+                          "missing": [_missing_bucket(m) for m in inputs.missing_share],
+                          "period": inputs.period})
     if inputs.driver is not None:
         frame["driver"] = inputs.driver.astype(str)
     if inputs.segment is not None:
@@ -251,6 +252,20 @@ def _audit_draw(view: pd.DataFrame, queue_ids, run_id: str, shipped: str, period
     return list(draw.entity_ids), float(draw.inclusion_probability), f"Sorteo {draw.draw_id}."
 
 
+def _write_worksheet(view: pd.DataFrame, queue_ids, audit_ids, p: float, period, run_id: str, note: str,
+                     out_dir: str) -> dict:
+    """R-07 analyst sheet: 50 random queue cases + the 50 below-cut draw, blinded (audit_worksheet.py)."""
+    import zlib
+
+    from src.evaluation.audit_worksheet import build_worksheet, render_worksheet_markdown, write_worksheet
+
+    seed = zlib.crc32(f"{run_id}:queue".encode()) & 0x7FFFFFFF
+    sheet, key = build_worksheet(queue_ids, view["period"].to_dict(), audit_ids, period, p, seed=seed,
+                                 draw_id=note.removeprefix("Sorteo ").rstrip("."))
+    md = render_worksheet_markdown(key, k_queue=len(queue_ids), seed=seed, below_note=note)
+    return write_worksheet(sheet, key, out_dir, md)
+
+
 def run_taxonomy(models: dict, df: pd.DataFrame, keys: pd.DataFrame, schema, oot_mask, *, run_id: str,
                  segment_col: str, out_dir: str, logger=None, document_col: str = "") -> Optional[dict]:
     """Queue at the P95 entity cut, the run's audit draw below it, and the written table."""
@@ -265,6 +280,7 @@ def run_taxonomy(models: dict, df: pd.DataFrame, keys: pd.DataFrame, schema, oot
     md = render_taxonomy_markdown(table, k=k, n_audit=len(audit_ids), inclusion_probability=p,
                                   labelled=False, audit_note=note)
     paths = write_taxonomy(table, md, out_dir)
+    paths.update(_write_worksheet(view, queue_ids, audit_ids, p, inputs.period.max(), run_id, note, out_dir))
     if logger is not None:
         logger.info("Error taxonomy of the %s queue (k=%d, audit draw %d): %s", shipped, k, len(audit_ids), paths)
     return {"paths": paths, "k": k, "audit_ids": audit_ids, "inclusion_probability": p}

@@ -92,7 +92,8 @@ def _fake_models(n_ent=200, months=3, seed=0):
     return models, df, keys, schema, oot
 
 
-def test_pipeline_phase_ships_the_table_and_calls_the_shared_audit_sampler(tmp_path, monkeypatch):
+def _run_phase(tmp_path, monkeypatch):
+    """Run main's taxonomy phase on the fake panel with a recording stand-in for the shared sampler."""
     import sys
     import types
     import logging
@@ -114,6 +115,11 @@ def test_pipeline_phase_ships_the_table_and_calls_the_shared_audit_sampler(tmp_p
     cfg = main.PipelineConfig()
     cfg.diagnostic_segment_column = "seg"
     out = main._error_taxonomy_phase(cfg, models, df, keys, schema, oot, "run-7", logging.getLogger("t"))
+    return out, calls
+
+
+def test_pipeline_phase_ships_the_table_and_calls_the_shared_audit_sampler(tmp_path, monkeypatch):
+    out, calls = _run_phase(tmp_path, monkeypatch)
     assert out is not None and out["k"] == 10                      # 5% of 200 entities
     from src.evaluation.error_taxonomy import AUDIT_SAMPLE_SIZE
     assert calls["n"] == AUDIT_SAMPLE_SIZE and calls["run_id"] == "run-7" and calls["queue"] == "vae"
@@ -126,6 +132,20 @@ def test_pipeline_phase_ships_the_table_and_calls_the_shared_audit_sampler(tmp_p
     table = pd.read_csv(tmp_path / "error_taxonomy.csv")
     assert table[table.dimension == "history"]["category"].tolist() == ["3-5"]   # OOT is the 3rd period
     assert table[table.dimension == "segment"]["n_audit"].sum() == 50
+
+
+def test_pipeline_phase_writes_the_blinded_r07_worksheet(tmp_path, monkeypatch):
+    import pandas as pd
+
+    out, _ = _run_phase(tmp_path, monkeypatch)
+    # R-07 worksheet: the whole 10-entity queue (smaller than 50) plus the 50 drawn below the cut, blinded.
+    sheet = pd.read_csv(tmp_path / "audit_worksheet.csv", dtype=str)
+    key = pd.read_csv(tmp_path / "audit_worksheet_key.csv", dtype={"entity_id": str})
+    assert len(sheet) == 60 and "stratum" not in sheet.columns and "score" not in sheet.columns
+    assert key.groupby("stratum").size().to_dict() == {"below_cut": 50, "queue": 10}
+    assert set(key[key.stratum == "below_cut"].entity_id) == set(map(str, out["audit_ids"]))
+    assert (key.draw_id[key.stratum == "below_cut"] == "d1").all()
+    assert "Hoja de auditoría R-07" in (tmp_path / "audit_worksheet.md").read_text(encoding="utf-8")
 
 
 @pytest.mark.parametrize("raw, expected", [(202504, "2025-04"), ("2025-04-01 00:00:00", "2025-04"),

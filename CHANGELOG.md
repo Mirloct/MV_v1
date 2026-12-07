@@ -67,6 +67,13 @@ the later one says so, but earlier numbers are not deleted.
   printed with or without labels. Numbers at Holm alpha/5: 14,599 positives for
   independent arms; 1,457 / 2,917 / 5,837 for paired arms at 5 / 10 / 20%
   discordance. No default or decision rule changed.
+## 2026-12-07 — R-07 analyst worksheet every run (gap 11, STAT-015)
+
+* `src/evaluation/audit_worksheet.py`; hooked in `error_taxonomy.run_taxonomy`.
+  Every run writes `audit_worksheet.{csv,md}` and `audit_worksheet_key.csv`: 50
+  random queue cases + the 50-case R-07 draw below the cut, blinded order. The
+  filled sheet is a reviewed-labels file; blanks and unlisted entities stay
+  unknown. No default or decision rule changed.
 
 ## 2026-12-01 — Real-data re-check in the runbook; next steps printed by the packet tool
 

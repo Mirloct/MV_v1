@@ -121,6 +121,7 @@ contrast above (same JSON folder).
 | STAT-012 | Decisions and calibration shown only as tables; no per-month realised vs target alert rate (R-08) | Low | Fixed (section 8) |
 | STAT-013 | Refit stability reported as one aggregate Jaccard; an analyst cannot tell which case is seed-fragile | Medium | Statistic fixed (section 8); package/dashboard surfacing handed to the ML-engineering thread |
 | STAT-014 | MDD printed only when labels exist; nobody can tell how many reviewed cases a 0.02 recall decision needs | Medium | Fixed (section 8, sample-size plan) |
+| STAT-015 | R-07 draw logged every run but never handed to analysts; queue precision needs every queue case reviewed | High | Fixed (section 8, R-07 worksheet) |
 
 ## 5. Recommendations, with the trade-off of each
 
@@ -269,4 +270,27 @@ per positive row while the episodes are the independent units, so with several
 rows per episode the effective n is smaller than the row count. Checked by
 simulation: at the computed n (psi 0.10, one test) McNemar's z test reaches
 80% power (`tests/test_stats_gaps.py`).
+**R-07 worksheet: 50 queue + 50 below the cut per run (STAT-015, gap 11).** A
+logged draw that no analyst sees does not remove verification bias. Every run
+now writes `audit_worksheet.csv` beside `error_taxonomy.md`
+(`src/evaluation/audit_worksheet.py`): a simple random sample of 50 entities from
+the shipped queue (the whole queue when smaller) and the run's 50-entity R-07
+draw below the cut, in one seeded random order, with no score, rank or stratum,
+so a "below the cut" case cannot be tagged negative by expectation (review bias;
+STARD 2015 item 15 blinds the reference standard for the same reason). Strata and
+inclusion probabilities go to `audit_worksheet_key.csv`. The sheet is already a
+labels file (`entity_id, codmes, target`): filled and copied to
+`data/reviewed_labels/`, it feeds gate 4.5, and its below-cut rows carry the
+draw's logged month, so they count toward the 30-entity R-07 floor. A blank
+`target` is unknown, and so is every entity not on the sheet (unlisted is not
+negative). `summarise_worksheet` gives queue precision, Horvitz-Thompson
+positives below the cut and recall at capacity, from tagged cases only, with
+completion per stratum. *Trade-offs, stated:* 100 reviews per run; untagged cases
+are assumed missing at random, which fails if analysts skip the hard ones, so
+completion is printed beside the estimate; the queue sample estimates precision
+with a Wilson half-width of about +-0.14 at 50 cases, enough to see a bad queue,
+not to compare two good ones (see STAT-014 for that scale); no `status` column,
+because with one the loader keeps only `confirmed` rows and a tag typed without
+its status would vanish silently. The sheet lists entity ids, so it stays out of
+the evidence packet.
 

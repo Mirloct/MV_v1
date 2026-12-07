@@ -47,6 +47,8 @@ __all__ = [
     "GROUND_TRUTH_PATH",
     "SYNTHETIC_MARKER_SUFFIX",
     "synthetic_marker_for",
+    "PATTERN_REGISTRY_PATH",
+    "PATTERN_HISTORY_PATH",
     "panel_fingerprint",
     "DEV_SEGMENT",
     "dev_variant",
@@ -94,6 +96,12 @@ DATA_DIR = os.path.join(DEFAULT_ARTIFACTS_DIR, "data")
 #: redirected one, so every pass appends to the same history.
 MODELING_DECISIONS_JSONL = os.path.join(DEFAULT_ARTIFACTS_DIR, "modeling_decisions.jsonl")
 MODELING_DECISIONS_MD = os.path.join(DEFAULT_ARTIFACTS_DIR, "modeling_decisions.md")
+#: Pattern memory (src/evaluation/pattern_registry.py): the append-only register of patterns analysts
+#: confirmed or cleared, and the per-run capture history. At the DEFAULT root, like the modelling
+#: decisions, so a second pass and every later run read and extend the same memory. Signatures only:
+#: variable names and thresholds, never an entity identifier.
+PATTERN_REGISTRY_PATH = os.path.join(DEFAULT_ARTIFACTS_DIR, "pattern_registry.jsonl")
+PATTERN_HISTORY_PATH = os.path.join(DEFAULT_ARTIFACTS_DIR, "pattern_memory_history.jsonl")
 LOGS_DIR = os.path.join(ARTIFACTS_DIR, "logs")
 MODELS_DIR = os.path.join(ARTIFACTS_DIR, "models")
 # Optuna outputs (study databases + best-params YAML). Named "tuning" rather

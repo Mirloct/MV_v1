@@ -701,6 +701,9 @@ def _seeded_refit_stability(
     # Per-refit top-K row indices (into ``score_x``), so a per-case inclusion frequency can
     # be computed downstream (src/evaluation/refit_stability.py) without refitting again.
     result["top_k_rows"] = [sorted(s) for s in top_sets]
+    # Raw refit scores (refits x OOT rows) so the per-case check can apply the shipped
+    # queue's own rule (entity max, P95 with ties) instead of the suite's top-K rows.
+    result["score_runs"] = score_runs
     result["std_jaccard"] = float(np.std(pairwise, ddof=1)) if len(pairwise) > 1 else 0.0
     result["pairwise_jaccard"] = pairwise_matrix
     # Per-seed mean Jaccard against every OTHER seed: "how well does this one seed's
@@ -753,6 +756,7 @@ def _build_stability(
             "pairwise_jaccard": if_result["pairwise_jaccard"],
             "per_seed_mean_jaccard": if_result["per_seed_mean_jaccard"],
             "top_k_rows": if_result["top_k_rows"],
+            "score_runs": if_result["score_runs"],
             "resampling_unit": "Observación entidad–periodo (población evaluada)",
             "artifact": None,
         }
@@ -777,6 +781,7 @@ def _build_stability(
             "pairwise_jaccard": vae_result["pairwise_jaccard"],
             "per_seed_mean_jaccard": vae_result["per_seed_mean_jaccard"],
             "top_k_rows": vae_result["top_k_rows"],
+            "score_runs": vae_result["score_runs"],
             "resampling_unit": "Observación entidad–periodo (población evaluada)",
             "artifact": None,
         }

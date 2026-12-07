@@ -433,9 +433,9 @@ Copia esta lista en el PR o en el mensaje a Pablo. Sin datos individuales.
 - [ ] Commit de main que probaste (`git rev-parse --short HEAD`).
 - [ ] Pasos 1–6 en verde, o el primero que falló y su línea de `ERROR`.
 - [ ] Meses, filas y personas (de `datasheet.md`).
-- [ ] Nombre real de la columna del tipo de documento (ledger 12.3) y conteo de
-      personas con ID ficticio (7/L) y de tutor (a/b), del log. Pablo decide si se
-      excluyen, se puntúan aparte o se quedan (ledger 12.4).
+- [ ] Conteo de personas con ID ficticio (7/L) y de tutor (a/b), de la línea
+      `Tipo de documento (tippartyidentificacion)` del log. Es solo información: todas
+      se puntúan (decisión de Pablo, ledger 12.4).
 - [ ] Cada decisión `keep`/`switch` de `real_data_default_check.md`, con su IC.
 - [ ] Veredicto de deriva por detector.
 - [ ] Código de salida del paquete y resultado de `scan`.

@@ -17,6 +17,13 @@ the run's `model_card.md` section "Datos y partición". Answer every question. W
 - Number of persons, months, rows; first and last period.
 - Variables: name, type, unit (currency, cents vs units), source system, definition.
   Mark identification-only columns (`data.identification_columns`).
+- **Identity-document type.** Column: ____ (declare as `data.document_type_column`).
+  Codebook (Pablo, 2026-12-05): 1 DNI, 2 carnet de identidad, 3 carnet de
+  extranjería, 4 pasaporte, 5 libreta tributaria, 6 RUC, **7 and L fictitious
+  identifiers**, **a and b the CI and DNI of a guardian or representative** (not
+  the holder's own document). It is a nominal code, read as text, never a number.
+  Record the share of entities with 7/L and with a/b: their monthly history may
+  not be one identified person's (`src/data/document_type.py`).
 - Is anything in the mart a label or a consequence of a past alert (feedback loop)?
 - Known gaps: months missing, systems migrated, products added/removed.
 

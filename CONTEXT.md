@@ -244,6 +244,16 @@ Produced by `src/data`, consumed by every downstream module:
   or mismatched marker resolves to **real data** (the conservative,
   noisy-if-wrong direction) — see `CHANGELOG.md` 2026-08-22/23 for the
   regression this guards against.
+- **Identity-document type** (`data.document_type_column`, codebook in
+  `src/data/document_type.py`, given by Pablo on 2026-12-05): 1 DNI, 2 carnet de
+  identidad, 3 carnet de extranjería, 4 pasaporte, 5 libreta tributaria, 6 RUC,
+  7 and L fictitious identifiers, a and b the CI and DNI of a guardian or
+  representative. When declared, the column is read as text codes (a nominal
+  category, never a quantity), codes outside the codebook (including another
+  letter case) raise a warning and a failed health check, and the run logs rows
+  and entities per group. The error taxonomy adds a "Tipo de documento del
+  titular" dimension, so a queue that over-represents fictitious IDs (7/L) or
+  guardian IDs (a/b) shows its lift. Nothing is excluded automatically.
 
 ## Preprocessing contract
 

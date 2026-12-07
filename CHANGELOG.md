@@ -11,6 +11,27 @@ the later one says so, but earlier numbers are not deleted.
 
 ---
 
+## 2026-12-07 — Identity-document type codebook
+
+* **Codebook.** Pablo gave the meaning of the document-type codes (2026-12-05):
+  1 DNI, 2 carnet de identidad, 3 carnet de extranjería, 4 pasaporte, 5 libreta
+  tributaria, 6 RUC, 7 and L fictitious identifiers, a and b the CI and DNI of a
+  guardian or representative. Before this, nothing in the repo named the field,
+  so the pipeline would have treated it by dtype alone: a month with only codes
+  1–6 read as integers becomes `num__<col>`, a scaled quantity (RUC "six times"
+  DNI). `tests/test_document_type.py::test_declared_column_reaches_the_model_as_categories_not_as_a_number`
+  reproduces that and shows the fix.
+* **Code.** `src/data/document_type.py` (normalise to text codes, group,
+  summary); `main._apply_document_type` (declared column: normalise, health
+  check `data.document_type_codes_known`, log groups; missing column stops the
+  run); `data.document_type_column` in `configs/pipeline.yaml`; a "Tipo de
+  documento del titular" dimension in the error taxonomy.
+* **Not decided here.** Whether entities with fictitious (7/L) or guardian (a/b)
+  IDs should be excluded, scored separately or kept. The run now reports their
+  counts and the queue's lift so that decision can be made on real numbers.
+* **Assumption.** Letters are matched exactly as given (`L`, `a`, `b`); `l`,
+  `A` or `B` are reported as unknown codes rather than guessed.
+
 ## 2026-12-01 — Real-data re-check in the runbook; next steps printed by the packet tool
 
 * **Runbook.** `docs/execution_ml_agents_copilot.md` gains section 6: when to run the

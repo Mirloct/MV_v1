@@ -308,8 +308,11 @@ def _verdict(reference: str, comparisons: dict) -> dict:
 
 
 def with_fusion_arms(panel: Panel, score_frame: Callable[[pd.DataFrame], Mapping[str, np.ndarray]],
-                     members: Sequence[str], rules: Sequence[str]) -> Callable[[pd.DataFrame], dict]:
-    """Add ``fusion_<rule>`` arms that fuse ``members`` exactly as the pipeline does.
+                     members: Sequence[str], rules: Sequence[str], suffix: str = "") -> Callable[[pd.DataFrame], dict]:
+    """Add ``fusion_<rule><suffix>`` arms that fuse ``members`` exactly as the pipeline does.
+
+    ``suffix`` lets one check hold fusions of different member sets side by side
+    (ledger 11.10: with and without the own-history detector).
 
     Each member is calibrated on its scores for the CLEAN (unplanted) validation
     block, as Phase 7b calibrates on validation rows, then planted frames are
@@ -328,7 +331,7 @@ def with_fusion_arms(panel: Panel, score_frame: Callable[[pd.DataFrame], Mapping
         scores = dict(score_frame(frame))
         z = calibrator.transform_surprisal({m: scores[m] for m in members})
         for rule in rules:
-            scores[f"fusion_{rule}"] = fuse_surprisals(z, rule)
+            scores[f"fusion_{rule}{suffix}"] = fuse_surprisals(z, rule)
         return scores
 
     return fused_frame

@@ -1,5 +1,12 @@
 # Feasibility: an offline tabular foundation-model challenger for outlier detection
 
+> **Superseded the same day (2026-12-07).** Marc's PR #28 ran the challenger this note
+> plans (TabPFN v2, Apache 2.0 weights, offline, licence gate). Result: H1 not
+> supported. On the panel, TabPFN-OD all-types recall 0.090 vs forest 0.466 (Holm
+> p 0.008); on ADBench not distinguishable from the forest. See
+> [tabular_foundation_models.md](tabular_foundation_models.md) and ledger 14.1–14.4.
+> The note stays as the record of the licence and offline analysis.
+
 Criterion 13 of the round-2 review (2026-12-07). Question: can a pretrained
 tabular foundation model (TabPFN-style, zero-shot outlier detection) run as an
 **on-premises, offline** challenger to the shipped detectors, and should it?

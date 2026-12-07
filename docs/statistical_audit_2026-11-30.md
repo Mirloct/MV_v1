@@ -68,7 +68,7 @@ same family-wise error and is never less powerful.
 | 906–908 | Round 2 development (2026-12-07): code checks, lane design and the `h5` arm of F6 (docs/panel_features.md) | spent |
 | 701–720 | Two pre-registered uses on 2026-12-07, each with its own hypotheses and no default chosen from either: (a) round 2 F5, reserved own-history lane, panel seeds 701–720 (docs/panel_features.md); (b) criterion 13 TabPFN-OD, 701–705 as ADBench subsample seeds and 711–720 as panel seeds (docs/tabular_foundation_models.md). The double booking was found when the two branches met; each result rests on its own pre-registration. No third use | spent |
 | 801–820 | Round 2, pre-registered F6–F7 with the optional history shapes: robust vs classic own_z (docs/panel_features.md) | spent |
-| 1001–1010 | Reserved for the full-budget TabPFN-OD rerun (GPU, full context) proposed in docs/tabular_foundation_models.md; replaces 706–710, which F5 read on the panel | fresh |
+| 1101–1110 | Reserved for the full-budget TabPFN-OD rerun (GPU, full context) proposed in docs/tabular_foundation_models.md; replaces 706–710, which F5 read on the panel | fresh |
 
 ## 3. Results on 20 fresh seeds (101–120)
 

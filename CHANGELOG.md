@@ -32,7 +32,7 @@ the later one says so, but earlier numbers are not deleted.
 * **Seed overlap (found when merged with main).** Round 2 F5 had also read seeds
   701–720 on the panel. Both uses are pre-registered and chose no default; the
   registry records both. The reserve for the full-budget rerun moves from 706–710 to
-  1001–1010.
+  1101–1110.
 
 ## 2026-12-07 — Round 2: own_z fix confirmed, reserved own-history lane, foundation-model feasibility
 

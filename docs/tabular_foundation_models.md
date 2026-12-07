@@ -57,7 +57,7 @@ Seeds 701–720 (registry in `docs/statistical_audit_2026-11-30.md`).
   first registration said seeds 701–710 with no cap; the first fraud seed had
   not finished after 12 CPU-minutes, so ten uncapped seeds would not fit the
   session. Seeds 706–710 stay unread, in reserve. (Later the same day: round 2 F5
-  had read 706–710 as panel seeds; the reserve moved to 1001–1010, see the registry.)
+  had read 706–710 as panel seeds; the reserve moved to 1101–1110, see the registry.)
 * **Panel, seeds 711–720**, synthetic panel, 2,000 entities, chronological split
   (2 validation, 3 test, 3 OOT periods). Unit = seed, n = 10. Primary metric:
   entity recall of all planted types in the OOT P95 queue.
@@ -138,7 +138,7 @@ Ding et al. report TabPFN-OD ahead of kNN and IForest on all 57 ADBench sets.
 Differences here, each against the challenger: 11 sets, not 57; context 1,000 rows,
 2 estimators and 10 targets on CPU (their budget is larger, on GPU); TabPFN v2, not
 a newer non-commercial checkpoint. A re-run with context 10,000, all targets and
-the package's default estimators on a GPU, on the reserved seeds 1001–1010, is the fair next test.
+the package's default estimators on a GPU, on the reserved seeds 1101–1110, is the fair next test.
 On the panel the challenger read the Yeo-Johnson view (like kNN and LOF), which the
 audit showed hides global anomalies from the forest (STAT-006); TabPFN applies its
 own input transforms, but the view may still cost it. Promotion would in any case

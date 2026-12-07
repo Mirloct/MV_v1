@@ -1,3 +1,5 @@
+> **EJEMPLO SINTÉTICO.** Generado por `python main.py --quick --no-suite` (500 personas × 13 meses del generador, semilla 42) el 2026-12-07. Ilustra el formato; ningún número describe el mart real ni fraude real.
+
 # Datasheet — panel sintético, corrida `4ebc112710e2`
 
 Formato: Gebru et al., *Datasheets for Datasets*, CACM 64(12), 2021. Los números se miden sobre el panel que modeló esta corrida; lo que solo el dueño puede responder figura como pendiente.

@@ -1,3 +1,5 @@
+> **EJEMPLO SINTÉTICO.** Generado por `python main.py --quick --no-suite` (500 personas × 13 meses del generador, semilla 42) el 2026-12-07. Ilustra el formato; ningún número describe el mart real ni fraude real.
+
 # Model card — corrida `4ebc112710e2`
 
 Formato: Mitchell et al., *Model Cards for Model Reporting*, FAT* 2019. Todos los valores provienen de artefactos de esta corrida.

@@ -14,7 +14,8 @@ from scipy import stats
 
 from src.evaluation.audit_sample import (audit_requirement, audit_summary, audited_rows, draw_audit_sample,
                                          load_audit_draws)
-from src.evaluation.power import mdd_paired_mean, mdd_two_proportions, power_verdict
+from src.evaluation.power import (mdd_paired_mean, mdd_two_proportions, n_paired_proportions, n_two_proportions,
+                                  power_verdict, sample_size_plan)
 
 
 # --- power --------------------------------------------------------------------
@@ -164,6 +165,74 @@ def test_default_check_decision_reports_power():
     power = decision_power(per, "ref")
     assert power["mdd_at_80_power"] == pytest.approx(0.0524, abs=5e-4)
     assert power["status"] == "underpowered" and power["n"] == 10
+
+
+# --- sample size for the 0.02 margin (gap 22) ----------------------------------------
+
+def test_n_two_proportions_hand_value_with_holm_first_step():
+    # m = 5 challengers (4 fusion rules + 2 singles - the configured one), alpha/m = 0.01:
+    # z_0.995 = 2.5758, z_0.8 = 0.8416 -> (3.4174)^2 * 2 * 0.25 / 0.02^2 = 14598.6 -> 14599 positives.
+    assert n_two_proportions(0.5, 0.02, m=5) == 14599
+    # One comparison: (1.9600 + 0.8416)^2 * 0.5 / 0.0004 = 9811.2 -> 9812.
+    assert n_two_proportions(0.5, 0.02) == 9812
+    # Consistent with the MDD the run already prints: at that n the MDD is the margin.
+    assert mdd_two_proportions(0.5, 9812) == pytest.approx(0.02, abs=1e-5)
+
+
+def test_n_paired_proportions_reaches_80_percent_power_by_simulation():
+    psi, delta = 0.10, 0.02
+    n = int(n_paired_proportions(psi, delta))
+    # Connor (1987): (1.96*sqrt(.1) + 0.8416*sqrt(.1 - .0004))^2 / .0004 = 1959.7 -> 1960.
+    assert n == 1960
+    # Oracle: McNemar's z test on simulated paired outcomes with that discordance and gap.
+    rng = np.random.default_rng(0)
+    cells = rng.multinomial(n, [(psi + delta) / 2, (psi - delta) / 2, 1 - psi], size=20000)
+    b, c = cells[:, 0], cells[:, 1]
+    z = (b - c) / np.sqrt(b + c)
+    assert np.mean(np.abs(z) > stats.norm.ppf(0.975)) == pytest.approx(0.80, abs=0.02)
+    # A discordance below the gap is impossible (the gap is made of discordant pairs).
+    assert np.isnan(n_paired_proportions(0.01, 0.02))
+
+
+def test_sample_size_plan_without_labels_is_an_upper_bound_and_converts_to_cases():
+    blind = sample_size_plan(recall=None, m=1)
+    assert blind["recall_assumed"] == 0.5 and blind["independent"]["reviewed_cases_needed"] is None
+    # Any other recall has a smaller binomial variance, so needs fewer positives.
+    assert n_two_proportions(0.8, 0.02) < blind["independent"]["positives_needed"]
+    # Pairing on the same positives always needs fewer than independent arms at these discordances.
+    assert all(r["positives_needed"] < blind["independent"]["positives_needed"] for r in blind["paired"])
+    # 1960 positives at 2% prevalence among reviewed cases -> 98,000 reviewed cases.
+    plan = sample_size_plan(recall=0.6, m=1, prevalence=0.02, discordance=0.10, n_positives=40)
+    row = next(r for r in plan["paired"] if r["discordance"] == 0.10)
+    assert row["observed"] and row["positives_needed"] == 1960 and row["reviewed_cases_needed"] == 98000
+
+
+def test_discordance_is_the_share_of_positives_queued_by_exactly_one_arm():
+    from src.models.fusion_review import _discordance
+
+    positive = np.array([1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0], bool)
+    rule = np.array([1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 1, 0], bool)
+    near = rule.copy()
+    near[5] = True                                   # 1 of 10 positives differs
+    far = rule.copy()
+    far[[0, 1, 6]] = [False, False, True]            # 3 of 10 positives differ
+    far[11] = True                                   # a negative difference does not count
+    assert _discordance({"mean": rule, "max": near, "vae": far}, positive, "mean") == pytest.approx(0.3)
+    assert _discordance({"mean": rule, "max": near}, np.zeros(12, bool), "mean") is None
+
+
+def test_fusion_review_prints_the_sample_size_plan_with_and_without_labels():
+    from src.models.fusion_review import ReviewPolicy, render_review_markdown, review_fusion_rule
+
+    z, pos, kw = _review_fixture()
+    blind = review_fusion_rule(z, "mean", **{**kw, "labels": None}, policy=ReviewPolicy(n_boot=50))
+    md = render_review_markdown(blind)
+    assert "## Potencia y tamaño de muestra" in md and "14.599" in md      # m=5, recall 0.5 assumed
+    labelled = review_fusion_rule(z, "mean", **kw, policy=ReviewPolicy(n_boot=50))
+    plan = labelled["sample_size"]
+    assert plan["n_positives_now"] == labelled["labelled"]["n_positive_episodes"]
+    assert plan["prevalence"] == labelled["labelled"]["prevalence"]
+    assert "(observada)" in render_review_markdown(labelled)
 
 
 # --- decision visuals -----------------------------------------------------------

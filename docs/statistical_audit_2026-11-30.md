@@ -120,6 +120,7 @@ contrast above (same JSON folder).
 | STAT-011 | Labels exist only for alerted cases (verification bias, R-07); tuning on them cannot see misses | High | Fixed (section 8): random audit below the cut required |
 | STAT-012 | Decisions and calibration shown only as tables; no per-month realised vs target alert rate (R-08) | Low | Fixed (section 8) |
 | STAT-013 | Refit stability reported as one aggregate Jaccard; an analyst cannot tell which case is seed-fragile | Medium | Statistic fixed (section 8); package/dashboard surfacing handed to the ML-engineering thread |
+| STAT-014 | MDD printed only when labels exist; nobody can tell how many reviewed cases a 0.02 recall decision needs | Medium | Fixed (section 8, sample-size plan) |
 
 ## 5. Recommendations, with the trade-off of each
 
@@ -243,4 +244,29 @@ refits moved before the package or a second sealed artifact, which is an
 architecture change; it is handed to the ML-engineering thread rather than
 made by re-hashing a sealed package. The flag measures seed sensitivity only,
 not sensitivity to the training window or features.
+
+**Sample size for the 0.02 margin (STAT-014, gap 22).** The MDD answers "what
+can this run see?"; the planner needs the inverse, "how many reviewed cases do we
+need?", and needs it *before* labels exist. `fusion_rule_review.md` now always
+has a section "Potencia y tamaño de muestra (planificación)" built by
+`power.sample_size_plan`: positives needed to detect a 0.02 recall-at-capacity
+difference at 80% power, with Holm's first step over the m = 5 challengers
+(alpha/m = 0.01). Two designs are printed. Independent arms (two-proportion
+normal approximation, recall 0.5 when unknown, the largest variance) give an
+upper bound: **14,599 positives**. Paired arms, which is the real design because
+every arm ranks the same positives, use McNemar's test (Connor 1987, Biometrics
+43): n = (z_a sqrt(psi) + z_b sqrt(psi - delta^2))^2 / delta^2, where psi is the
+share of positives queued by exactly one arm. At psi = 0.05 / 0.10 / 0.20 that is
+**1,457 / 2,917 / 5,837 positives**; with labels the observed psi (largest over
+challengers, conservative) is added. Reviewed cases needed = positives /
+prevalence among reviewed cases, printed when labels give the prevalence.
+*Reading:* the 0.02 margin is a multi-thousand-positive question. With tens of
+episodes, the fusion-rule recheck can only catch large differences, which is why
+"keep" is labelled "not enough evidence". *Trade-off, stated:* the normal
+approximations need tens of discordant pairs (true at these n); psi is unknown
+before labels, so the grid is an assumption, not an estimate; recall is counted
+per positive row while the episodes are the independent units, so with several
+rows per episode the effective n is smaller than the row count. Checked by
+simulation: at the computed n (psi 0.10, one test) McNemar's z test reaches
+80% power (`tests/test_stats_gaps.py`).
 

@@ -184,7 +184,9 @@ def _print_intake(res: dict) -> None:
           "episodios maduros la compuerta queda en rojo y las etiquetas no cambian el modelo; "
           "sí sirven para la auditoría y para la memoria de patrones.")
     print("Siguiente paso: si los confirmados comparten un patrón, regístrelo: "
-          "python tools/pattern_memory.py candidates  y luego  register.")
+          "python tools/pattern_memory.py candidates  y luego  register. Un patrón `confirmed` activa el "
+          "carril de patrones (10% de la cola) en la próxima corrida; el conjunto de oro (estos casos "
+          "confirmados) se comprueba en pattern_memory.md.")
 
 
 def candidates(reports_dir: str) -> list:
@@ -202,6 +204,17 @@ def _registry(args) -> str:
     return args.registry or paths.PATTERN_REGISTRY_PATH
 
 
+_LANE_HINTS = {
+    "confirmed": "Carril de patrones (encendido por defecto, 10% de la cola): desde la próxima corrida las entidades que "
+                 "coinciden con este patrón y quedaron bajo el corte entran por el carril. Antes de confiar, mire "
+                 "`n_match` en pattern_memory.md: si coinciden muchas más entidades que la cola completa, la firma es "
+                 "floja; corrija con `register` más variables o pase a `watch`. Apagar el carril: --pattern-lane-share 0.",
+    "watch": "En observación: se vigila en pattern_memory.md pero el carril no lo promueve. Pase a `confirmed` cuando haya evidencia.",
+    "benign": "Descartado por analistas: el carril no lo promueve; pattern_memory.md muestra cuánto de la cola consume.",
+    "retired": "Retirado: ya no se comprueba ni se promueve.",
+}
+
+
 def cmd_register(args) -> int:
     rec = {"name": args.name, "status": args.status, "decided_by": args.decided_by, "reason": args.reason,
            "signature": {"variables": [v for v in args.variables.split(",") if v.strip()],
@@ -210,6 +223,7 @@ def cmd_register(args) -> int:
     stored = pr.append_record(_registry(args), rec)
     print(f"Registrado {stored['pattern_id']} ({stored['status']}): {stored['name']}. La próxima corrida "
           "comprueba si la cola todavía lo retiene (reports/pattern_memory.md).")
+    print(_LANE_HINTS[stored["status"]])
     return 0
 
 
@@ -222,6 +236,7 @@ def cmd_set_status(args) -> int:
         "pattern_id": args.pattern_id, "name": base["name"], "status": args.status, "signature": base["signature"],
         "decided_by": args.decided_by, "reason": args.reason, "evidence": base.get("evidence", {})})
     print(f"{stored['pattern_id']}: {base['status']} -> {stored['status']} (registro #{stored['seq']}).")
+    print(_LANE_HINTS[stored["status"]])
     return 0
 
 

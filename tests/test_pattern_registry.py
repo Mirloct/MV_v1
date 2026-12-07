@@ -348,3 +348,77 @@ def test_main_hook_builds_the_union_queue_from_every_model_and_writes_the_report
     row = out["patterns"][0]
     assert row["n_in_queue"] == 5 and row["n_below_cut"] == 5   # union of both models' queues
     assert (tmp_path / "reports" / "pattern_memory.md").is_file()
+
+
+# ---- pattern lane ----------------------------------------------------------------------------------------
+def test_lane_scores_are_positive_only_for_confirmed_pattern_rows_in_the_window():
+    df, train, oot, ents, planted = _panel()
+    pats = {"P-0001": {**_record(), "pattern_id": "P-0001"}}
+    lane = pr.pattern_lane_scores(df, VARS, train, oot, pats)
+    assert {ents[i] for i in np.flatnonzero(lane > 0)} == planted
+    assert lane[train].max() == 0.0
+    for status in ("benign", "watch", "retired"):
+        quiet = pr.pattern_lane_scores(df, VARS, train, oot, {"P-0001": {**pats["P-0001"], "status": status}})
+        assert quiet.max() == 0.0
+
+
+def test_main_lane_fills_reserved_places_with_missed_pattern_entities_and_is_inert_without_register(tmp_path, monkeypatch):
+    import main
+    from types import SimpleNamespace
+
+    df, train, oot, ents, planted = _panel()
+    frame = df.assign(entity_id=ents)
+    schema = SimpleNamespace(entity_col="entity_id", time_col="period", target_col=None)
+    fused = np.zeros(len(df))
+    fused[400:] = np.linspace(0.0, 1.0, 40)           # OOT entities E0..E39 ranked by position; planted ones are the top 10
+    fused[400:410] = np.linspace(2.0, 3.0, 10)        # ten ordinary entities hold the top places
+    models = {"fusion": (None, fused.copy(), {}, None, [])}
+    log = logging.getLogger("t")
+    cfg = SimpleNamespace(pattern_lane_share=0.5)
+    monkeypatch.setattr(pr.paths, "PATTERN_REGISTRY_PATH", str(tmp_path / "none.jsonl"))
+    main._apply_pattern_lane(cfg, models, frame, schema, train, oot, log)
+    assert np.array_equal(models["fusion"][1], fused) and "pattern_lane" not in models["fusion"][2]
+    reg = tmp_path / "reg.jsonl"
+    pr.append_record(str(reg), _record(), now=NOW)
+    monkeypatch.setattr(pr.paths, "PATTERN_REGISTRY_PATH", str(reg))
+    main._apply_pattern_lane(cfg, models, frame, schema, train, oot, log)
+    picked = set(models["fusion"][2]["pattern_lane"]["entities"])
+    k = int(np.ceil(40 * 0.05))                         # P95 of 40 entities = 2 places, half reserved
+    assert len(picked) == round(0.5 * k) == 1 and picked <= planted
+    # a damaged register never stops the run and leaves the queue as it was
+    reg.write_text("garbage\n", encoding="utf-8")
+    before = models["fusion"][1].copy()
+    main._apply_pattern_lane(cfg, models, frame, schema, train, oot, log)
+    assert np.array_equal(models["fusion"][1], before)
+
+
+def test_lane_is_on_by_default_and_validated():
+    import main
+    assert main.PipelineConfig().pattern_lane_share == 0.1
+    args = main.build_arg_parser().parse_args([])
+    assert main.config_from_args(args).pattern_lane_share == 0.1
+    off = main.build_arg_parser().parse_args(["--pattern-lane-share", "0"])
+    assert main.config_from_args(off).pattern_lane_share == 0.0
+    with pytest.raises(ValueError, match="pattern_lane_share"):
+        main._enforce_model_training_contract(main.PipelineConfig(pattern_lane_share=0.9))
+
+
+# ---- golden set ------------------------------------------------------------------------------------------
+def test_golden_check_counts_confirmed_entities_present_in_the_window(tmp_path):
+    labels = tmp_path / "reviewed_labels.csv"
+    pd.DataFrame({"entity_id": ["A", "B", "C", "D", "Z"], "codmes": "202406",
+                  "target": ["1", "1", "1", "0", "1"],
+                  "label_status": ["confirmed", "confirmed", "uncertain", "confirmed", "confirmed"]}).to_csv(labels, index=False)
+    out = pr.golden_check(str(labels), oot_entities=["A", "B", "C", "D"], queue_entities=["A", "D"])
+    assert (out["n_golden"], out["n_present"], out["n_in_queue"], out["missing"]) == (3, 2, 1, ["B"])
+    assert out["capture"] == pytest.approx(0.5)
+    assert pr.golden_check(str(tmp_path / "none.csv"), ["A"], ["A"])["status"] == "no_labels"
+
+
+def test_register_and_set_status_print_what_the_lane_will_do(tmp_path, capsys):
+    base = ["--registry", str(tmp_path / "reg.jsonl")]
+    cli.main(base + ["register", "--name", "Ruleteo", "--status", "confirmed", "--variables", "a,b",
+                     "--decided-by", "Ana Perez", "--reason", REASON])
+    assert "Carril de patrones" in capsys.readouterr().out
+    cli.main(base + ["set-status", "P-0001", "benign", "--decided-by", "Ana Perez", "--reason", "Revisado de nuevo"])
+    assert "no lo promueve" in capsys.readouterr().out

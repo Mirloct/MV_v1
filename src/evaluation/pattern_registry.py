@@ -52,7 +52,7 @@ from src.utils import paths
 
 __all__ = ["STATUSES", "MIN_REASON_CHARS", "DEFAULT_MIN_CAPTURE", "REGRESSION_DROP", "PatternRegistryError",
            "validate_record", "append_record", "read_registry", "current_patterns", "derive_signature",
-           "memory_check", "with_history", "novelty", "render_memory_markdown", "pattern_memory_phase"]
+           "memory_check", "pattern_lane_scores", "golden_check", "with_history", "novelty", "render_memory_markdown", "pattern_memory_phase"]
 
 STATUSES = ("confirmed", "benign", "watch", "retired")
 MIN_REASON_CHARS = 15
@@ -213,10 +213,15 @@ def _verdict(pattern: Mapping, n_match: int, capture: Optional[float], min_captu
 
 def memory_check(df: pd.DataFrame, numeric: Sequence[str], train_mask: np.ndarray, oot_mask: np.ndarray,
                  entities: Sequence, queue_entities: Iterable, patterns: Mapping[str, Mapping],
-                 min_capture: float = DEFAULT_MIN_CAPTURE) -> dict:
-    """Per registered pattern: matching OOT entities, how many the queue holds, how many it leaks."""
+                 min_capture: float = DEFAULT_MIN_CAPTURE, lane_entities: Iterable = ()) -> dict:
+    """Per registered pattern: matching OOT entities, how many the queue holds, how many it leaks.
+
+    ``lane_entities`` are the entities the pattern lane placed in the queue; ``n_by_lane`` says how many of a
+    pattern's queued entities got there only through the lane, so the lane's contribution is on record.
+    """
     ent = np.asarray([str(e) for e in entities])
     queue = {str(e) for e in queue_entities}
+    lane = {str(e) for e in lane_entities}
     reference = robust_reference(df.loc[train_mask, list(numeric)])
     oot_idx = np.flatnonzero(oot_mask)
     rows, oot_ent = df.iloc[oot_idx], ent[oot_idx]
@@ -230,12 +235,54 @@ def memory_check(df: pd.DataFrame, numeric: Sequence[str], train_mask: np.ndarra
         cap = _capture(len(matched), len(in_queue))
         out.append({"pattern_id": pid, "name": pat["name"], "status": pat["status"],
                     "signature": pat["signature"], "n_match": len(matched), "n_in_queue": len(in_queue),
-                    "n_below_cut": len(below), "queue_share": len(in_queue) / max(1, len(queue)),
+                    "n_below_cut": len(below), "n_by_lane": len(matched & lane), "queue_share": len(in_queue) / max(1, len(queue)),
                     "thin": 0 < len(matched) < SMALL_N,
                     "verdict": _verdict(pat, len(matched), cap["capture"], min_capture), **cap})
         if pat["status"] in ("confirmed", "watch"):
             leaks += [{"pattern_id": pid, "entity_id": e} for e in below]
     return {"patterns": out, "n_queue": len(queue), "min_capture": min_capture, "leaks": leaks}
+
+
+def pattern_lane_scores(df: pd.DataFrame, numeric: Sequence[str], train_mask: np.ndarray, oot_mask: np.ndarray,
+                        patterns: Mapping[str, Mapping]) -> np.ndarray:
+    """Per row, how strongly it carries a *confirmed* pattern (0 = none), for the queue lane.
+
+    Only OOT rows that match a confirmed signature score above 0; the value is the share of the row's
+    deviation that sits on the signature variables (best pattern wins). ``benign``, ``watch`` and
+    ``retired`` patterns never lift anything.
+    """
+    out = np.zeros(len(df), dtype=float)
+    confirmed = [p for p in patterns.values() if p["status"] == "confirmed"]
+    if not confirmed or not np.any(oot_mask):
+        return out
+    reference = robust_reference(df.loc[train_mask, list(numeric)])
+    idx = np.flatnonzero(oot_mask)
+    rows = df.iloc[idx]
+    for pat in confirmed:
+        sig = pat["signature"]
+        if any(v not in rows.columns or v not in reference.index for v in sig["variables"]):
+            continue
+        hit = signature_membership(rows, reference, sig["variables"], sig["min_share"], sig["min_z"])
+        mass = deviation_profile(rows, reference)[sig["variables"]].sum(axis=1).to_numpy()
+        out[idx] = np.maximum(out[idx], np.where(hit, mass, 0.0))
+    return out
+
+
+def golden_check(labels_path: str, oot_entities: Iterable, queue_entities: Iterable) -> dict:
+    """Entities analysts confirmed that are present in this run's OOT rows: how many the queue still holds."""
+    if not os.path.isfile(labels_path):
+        return {"status": "no_labels", "n_present": 0, "n_in_queue": 0, "missing": []}
+    frame = pd.read_csv(labels_path, dtype=str, keep_default_na=False)
+    if not {"entity_id", "target"} <= set(frame.columns):
+        return {"status": "no_labels", "n_present": 0, "n_in_queue": 0, "missing": []}
+    target = pd.to_numeric(frame["target"], errors="coerce")
+    status_ok = frame["label_status"].isin(["confirmed", "adjudicated"]) if "label_status" in frame else True
+    golden = set(frame.loc[(target == 1) & status_ok, "entity_id"].astype(str))
+    present = golden & {str(e) for e in oot_entities}
+    queue = {str(e) for e in queue_entities}
+    cap = _capture(len(present), len(present & queue))
+    return {"status": "checked" if golden else "no_confirmed", "n_golden": len(golden), "n_present": len(present),
+            "n_in_queue": len(present & queue), "missing": sorted(present - queue), **cap}
 
 
 def _previous_captures(history_path: str, run_id: str) -> dict:
@@ -293,6 +340,41 @@ def novelty(dominance: Mapping, patterns: Mapping[str, Mapping], min_overlap: fl
     return fresh
 
 
+def _golden_lines(gold: Mapping) -> list:
+    if gold.get("status") != "checked":
+        return []
+    cap = "—" if gold["capture"] is None else f"{gold['capture']:.0%}"
+    return ["## Casos confirmados (conjunto de oro)", "",
+            f"De {gold['n_golden']} entidades confirmadas por analistas, {gold['n_present']} están en la ventana "
+            f"de esta corrida y {gold['n_in_queue']} están en la cola (captura {cap}). Las que no están "
+            "figuran en `pattern_memory_leaks.csv` con patrón `golden`.", ""]
+
+
+def _fresh_lines(fresh: Sequence[Mapping]) -> list:
+    if not fresh:
+        return []
+    lines = ["## Patrones nuevos en la cola (no registrados)", "",
+             "| Modelo | Variables | Parte de la cola |", "|---|---|---|"]
+    lines += [f"| {f['model']} | {', '.join(f['variables'])} | {f['share']:.0%} |" for f in fresh]
+    return lines + ["", "Cuando un analista los revise: `register` si se confirman o si se descartan (estado "
+                    "`benign`). Si no se registran, la próxima corrida no sabrá que ya se vieron.", ""]
+
+
+def _row_line(r: Mapping) -> str:
+    cap = "—" if r["capture"] is None else f"{r['capture']:.0%} [{r['capture_ci'][0]:.0%}, {r['capture_ci'][1]:.0%}]"
+    flags = (" (n pequeño)" if r["thin"] else "") + (" REGRESIÓN" if r.get("regressed") else "")
+    return (f"| {r['pattern_id']} {r['name']} | {r['status']} | {r['n_match']} | {r['n_in_queue']} | "
+            f"{r['n_by_lane']} | {r['n_below_cut']} | {cap} | {r['verdict']}{flags} |")
+
+
+_LEGEND = ("* **held**: la cola retiene el patrón confirmado. **leaking**: parte de las entidades que coinciden quedó "
+           "bajo el corte; la lista está en `pattern_memory_leaks.csv` para revisión humana. **absent**: ninguna "
+           "entidad coincide en esta ventana, lo que no prueba que el modelo siga detectándolo. **benign**: patrón "
+           "descartado por analistas; la columna 'En la cola' dice cuánto de la cola consume (no se excluye nada sin "
+           "segunda pasada con motivo escrito). **Por el carril**: entidades que están en la cola solo por el carril "
+           "de patrones; si son casi todas, los detectores ya no ordenan ese patrón.")
+
+
 def render_memory_markdown(check: Optional[Mapping], fresh: Sequence[Mapping], registry_path: str) -> str:
     lines = ["# Memoria de patrones", "",
              f"Registro: `{registry_path}` (solo se agrega; cada línea encadena el hash de la anterior). "
@@ -304,25 +386,10 @@ def render_memory_markdown(check: Optional[Mapping], fresh: Sequence[Mapping], r
     else:
         lines += [f"Cola que ve el agente: {check['n_queue']} entidades. Umbral de captura de un patrón "
                   f"confirmado: {check['min_capture']:.0%}.", "",
-                  "| Patrón | Estado | Coinciden (OOT) | En la cola | Bajo el corte | Captura [IC 95%] | Veredicto |",
-                  "|---|---|---|---|---|---|---|"]
-        for r in rows:
-            cap = "—" if r["capture"] is None else f"{r['capture']:.0%} [{r['capture_ci'][0]:.0%}, {r['capture_ci'][1]:.0%}]"
-            flags = (" (n pequeño)" if r["thin"] else "") + (" REGRESIÓN" if r.get("regressed") else "")
-            lines.append(f"| {r['pattern_id']} {r['name']} | {r['status']} | {r['n_match']} | {r['n_in_queue']} | "
-                         f"{r['n_below_cut']} | {cap} | {r['verdict']}{flags} |")
-        lines += ["", "* **held**: la cola retiene el patrón confirmado. **leaking**: parte de las entidades "
-                  "que coinciden quedó bajo el corte; la lista está en `pattern_memory_leaks.csv` para revisión "
-                  "humana. **absent**: ninguna entidad coincide en esta ventana, lo que no prueba que el modelo "
-                  "siga detectándolo. **benign**: patrón descartado por analistas; la columna 'En la cola' dice "
-                  "cuánto de la cola consume (no se excluye nada sin segunda pasada con motivo escrito).", ""]
-    if fresh:
-        lines += ["## Patrones nuevos en la cola (no registrados)", "",
-                  "| Modelo | Variables | Parte de la cola |", "|---|---|---|"]
-        lines += [f"| {f['model']} | {', '.join(f['variables'])} | {f['share']:.0%} |" for f in fresh]
-        lines += ["", "Cuando un analista los revise: `register` si se confirman o si se descartan (estado "
-                  "`benign`). Si no se registran, la próxima corrida no sabrá que ya se vieron.", ""]
-    return "\n".join(lines)
+                  "| Patrón | Estado | Coinciden (OOT) | En la cola | Por el carril | Bajo el corte | Captura [IC 95%] | Veredicto |",
+                  "|---|---|---|---|---|---|---|---|"]
+        lines += [_row_line(r) for r in rows] + ["", _LEGEND, ""]
+    return "\n".join(lines + _golden_lines((check or {}).get("golden") or {}) + _fresh_lines(fresh))
 
 
 def _write_outputs(out_dir: str, summary: Mapping, check: Mapping, fresh: Sequence, registry_path: str) -> None:
@@ -331,33 +398,41 @@ def _write_outputs(out_dir: str, summary: Mapping, check: Mapping, fresh: Sequen
         json.dump(summary, fh, indent=2, ensure_ascii=False, default=float)
     with open(os.path.join(out_dir, "pattern_memory.md"), "w", encoding="utf-8") as fh:
         fh.write(render_memory_markdown(check, fresh, registry_path))
-    pd.DataFrame(check["leaks"], columns=["pattern_id", "entity_id"]).to_csv(
+    golden_missing = [{"pattern_id": "golden", "entity_id": e} for e in (check.get("golden") or {}).get("missing", [])]
+    pd.DataFrame(check["leaks"] + golden_missing, columns=["pattern_id", "entity_id"]).to_csv(
         os.path.join(out_dir, "pattern_memory_leaks.csv"), index=False)
+
+
+def _log_rows(logger, check: Mapping, fresh: Sequence) -> None:
+    for row in check["patterns"]:
+        logger.log(30 if row["verdict"] == "leaking" or row.get("regressed") else 20,
+                   "Pattern memory %s %s: %s (%d match, %d in queue)", row["pattern_id"], row["name"],
+                   row["verdict"] + (" REGRESSED" if row.get("regressed") else ""), row["n_match"], row["n_in_queue"])
+    if fresh:
+        logger.info("Pattern memory: %d queue pattern(s) are not registered; see pattern_memory.md.", len(fresh))
 
 
 def pattern_memory_phase(df: pd.DataFrame, numeric: Sequence[str], masks: Mapping[str, np.ndarray],
                          entities: Sequence, queue_entities: Iterable, dominance: Mapping, run_id: str,
                          out_dir: str, logger, *, registry_path: Optional[str] = None,
-                         history_path: Optional[str] = None) -> dict:
+                         history_path: Optional[str] = None, lane_entities: Iterable = (),
+                         labels_path: Optional[str] = None) -> dict:
     """Run the check, write ``pattern_memory.{json,md}`` and the leak list; never raises (diagnostic)."""
     registry_path = registry_path or paths.PATTERN_REGISTRY_PATH
     history_path = history_path or paths.PATTERN_HISTORY_PATH
     try:
         patterns = current_patterns(read_registry(registry_path))
-        check = memory_check(df, numeric, masks["train"], masks["oot"], entities, queue_entities, dict(patterns))
+        check = memory_check(df, numeric, masks["train"], masks["oot"], entities, queue_entities, dict(patterns),
+                             lane_entities=lane_entities)
+        check["golden"] = golden_check(labels_path or os.path.join(paths.REVIEWED_LABELS_DIR, "reviewed_labels.csv"),
+                                       entities, queue_entities)
         check = with_history(check, history_path, run_id)
         fresh = novelty(dominance or {}, patterns)
         summary = {"run_id": run_id, "registry": registry_path, "n_registered": len(patterns),
-                   "patterns": check["patterns"], "novel": fresh, "n_queue": check["n_queue"],
+                   "patterns": check["patterns"], "golden": check["golden"], "novel": fresh, "n_queue": check["n_queue"],
                    "min_capture": check["min_capture"]}
         _write_outputs(out_dir, summary, check, fresh, registry_path)
-        for row in check["patterns"]:
-            logger.log(30 if row["verdict"] == "leaking" or row.get("regressed") else 20,
-                       "Pattern memory %s %s: %s (%d match, %d in queue)", row["pattern_id"], row["name"],
-                       row["verdict"] + (" REGRESSED" if row.get("regressed") else ""), row["n_match"],
-                       row["n_in_queue"])
-        if fresh:
-            logger.info("Pattern memory: %d queue pattern(s) are not registered; see pattern_memory.md.", len(fresh))
+        _log_rows(logger, check, fresh)
         return summary
     except Exception as exc:  # noqa: BLE001 - diagnostic; the log and the result say why
         logger.warning("Pattern memory failed (%s: %s); the run continues.", type(exc).__name__, exc)

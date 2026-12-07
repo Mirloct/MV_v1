@@ -277,6 +277,7 @@ CONFIG_KEYS: dict[str, tuple[str, Callable[[Any], Any]]] = {
     "fusion.own_history_scale": ("own_history_scale", _choice("raw", "log")),
     "fusion.own_history_context": ("own_history_context", _choice("none", "period")),
     "fusion.own_history_lane_share": ("own_history_lane_share", _lane_share),
+    "fusion.pattern_lane_share": ("pattern_lane_share", _lane_share),
 }
 
 

@@ -1,7 +1,7 @@
 # Runbook de despliegue y prueba, paso a paso
 
 Para quien instala y prueba el proyecto por primera vez en el entorno aislado.
-Creado: 2026-12-07 (main después de los PR #20–#27). Fuentes: `main.py --help`,
+Creado: 2026-12-07 (main después de los PR #20–#27 y #29). Fuentes: `main.py --help`,
 `configs/pipeline.yaml`, `tools/real_data_evidence_packet.py`, los scripts de
 `scripts/` y `CHANGELOG.md`. Si un comando de aquí no coincide con `--help`,
 manda `--help`: avisar para corregir este archivo.
@@ -149,7 +149,7 @@ Con datos reales, ninguno de los dos debe aplicarse.
   los 3 últimos de OOT).
 - No subas el CSV a GitHub. `artifacts/` está fuera de Git a propósito.
 
-**Qué cambió (2026-12-07, PR #27).** Antes, si copiabas el panel real encima de
+**Qué cambió (2026-12-07, PR #29).** Antes, si copiabas el panel real encima de
 `data.csv` y dejabas la marca, la corrida seguía creyendo que era sintético:
 guardaba los modelos en `_dev` y medía contra las respuestas del panel inventado.
 Ahora la marca guarda tamaño y SHA-256 del archivo que describe; si no coincide, el
@@ -299,7 +299,7 @@ corrida no se cita: la tarjeta lo nombra como desactualizado.
 **Sale bien si** los siete existen y tienen la fecha de esta corrida, y el log
 **no** tiene `Default re-check failed`.
 
-Hasta el PR #27 incluido, el re-chequeo (fila 4) fallaba siempre con
+Antes del PR #29, el re-chequeo (fila 4) fallaba siempre con
 `KeyError: 'fusion_cauchy'` y `real_data_default_check.md` no se escribía. Si ves
 ese error, tu copia es anterior a la corrección: actualiza main.
 
@@ -385,7 +385,7 @@ ciego, para que el analista no sepa cuál es cuál. Es la única forma honesta d
 
 **Qué cambió.** La hoja es nueva (PR #24) y se escribe en cada corrida. La clave
 para deshacer el orden ciego (`audit_worksheet_key.csv`) no se le da al analista.
-Desde el PR #27 se leen `.xlsx` y CSV con `;` (lo que guarda Excel en español).
+Desde el PR #29 se leen `.xlsx` y CSV con `;` (lo que guarda Excel en español).
 Antes, los dos fallaban y la corrida seguía sin etiquetas, sin que se notara.
 
 **Sale bien si** la siguiente corrida registra la compuerta 4.5 en el log

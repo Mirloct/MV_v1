@@ -11,6 +11,26 @@ the later one says so, but earlier numbers are not deleted.
 
 ---
 
+## 2026-12-07 — Round 2: own_z fix confirmed, reserved own-history lane, foundation-model feasibility
+
+* **Generator.** Optional history shapes in `src/data/synthetic.py`: flat-history
+  spikes, early jumps (3rd–4th observed month of a late entrant) and clean late
+  entrants. Off by default and drawn from their own random stream, so default
+  panels are byte-identical (`tests/test_history_shapes.py`).
+* **Pre-registered F5–F7** (`docs/panel_features.md`, committed before the seeds
+  were generated). On seeds 801–820, robust `own_z` vs classic: flat-spike AUC
+  0.62 → 0.99, short-history false alarms 0.44 → 0.19, early-jump AUC
+  0.96 → 0.74 (by design). Inside the forest there is no difference. On seeds
+  701–720, a 25% own-history lane takes P95 local recall from 0.051 to 0.169 and
+  macro from 0.461 to 0.495; collective drops from 0.952 to 0.875. All
+  supported claims have Holm p < 0.05.
+* **Found:** forests with panel features read "no history" as normal (FUS-018);
+  open, with a candidate fix to test.
+* **Feasibility:** `docs/foundation_model_challenger.md` (TabPFN-OD,
+  OutFormer). Feasible offline; blocked on a licence decision; would not by
+  itself fix the within-entity gap.
+* **No default changed** (AGENTS.md rule 9).
+
 ## 2026-12-07 — Identity-document type codebook
 
 * **Codebook.** Pablo gave the meaning of the document-type codes (2026-12-05):

@@ -346,13 +346,17 @@ FAMILIES = {
 }
 
 
+def _family_applies(runs, ref, arms, metrics) -> bool:
+    """Every arm was run and the reference has every metric (shape metrics need --shapes)."""
+    first = runs[0]["arms"]
+    return all(a in first for a in [ref, *arms]) and all(np.isfinite(first[ref].get(m, np.nan)) for m in metrics)
+
+
 def family_tests(runs) -> dict:
     out = {}
     for fam, (ref, arms, metrics) in FAMILIES.items():
-        if any(a not in runs[0]["arms"] for a in [ref, *arms]):
+        if not _family_applies(runs, ref, arms, metrics):
             continue
-        if any(not np.isfinite(runs[0]["arms"][ref].get(m, np.nan)) for m in metrics):
-            continue                      # e.g. shape metrics on a run without --shapes
         cells = {(a, m): paired_comparison([r["arms"][a][m] for r in runs], [r["arms"][ref][m] for r in runs])
                  for a in arms for m in metrics}
         adj = holm_adjust([c.p_wilcoxon for c in cells.values()])

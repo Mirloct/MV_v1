@@ -967,6 +967,30 @@ def _inject_anomalies(
 _SHAPE_OOT_PERIODS = 3
 
 
+def _plant_flat_spike(rows, bal, pidx, labels, rng, first_oot: int, n_periods: int) -> None:
+    """Constant balance before one OOT month, then 1.8-2.5x that level (in place)."""
+    level = float(np.nanmedian(bal[rows])) if np.isfinite(bal[rows]).any() else 1000.0
+    spike_p = int(rng.integers(first_oot, n_periods))
+    bal[rows] = level
+    hit = rows[pidx[rows] == spike_p]
+    bal[hit] = level * rng.uniform(1.8, 2.5)
+    labels[hit] = "flat_spike"
+
+
+def _plant_early_jump(rows, bal, pidx, labels, keep, rng, first_oot: int, n_periods: int) -> None:
+    """Late entry so an OOT month is the 3rd or 4th observed; that month moves 4-6x (in place)."""
+    k = int(rng.integers(3, 5))
+    jump_p = int(rng.integers(first_oot, n_periods))
+    entry = jump_p - (k - 1)
+    keep[rows[pidx[rows] < entry]] = False
+    hit = rows[pidx[rows] == jump_p]
+    prior = bal[rows[(pidx[rows] >= entry) & (pidx[rows] < jump_p)]]
+    level = float(np.nanmedian(prior)) if np.isfinite(prior).any() else float(np.nanmedian(bal[rows]))
+    factor = rng.uniform(4.0, 6.0)
+    bal[hit] = level * (factor if rng.random() < 0.5 else 1.0 / factor)
+    labels[hit] = "early_jump"
+
+
 def _inject_history_shapes(df: pd.DataFrame, ground_truth: pd.DataFrame, seed: int, n_periods: int,
                            logger: logging.Logger, frac_flat_spike: float = 0.0,
                            frac_early_jump: float = 0.0, frac_late_entry: float = 0.0) -> tuple:
@@ -993,25 +1017,9 @@ def _inject_history_shapes(df: pd.DataFrame, ground_truth: pd.DataFrame, seed: i
     bal = df["account_balance"].to_numpy(dtype="float64", copy=True)
 
     for e in flat:
-        rows = np.flatnonzero(ents == e)
-        level = float(np.nanmedian(bal[rows])) if np.isfinite(bal[rows]).any() else 1000.0
-        spike_p = int(rng.integers(first_oot, n_periods))
-        bal[rows] = level
-        hit = rows[pidx[rows] == spike_p]
-        bal[hit] = level * rng.uniform(1.8, 2.5)
-        labels[hit] = "flat_spike"
+        _plant_flat_spike(np.flatnonzero(ents == e), bal, pidx, labels, rng, first_oot, n_periods)
     for e in jump:
-        rows = np.flatnonzero(ents == e)
-        k = int(rng.integers(3, 5))                          # jump at the 3rd or 4th observed month
-        jump_p = int(rng.integers(first_oot, n_periods))
-        entry = jump_p - (k - 1)
-        keep[rows[pidx[rows] < entry]] = False
-        hit = rows[pidx[rows] == jump_p]
-        prior = bal[rows[(pidx[rows] >= entry) & (pidx[rows] < jump_p)]]
-        level = float(np.nanmedian(prior)) if np.isfinite(prior).any() else float(np.nanmedian(bal[rows]))
-        factor = rng.uniform(4.0, 6.0)
-        bal[hit] = level * (factor if rng.random() < 0.5 else 1.0 / factor)
-        labels[hit] = "early_jump"
+        _plant_early_jump(np.flatnonzero(ents == e), bal, pidx, labels, keep, rng, first_oot, n_periods)
     for e in late:
         rows = np.flatnonzero(ents == e)
         entry = int(rng.integers(first_oot - 2, n_periods - 1))

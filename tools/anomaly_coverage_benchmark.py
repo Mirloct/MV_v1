@@ -72,7 +72,12 @@ from src.models.fusion import ScoreCalibrator, fuse_surprisals  # noqa: E402
 from src.models.own_history import OwnHistoryDetector  # noqa: E402
 from src.preprocessing import fit_transform_panel, split_matrix_for_model  # noqa: E402
 
-TYPES = ("contextual", "local", "global", "collective")
+TYPES = ("contextual", "local", "global", "collective", "flat_spike", "early_jump")
+#: Optional history shapes for families F6/F7 (`--shapes`), fractions of entities.
+SHAPES = {"frac_flat_spike": 0.015, "frac_early_jump": 0.015, "frac_late_entry": 0.03}
+#: Reserved-capacity lanes for the own-history detector (family F5): share of the queue.
+LANES = {"lane10_own_history": 0.10, "lane25_own_history": 0.25}
+SHORT_HISTORY_MAX_PRIOR = 3
 FPR = 0.05
 TAXONOMY_ARMS = ("fusion_shipped", "fusion_shipped_own_history", "own_history", "if_robust")
 PANEL_COLS = ("account_balance", "monthly_transactions_amount", "withdrawal_amount", "income",
@@ -151,6 +156,42 @@ def _vae_scores(df, schema, train, val, seed, workdir):
     return _vae(X_std, train, val, seed, workdir, "cov")
 
 
+def _own_z_feature_max(df, schema, train, seed, method, min_history=3):
+    """Largest |own_z| of the pipeline's panel features, classic (mean/std) or robust (R-10)."""
+    X, _k, names = fit_transform_panel(df, schema, fit_mask=train, numeric_transform="passthrough",
+                                       impute_numeric="zero", add_panel_features=True, random_state=seed,
+                                       panel_feature_cols=PANEL_COLS, own_z_method=method,
+                                       own_z_min_history=min_history)
+    cols = [i for i, n in enumerate(names) if n.endswith("_own_z")]
+    return np.abs(np.asarray(X, dtype=float)[:, cols]).max(axis=1)
+
+
+def lane_scores(primary, lane, oot, ents, share) -> np.ndarray:
+    """Scores whose P95 entity queue = top (k - q) by ``primary``, then the q best by ``lane`` not yet in it.
+
+    Queue policy, not a new detector. q = round(share * k) slots are reserved for
+    the lane detector's highest entities that the primary queue did not already
+    take (a lane that re-queued the primary's own picks would add nothing: the
+    own-history detector's top entities are mostly globals the fusion already
+    has). The chosen entities' OOT rows are lifted above every other row, in
+    queue order, so the entity-deduplicated P95 queue is exactly this set.
+    """
+    k = _entity_queue_rows(primary, oot, ents)[1]
+    q = int(round(share * k))
+    idx = np.flatnonzero(oot)
+
+    def by_entity(s):
+        return pd.Series(s[idx], index=idx).groupby(ents[idx]).max().sort_values(ascending=False, kind="stable")
+
+    first = list(by_entity(primary).index[:k - q])
+    taken = set(first)
+    extra = [e for e in by_entity(lane).index if e not in taken][:q]
+    order = {e: i for i, e in enumerate(first + extra)}
+    base = pd.Series(primary).rank(pct=True).to_numpy()          # in (0, 1]
+    bonus = np.array([len(order) - order[e] if (o and e in order) else 0.0 for e, o in zip(ents, oot)])
+    return np.where(bonus > 0, 2.0 + bonus, base)
+
+
 def build_arms(df, schema, train, val, seed, workdir, with_vae=True) -> tuple[dict, OwnHistoryDetector]:
     arms = {"if_robust": _forest(df, schema, train, val, seed, add_panel_features=False)[1]}
     X_ctx, arms["if_panel_ctx"] = _forest(df, schema, train, val, seed, add_panel_features=True,
@@ -165,7 +206,20 @@ def build_arms(df, schema, train, val, seed, workdir, with_vae=True) -> tuple[di
         pair = {"iforest": arms["if_robust"], "vae": arms["vae"]}
         arms["fusion_shipped"] = _fuse(pair, val)
         arms["fusion_shipped_own_history"] = _fuse({**pair, "own_history": arms["own_history"]}, val)
+    arms["own_z_feat_classic"] = _own_z_feature_max(df, schema, train, seed, "classic")
+    arms["own_z_feat_robust"] = _own_z_feature_max(df, schema, train, seed, "robust")
+    arms["own_z_feat_robust_h5"] = _own_z_feature_max(df, schema, train, seed, "robust", min_history=5)
+    arms["if_panel_classic"] = _forest(df, schema, train, val, seed, add_panel_features=True,
+                                       contextual_residual="period", own_z_method="classic")[1]
     return arms, det
+
+
+def add_lanes(arms, oot, ents) -> None:
+    """Family F5 arms: the shipped fusion with own-history, plus a reserved own-history lane."""
+    if "fusion_shipped_own_history" not in arms:
+        return
+    for name, share in LANES.items():
+        arms[name] = lane_scores(arms["fusion_shipped_own_history"], arms["own_history"], oot, ents, share)
 
 
 # -- metrics -------------------------------------------------------------------- #
@@ -192,17 +246,28 @@ def type_separability(scores, types, oot, ents) -> dict:
         y = np.r_[np.zeros(clean.size), np.ones(pos.size)]
         out[f"auc_{t}"] = float(roc_auc_score(y, np.r_[clean, pos]))
         out[f"tpr5_{t}"] = float(np.mean(pos > cut))
-    out["auc_macro"] = float(np.nanmean([out[f"auc_{t}"] for t in TYPES]))
+    out["auc_macro"] = float(np.nanmean([out[f"auc_{t}"] for t in TYPES[:4]]))
     return out
 
 
-def arm_metrics(arms, types, oot, ents) -> dict:
+def short_history_fpr(scores, types, oot, ents, short) -> float:
+    """Share of clean short-history entities above the clean entities' 95% quantile (0.05 = no bias)."""
+    ent = _entity_frame(scores, types, oot, ents)
+    clean = ent.loc[ent["t"] == "none", "s"]
+    sel = clean[clean.index.isin(short)]
+    if sel.empty:
+        return float("nan")
+    return float(np.mean(sel.to_numpy() > np.quantile(clean.to_numpy(), 1 - FPR)))
+
+
+def arm_metrics(arms, types, oot, ents, short=()) -> dict:
     y = types != "none"
     out = {}
     for name, s in arms.items():
         q, _k = _entity_queue_rows(s, oot, ents)
         ent = _entity_frame(s, types, oot, ents)
         out[name] = {**_recall(q, types, oot, ents), **type_separability(s, types, oot, ents),
+                     "fpr5_short": short_history_fpr(s, types, oot, ents, short),
                      "oot_entity_pr_auc": float(average_precision_score(ent["t"] != "none", ent["s"])),
                      "oot_pr_auc": float(average_precision_score(y[oot], s[oot]))}
     return out
@@ -242,16 +307,27 @@ def fp_taxonomy(arms, types, oot, ents, slices) -> dict:
 
 
 # -- driver ---------------------------------------------------------------------- #
-def run_once(seed: int, n_individuals: int, workdir: str, with_vae: bool = True) -> dict:
-    df, schema, types, split, ents = _load_seed(seed, n_individuals, workdir)
+def _short_history_entities(df, schema, oot) -> set:
+    """OOT entities with at most ``SHORT_HISTORY_MAX_PRIOR`` prior periods at their last OOT row."""
+    prior = df.groupby(schema.entity_col).cumcount().to_numpy()
+    f = pd.DataFrame({"e": df[schema.entity_col].astype(str).to_numpy(), "p": prior})[oot]
+    last = f.groupby("e")["p"].max()
+    return set(last.index[last <= SHORT_HISTORY_MAX_PRIOR])
+
+
+def run_once(seed: int, n_individuals: int, workdir: str, with_vae: bool = True, shapes: bool = False) -> dict:
+    df, schema, types, split, ents = _load_seed(seed, n_individuals, workdir, **(SHAPES if shapes else {}))
     train, val, oot = split.train_mask, split.val_mask, split.oot_mask
     arms, det = build_arms(df, schema, train, val, seed, workdir, with_vae)
+    add_lanes(arms, oot, ents)
+    short = _short_history_entities(df, schema, oot)
     pop = _population(types, oot, ents)
     k = _entity_queue_rows(arms["if_robust"], oot, ents)[1]
     slices = _entity_slices(df, schema, oot, det)
     return {"seed": seed, "queue_capacity": k, "chance_recall": chance_recall(k, pop["n_entities_oot"]),
             "population": pop, "validation_months": sorted(set(pd.to_datetime(df.loc[val, schema.time_col]).dt.month)),
-            "arms": arm_metrics(arms, types, oot, ents), "fp_taxonomy": fp_taxonomy(arms, types, oot, ents, slices)}
+            "n_short_history_clean": len(short), "shapes": bool(shapes),
+            "arms": arm_metrics(arms, types, oot, ents, short), "fp_taxonomy": fp_taxonomy(arms, types, oot, ents, slices)}
 
 
 # Pre-registered families: (reference, [arms], [metrics]); Holm over arms x metrics in each.
@@ -261,6 +337,12 @@ FAMILIES = {
     "F2_log_period_vs_raw": ("own_raw", ["own_history"], ["auc_local", "auc_contextual"]),
     "F3_density_on_panel_view": ("if_panel_ctx", ["knn_panel", "lof_panel"], ["auc_macro", "auc_local"]),
     "F4_peer_vs_month_residual": ("if_panel_ctx", ["if_panel_peer"], ["auc_contextual"]),
+    # Round 2 (2026-12-07), pre-registered in docs/panel_features.md before seeds 701-720 / 801-820.
+    "F5_reserved_own_history_lane": ("fusion_shipped_own_history", list(LANES),
+                                     ["local", "contextual", "macro_types"]),
+    "F6_robust_vs_classic_own_z": ("own_z_feat_classic", ["own_z_feat_robust", "own_z_feat_robust_h5"],
+                                   ["auc_flat_spike", "auc_early_jump", "fpr5_short"]),
+    "F7_forest_robust_vs_classic_own_z": ("if_panel_classic", ["if_panel_ctx"], ["auc_flat_spike", "fpr5_short"]),
 }
 
 
@@ -269,6 +351,8 @@ def family_tests(runs) -> dict:
     for fam, (ref, arms, metrics) in FAMILIES.items():
         if any(a not in runs[0]["arms"] for a in [ref, *arms]):
             continue
+        if any(not np.isfinite(runs[0]["arms"][ref].get(m, np.nan)) for m in metrics):
+            continue                      # e.g. shape metrics on a run without --shapes
         cells = {(a, m): paired_comparison([r["arms"][a][m] for r in runs], [r["arms"][ref][m] for r in runs])
                  for a in arms for m in metrics}
         adj = holm_adjust([c.p_wilcoxon for c in cells.values()])
@@ -313,10 +397,12 @@ def main(argv=None) -> None:
     ap.add_argument("--seed-start", type=int, default=901, help="901-905 are the spent development seeds")
     ap.add_argument("--n-individuals", type=int, default=2000)
     ap.add_argument("--no-vae", action="store_true", help="skip the VAE and both fusion arms (fast)")
+    ap.add_argument("--shapes", action="store_true",
+                    help="plant the optional history shapes (flat spikes, early jumps, late entrants) for F6/F7")
     ap.add_argument("--out", default=".")
     args = ap.parse_args(argv)
     with tempfile.TemporaryDirectory() as tmp:
-        runs = [run_once(s, args.n_individuals, tmp, not args.no_vae)
+        runs = [run_once(s, args.n_individuals, tmp, not args.no_vae, args.shapes)
                 for s in range(args.seed_start, args.seed_start + args.seeds)]
     table = summarise(runs)
     tests = family_tests(runs)
@@ -331,7 +417,8 @@ def main(argv=None) -> None:
             print(f"  {k:42s} {c['mean_diff']:+.3f} [{c['ci_low']:+.3f}, {c['ci_high']:+.3f}] "
                   f"W/T/L {c['wins']}/{c['ties']}/{c['losses']} p_holm={c['p_holm']:.3g}")
     os.makedirs(args.out, exist_ok=True)
-    name = f"anomaly_coverage_benchmark_seeds{args.seed_start}-{args.seed_start + args.seeds - 1}.json"
+    name = (f"anomaly_coverage_benchmark{'_shapes' if args.shapes else ''}"
+            f"_seeds{args.seed_start}-{args.seed_start + args.seeds - 1}.json")
     with open(os.path.join(args.out, name), "w", encoding="utf-8") as fh:
         json.dump(result, fh, indent=2, default=lambda o: o.item() if hasattr(o, "item") else str(o))
 

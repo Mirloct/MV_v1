@@ -262,6 +262,49 @@ On real data, the per-run taxonomy of PR #18 (`src/evaluation/error_taxonomy.py`
 queue vs the R-07 random audit below the cut) is the version to read; this
 table is its synthetic counterpart with known labels.
 
+## Pre-registered round 2: seeds 701–720 (F5) and 801–820 (F6, F7)
+
+Written and committed before either seed block was generated. Development
+seeds 906–908 (registered as spent) were used only to make the code run and to
+choose the lane design and the extra `h5` arm, as stated below.
+
+**F5, reserved lane for the own-history detector** (default generator,
+`python tools/anomaly_coverage_benchmark.py --seed-start 701 --seeds 20`).
+F1 showed the Cauchy fusion dilutes `own_history` in the P95 queue (local
+0.045 vs `own_history` alone 0.350). A lane reserves q = 10% or 25% of the
+k queue slots: the fusion fills k − q, then the q best `own_history` entities
+the fusion did not already take. On dev seed 908, a lane that took
+`own_history`'s top entities regardless added nothing (they are globals the
+fusion already holds), so the lane takes only entities not already queued.
+
+| Arms | Reference | Metric | Predicted |
+|---|---|---|---|
+| `lane10_own_history`, `lane25_own_history` | `fusion_shipped_own_history` | P95 local recall (primary) | higher |
+| same | same | P95 macro recall over types | higher |
+| same | same | P95 contextual recall | no prediction (two-sided; reported as the cost or gain) |
+
+**F6, robust vs classic `own_z` (R-10)** and **F7, the same inside the
+forest**, on the generator with the optional history shapes (`--shapes`:
+flat-history spikes, early jumps at the 3rd–4th observed month, clean late
+entrants; `src/data/synthetic.py`), `--seed-start 801 --seeds 20 --no-vae`.
+`fpr5_short` = share of clean entities with ≤ 3 prior periods that score
+above the clean entities' 95% quantile (0.05 = no bias against short
+histories). On dev seeds 906–907, robust `own_z` with 3 prior values still
+over-flagged short histories (0.18 vs 0.05), so `own_z_feat_robust_h5`
+(minimum 5 prior values) is added as a second F6 arm.
+
+| Family | Arm(s) | Reference | Metric | Predicted |
+|---|---|---|---|---|
+| F6 | `own_z_feat_robust`, `own_z_feat_robust_h5` | `own_z_feat_classic` | `auc_flat_spike` | higher |
+| F6 | same | same | `auc_early_jump` | **lower** (robust abstains at 2 prior values, by design) |
+| F6 | same | same | `fpr5_short` | lower |
+| F7 | `if_panel_ctx` (robust own_z) | `if_panel_classic` | `auc_flat_spike`, `fpr5_short` | no difference (the forest dilutes own_z, as in F1) |
+
+Holm within each family (F5: 6 tests, F6: 6, F7: 2). A prediction is supported
+only with the predicted sign, a 95% CI excluding zero and Holm p < 0.05.
+
+RESULT_ROUND2
+
 ## Re-check on the real data
 
 Per AGENTS.md rule 9 ("default, then re-check on the real data"): before

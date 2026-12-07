@@ -262,6 +262,13 @@ class PipelineConfig:
     # was asked for. See src/models/fusion.py.
     score_fusion: Optional[bool] = None
     fusion_rule: str = "cauchy"
+    # Ledger 11.10: the own-history detector (src/models/own_history.py) as an
+    # optional THIRD fused score. Off by default (project rule: no default
+    # switch before the real-data run); the planted-anomaly re-check reports
+    # fusion with and without it on every run (decision "fusion_own_history").
+    fusion_own_history: bool = False
+    own_history_scale: str = "log"        # "raw" | "log" (sign(x) * log1p|x|)
+    own_history_context: str = "period"   # "none" | "period" (minus the period median)
     # Standardise the VAE's one-hot input on the train rows when not stacking.
     # Stacking always did this implicitly (build_stacked_matrix rescales every
     # column); measured to be what made the stacked VAE beat the parallel one.
@@ -835,6 +842,10 @@ def _explain_oot_rows(name, detector, scores, X_model, names_model, oot_row_mask
         return _explain_detector_rows(name, detector, scores, X_model, names_model, oot_row_mask, df)
     driver = detector.driver()
     idx_parts, text_parts = [], []
+    own = np.asarray(oot_row_mask, dtype=bool) & (driver == "own_history")
+    if own.any():   # ledger 11.10: rows the own-history score put in the queue
+        idx_parts.append(np.flatnonzero(own))
+        text_parts.extend(detector.detectors["own_history"].explain(detector.matrices["own_history"], own))
     for model in ("iforest", "vae"):
         rows = np.asarray(oot_row_mask, dtype=bool) & (driver == model)
         if rows.any():
@@ -930,7 +941,40 @@ _DRIFT_CONSEQUENCE = {
 }
 
 
-def _fusion_entry(config, models: dict, val_mask, logger, oot_mask=None) -> dict:
+def _own_history_detector(config, df, schema, train_mask):
+    """The own-history detector of ledger 11.10, fitted on train rows (scale floor only)."""
+    from src.data.loader import key_columns
+    from src.models.own_history import OwnHistoryDetector
+    from src.preprocessing.pipeline import _DEFAULT_PANEL_FEATURE_COLS
+
+    # features.panel_columns, else the built-in list if this panel has it, else every
+    # numeric non-key column (a real panel with unconfigured columns still gets a score).
+    numeric = [c for c in df.select_dtypes("number").columns if c not in key_columns(schema)]
+    columns = (list(config.panel_feature_cols) or [c for c in _DEFAULT_PANEL_FEATURE_COLS if c in numeric]
+               or numeric)
+    return OwnHistoryDetector(schema.entity_col, schema.time_col, columns=columns,
+                              scale=config.own_history_scale, context=config.own_history_context,
+                              min_history=config.own_z_min_history,
+                              floor_fraction=config.panel_scale_floor_fraction).fit(df, train_mask)
+
+
+def _own_history_member(config, df, schema, train_mask, logger) -> dict:
+    """``{"own_history": (detector, scores, params, frame, columns)}`` when configured, else ``{}``.
+
+    Ledger 11.10: a third fused score, off by default. A failure is blocking for
+    the same reason as the fusion itself: the user asked for this queue.
+    """
+    if not (config.score_fusion and config.fusion_own_history):
+        return {}
+    with log_phase("Phase 7b: own-history detector (third fused score)"):
+        det = _own_history_detector(config, df, schema, train_mask)
+        scores = det.score_samples(df)
+        logger.info("Own-history detector on %d columns (%s scale, context=%s): %.1f%% of rows have history",
+                    len(det.columns_), det.scale, det.context, 100.0 * float(np.mean(scores > 0)))
+    return {"own_history": (det, scores, det.params(), df.reset_index(drop=True), list(det.columns_))}
+
+
+def _fusion_entry(config, models: dict, val_mask, logger, oot_mask=None, extra_members=None) -> dict:
     """``{"fusion": (FusedScorer, fused_scores, params, X_if, names_if)}``, or ``{}`` when fusion is off.
 
     Each model's score is mapped to its empirical CDF on the validation rows
@@ -944,12 +988,13 @@ def _fusion_entry(config, models: dict, val_mask, logger, oot_mask=None) -> dict
 
     from src.models.fusion import fuse_detectors
 
+    members = {**{n: models[n] for n in ("iforest", "vae")}, **(extra_members or {})}
     with log_phase("Phase 7b: score fusion"):
         fused, scorer = fuse_detectors(
-            config.fusion_rule, {n: models[n][1] for n in ("iforest", "vae")}, val_mask,
-            detectors={n: models[n][0] for n in ("iforest", "vae")},
-            matrices={n: models[n][3] for n in ("iforest", "vae")},
-            feature_names={n: models[n][4] for n in ("iforest", "vae")},
+            config.fusion_rule, {n: m[1] for n, m in members.items()}, val_mask,
+            detectors={n: m[0] for n, m in members.items()},
+            matrices={n: m[3] for n, m in members.items()},
+            feature_names={n: m[4] for n, m in members.items()},
         )
         drivers = pd.Series(scorer.driver()).value_counts(normalize=True).round(3).to_dict()
         logger.info("Score fusion (%s, calibrated on %d validation rows): rows driven by %s",
@@ -1457,8 +1502,10 @@ def _dominance_null_scorer(models, preprocessor, feature_names, scoring_context,
         part = _score_frame(frame, preprocessor, feature_names, runtimes, scoring_context, oot)
         if "fusion" in models:
             scorer = models["fusion"][0]
-            part["fusion"] = fuse_surprisals(scorer.calibrator.transform_surprisal(
-                {n: part[n] for n in ("iforest", "vae")}), scorer.rule)
+            members = {n: part[n] for n in ("iforest", "vae")}
+            if "own_history" in scorer.detectors:   # ledger 11.10: same members as the shipped fusion
+                members["own_history"] = scorer.detectors["own_history"].score_samples(frame)[oot]
+            part["fusion"] = fuse_surprisals(scorer.calibrator.transform_surprisal(members), scorer.rule)
         out = {}
         for name, values in part.items():
             full = np.zeros(len(frame))
@@ -1494,9 +1541,38 @@ def _default_check_arms(config, ctx):
         return {"iforest_untransformed": forests["untransformed"].score_samples(x_u),
                 "iforest_shared": forests["shared"].score_samples(views["shared"].transform(frame, X)[rows]),
                 "ecod": ecod.score_samples(x_u),
-                "vae": _score_frame(frame, pre, names, vae_runtime, ctx["scoring_context"], rows)["vae"]}
+                "vae": _score_frame(frame, pre, names, vae_runtime, ctx["scoring_context"], rows)["vae"],
+                "own_history": own_history.score_samples(frame)[rows]}
 
+    # Ledger 11.10: always an arm here, whether or not the run fuses it, so the
+    # re-check can recommend turning it on (or off) from this panel's numbers.
+    own_history = _own_history_detector(config, ctx["df"], ctx["schema"], train)
     return panel, score_frame
+
+
+def _fusion_check_decisions(config, panel, score_frame, if_arm):
+    """Fusion arms and decisions of the re-check, with the members the run ships.
+
+    ``fusion_<rule>`` fuses the shipped members (IF view in use + VAE, plus
+    own_history when ``fusion_own_history`` is on); ``fusion_<rule>_own_history``
+    always adds it and ``fusion_<rule>_if_vae`` never does, so the decision
+    ``fusion_own_history`` compares the two on this panel (ledger 11.10).
+    """
+    from src.evaluation.default_check import with_fusion_arms
+    from src.models.fusion import FUSION_RULES
+
+    shipped = [if_arm, "vae"] + (["own_history"] if config.fusion_own_history else [])
+    score_frame = with_fusion_arms(panel, score_frame, shipped, FUSION_RULES)
+    score_frame = with_fusion_arms(panel, score_frame, [if_arm, "vae", "own_history"],
+                                   [config.fusion_rule], suffix="_own_history")
+    score_frame = with_fusion_arms(panel, score_frame, [if_arm, "vae"], [config.fusion_rule], suffix="_if_vae")
+    fused = f"fusion_{config.fusion_rule}"
+    decisions = {
+        "fusion_rule": (fused, [f"fusion_{r}" for r in FUSION_RULES]),
+        "fusion_vs_single_detector": (fused, [fused, if_arm, "vae", "ecod", "own_history"]),
+        "fusion_own_history": (fused, [f"{fused}_if_vae", f"{fused}_own_history"]),
+    }
+    return score_frame, decisions
 
 
 def _shipped_fusion_rule(config) -> Optional[str]:
@@ -1515,8 +1591,7 @@ def _default_check_phase(config, ctx, logger, figures: list):
         logger.info("Default re-check (ledger 9.8) skipped: --no-default-check.")
         return None
     result = None
-    from src.evaluation.default_check import run_check, with_fusion_arms, write_check, write_figures
-    from src.models.fusion import FUSION_RULES
+    from src.evaluation.default_check import run_check, write_check, write_figures
 
     with log_phase("Phase 7d: re-check defaults with planted anomalies"):
         try:
@@ -1528,11 +1603,9 @@ def _default_check_phase(config, ctx, logger, figures: list):
             }
             if config.score_fusion:
                 # Audit §6: the fusion rule and fusion-vs-single-detector are re-checked on this
-                # panel too, fusing the same members the run ships (IF view in use + VAE).
-                score_frame = with_fusion_arms(panel, score_frame, [if_arm, "vae"], FUSION_RULES)
-                fused = f"fusion_{config.fusion_rule}"
-                decisions["fusion_rule"] = (fused, [f"fusion_{r}" for r in FUSION_RULES])
-                decisions["fusion_vs_single_detector"] = (fused, [fused, if_arm, "vae", "ecod"])
+                # panel too, fusing the same members the run ships; ledger 11.10 adds own_history.
+                score_frame, fusion_decisions = _fusion_check_decisions(config, panel, score_frame, if_arm)
+                decisions.update(fusion_decisions)
             result = run_check(panel, score_frame, decisions, n_plantings=config.default_check_plantings)
             check_figures = write_figures(result, FIGURES_DIR)
             json_path, md_path = write_check(result, REPORTS_DIR, check_figures)
@@ -2565,7 +2638,8 @@ def run_pipeline(config: PipelineConfig) -> dict:
         "vae": (vae_detector, vae_scores, vae_best_params, X_vae, vae_feature_names),
     }
     # Score fusion (default): a third, shipped "model" built from the two scores.
-    models.update(_fusion_entry(config, models, val_mask, logger, oot_mask))
+    models.update(_fusion_entry(config, models, val_mask, logger, oot_mask,
+                                extra_members=_own_history_member(config, df, schema, train_mask, logger)))
     # VAE vs ECOD side by side on every run (user's choice, 2026-11-30); never changes the queue.
     comparison_result = _detector_comparison_phase(models, train_mask, val_mask, oot_mask, keys, schema,
                                                    labels, logger)
@@ -3722,6 +3796,11 @@ def build_arg_parser() -> argparse.ArgumentParser:
                              "must agree (best on the synthetic panel); max = either model alone; "
                              "fisher = in between. Every run re-checks the rule on its own data "
                              "(fusion_rule_review.md) and recommends a change when the data disagree.")
+    parser.add_argument("--fusion-own-history", action=argparse.BooleanOptionalAction, default=None,
+                        help="Add the own-history detector (largest robust deviation of a row from its "
+                             "entity's own past) as a third fused score. Off by default; the planted-"
+                             "anomaly re-check reports fusion with and without it on every run "
+                             "(docs/panel_features.md, ledger 11.10).")
     parser.add_argument("--vae-standardize-input", action=argparse.BooleanOptionalAction, default=True,
                         help="Standardise the VAE's one-hot input on the train rows when not "
                              "stacking (default on; stacking always did this).")
@@ -3999,6 +4078,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
 
 #: argparse dest -> the file-managed PipelineConfig attribute it sets.
 _FILE_MANAGED_DESTS = {
+    "fusion_own_history": "fusion_own_history",
     "run_diagnostic_suite": "run_diagnostic_suite",
     "auto_install_suite": "diagnostic_auto_install_suite",
     "diagnostic_segment_column": "diagnostic_segment_column",
@@ -4094,6 +4174,7 @@ def config_from_args(args: argparse.Namespace) -> PipelineConfig:
         stack_iforest_into_vae=args.stack_iforest_into_vae,
         score_fusion=args.score_fusion,
         fusion_rule=args.fusion_rule,
+        fusion_own_history=bool(args.fusion_own_history),
         vae_standardize_input=args.vae_standardize_input,
         run_diagnostic_suite=(False if no_suite else args.run_diagnostic_suite),
         diagnostic_entity_view=args.diagnostic_entity_view,

@@ -46,6 +46,7 @@ from src.models.fusion import FUSION_RULES, fuse_surprisals, tail_exceedance
 __all__ = ["ReviewPolicy", "review_fusion_rule", "render_review_markdown", "write_review"]
 
 SINGLE = ("iforest", "vae")
+OPTIONAL_MEMBERS = ("own_history",)   # src/models/own_history.py, fused only when configured
 
 
 @dataclass(frozen=True)
@@ -70,7 +71,7 @@ def _label_free(surprisals: Mapping[str, np.ndarray], rule: str, val: np.ndarray
     for r in FUSION_RULES:
         f = fuse_surprisals(surprisals, r)
         top = set(np.flatnonzero(oot)[np.argsort(-f[oot], kind="stable")[:k]])
-        keeps[r] = {n: round(len(top & order[n]) / k, 3) for n in SINGLE}
+        keeps[r] = {n: round(len(top & order[n]) / k, 3) for n in surprisals}
     return {"spearman_iforest_vae_oot": round(rho, 3),
             "validation_share_above_4_6": {r: round(v, 4) for r, v in tail_share.items()},
             "configured_rule_tail_calibrated": bool(0.005 <= tail_share[rule] <= 0.02),
@@ -80,7 +81,7 @@ def _label_free(surprisals: Mapping[str, np.ndarray], rule: str, val: np.ndarray
 
 def _arms(surprisals: Mapping[str, np.ndarray]) -> dict:
     arms = {r: fuse_surprisals(surprisals, r) for r in FUSION_RULES}
-    arms.update({n: np.asarray(surprisals[n], dtype=float) for n in SINGLE})
+    arms.update({n: np.asarray(z, dtype=float) for n, z in surprisals.items()})
     return arms
 
 
@@ -226,7 +227,7 @@ def _decide_with_labels(rule: str, supervised: dict, policy: ReviewPolicy) -> di
 def _change(rule: str, best: str, ap: dict, test: dict) -> dict:
     detail = (f"AP {ap[best]:.3f} vs {ap[rule]:.3f}, intervalo pareado [{test['ci_low']:+.3f}, "
               f"{test['ci_high']:+.3f}], p de Holm = {test['p_holm']}")
-    if best in SINGLE:
+    if best not in FUSION_RULES:          # a single member (iforest, vae, own_history) beat the fusion
         return {"action": "disable_fusion", "recommended": best, "evidence": "labels",
                 "why": f"{best} solo supera a la fusión {rule!r} ({detail}): con estos datos la fusión suma el "
                        "ruido de un detector más débil en lugar de señal"}
@@ -247,7 +248,8 @@ def review_fusion_rule(surprisals: Mapping[str, np.ndarray], rule: str, *, val_m
     (test + OOT) on which the labelled comparison runs.
     """
     val, oot = np.asarray(val_mask, bool), np.asarray(oot_mask, bool)
-    surprisals = {n: np.asarray(surprisals[n], dtype=float) for n in SINGLE}
+    # Every member the run fused (IF + VAE, plus own_history when ledger 11.10's option is on).
+    surprisals = {n: np.asarray(surprisals[n], dtype=float) for n in (*SINGLE, *OPTIONAL_MEMBERS) if n in surprisals}
     diagnostics = _label_free(surprisals, rule, val, oot)
     labelled = _labelled(labels, np.asarray(eval_mask, bool))
     arms = _arms(surprisals)

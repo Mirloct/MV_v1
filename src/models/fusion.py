@@ -33,6 +33,14 @@ most extreme rows never tie through float saturation of ``p``:
 * ``fisher`` -- ``z_if + z_vae = -log(1 - p_if) - log(1 - p_vae)``: Fisher's
   combination of tail probabilities; a very extreme score from one model counts
   more than in the mean, while agreement still adds up.
+
+Optional third member (ledger 11.10)
+------------------------------------
+With ``fusion.own_history: true`` the run also fuses ``own_history``
+(``src/models/own_history.py``): each row's largest robust deviation from its
+entity's own past. Every rule here takes any number of members; the
+calibration, the driver and the per-run re-checks name it like the other two.
+Off by default until the planted-anomaly check on the real panel supports it.
 """
 from __future__ import annotations
 

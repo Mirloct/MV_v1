@@ -444,6 +444,10 @@ when every arm is at chance. It never switches a default. The real panel is in a
 isolated environment, so `tools/real_data_evidence_packet.py` packages these outputs
 (aggregates only, identifiers hashed, fail-closed leak scan) with a reviewer prompt;
 see `docs/real_data_evidence_packet.md`.
+The check also scores the own-history detector (`src/models/own_history.py`) and, in
+fusion runs, decision `fusion_own_history`: the shipped fusion with and without it as a
+third member (ledger 11.10). `fusion.own_history` is **off** by default; see
+`docs/panel_features.md` for the measured effect (seeds 601–620) and its limits.
 
 ## IF + VAE score fusion (default) and IF → VAE stacking (opt-in)
 

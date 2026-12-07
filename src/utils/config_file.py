@@ -264,6 +264,10 @@ CONFIG_KEYS: dict[str, tuple[str, Callable[[Any], Any]]] = {
     "features.scale_floor_fraction": ("panel_scale_floor_fraction", _pos_float),
     "features.contextual_residual": ("contextual_residual", _choice("none", "period", "peer")),
     "features.peer_group_column": ("peer_group_column", _text),
+    # -- Own-history detector as an optional third fused score (ledger 11.10) --
+    "fusion.own_history": ("fusion_own_history", _bool),
+    "fusion.own_history_scale": ("own_history_scale", _choice("raw", "log")),
+    "fusion.own_history_context": ("own_history_context", _choice("none", "period")),
 }
 
 

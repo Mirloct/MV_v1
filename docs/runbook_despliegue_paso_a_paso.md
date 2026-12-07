@@ -1,22 +1,17 @@
 # Runbook de despliegue y prueba, paso a paso
 
 Para quien instala y prueba el proyecto por primera vez en el entorno aislado.
-Creado: 2026-12-07 (main después de los PR #20–#27 y #29). Fuentes: `main.py --help`,
-`configs/pipeline.yaml`, `tools/real_data_evidence_packet.py`, los scripts de
-`scripts/` y `CHANGELOG.md`. Si un comando de aquí no coincide con `--help`,
-manda `--help`: avisar para corregir este archivo.
+Si un comando de aquí no coincide con `py main.py --help`, manda `--help` y avisa para corregir este archivo.
 
-**Cómo leerlo.** Haz los pasos en orden. Cada paso tiene seis partes:
+**Cómo leerlo.** Haz los pasos en orden; no saltes uno que falló. Cada paso tiene:
 
-- **Qué haces:** los comandos exactos, en PowerShell, desde la raíz del repositorio.
+- **Qué haces:** los comandos, en PowerShell, desde la raíz del repositorio.
 - **Por qué:** la idea en palabras simples.
-- **Qué eliges:** las decisiones del paso y qué elegir si no sabes.
-- **Qué cambió:** lo nuevo desde el 2026-11-30, para que no te sorprenda.
-- **Sale bien si:** qué ver para pasar al siguiente paso.
-- **Si falla:** qué hacer. No saltes un paso que falló.
+- **Qué eliges:** las decisiones y qué elegir si no sabes.
+- **Novedad:** solo lo que cambió y te puede sorprender (una línea).
+- **Sale bien si / Si falla:** cómo saber que puedes seguir, y qué hacer si no.
 
-Lo explicamos justo cuando lo necesitas: no hace falta leer otro documento
-antes de empezar. Los enlaces son para profundizar.
+No hace falta leer otro documento antes de empezar; los enlaces son para profundizar.
 
 ## La idea en un minuto
 
@@ -40,6 +35,7 @@ flowchart LR
     P1[1 Máquina] --> P2[2 Humo sintético] --> P3[3 Panel real] --> P4[4 Configurar]
     P4 --> P5[5 Corrida real] --> P6[6 Leer resultados] --> P7[7 Agente]
     P7 --> P8[8 Publicar dashboard] --> P9[9 Auditoría R-07]
+    P9 --> P9b[9b Devolver lo revisado]
     P6 --> P10[10 Paquete de evidencia] --> P11[11 Qué reportar]
 ```
 
@@ -53,7 +49,20 @@ flowchart LR
 | 6 Leer resultados | 30–60 min | El paso 5 terminado |
 | 7–8 Agente y dashboard | Según el tenant | Copilot configurado, política aprobada |
 | 9 Auditoría R-07 | Lo que tarde el analista en 100 casos | Un analista |
+| 9b Devolver lo revisado | 10 min por tanda | Los casos cerrados con su `resultado` |
 | 10 Paquete de evidencia | 20 min más una revisión | Claude en el entorno aislado |
+
+**El camino corto**, si ya sabes lo que haces (cada paso explica el porqué):
+
+```powershell
+py -m pip install -r requirements-dev.txt     # 1
+py main.py --quick --no-live-view             # 2  humo sintético
+Copy-Item RUTA\panel.csv artifacts\data\data.csv   # 3  y borra los dos restos sintéticos
+# 4  editar configs/pipeline.yaml
+py main.py --no-live-view                     # 5  corrida real; leer artifacts/reports (6)
+py tools/pattern_memory.py intake casos.xlsx  # 9b cuando haya casos revisados
+py tools/real_data_evidence_packet.py build --run   # 10
+```
 
 ---
 
@@ -79,10 +88,8 @@ otros paquetes. Si falta uno, una fase posterior falla horas después. Mejor sab
   agrega `--no-auto-install-deps`. Así el pipeline se detiene e imprime el `pip install`
   exacto en vez de intentar instalar solo.
 
-**Qué cambió.** Nada en este paso.
-
 **Sale bien si** `setup_validator.py` termina sin errores y `--help` lista
-`--fusion-own-history` y `--iforest-numeric-view` (si no aparecen, tu copia es anterior al 2026-12-07).
+`--pattern-lane-share` (si no aparece, tu copia es anterior al 2026-12-07: actualiza main).
 
 **Si falla.** En Windows, `python` puede ser un acceso directo de la Store que no
 hace nada: usa `py` o la ruta completa del intérprete (ver README, "Requisitos e instalación").
@@ -109,13 +116,9 @@ antes de gastar horas con datos reales.
 - `--no-live-view`: no abre el navegador con la vista en vivo. Quítalo si quieres verla
   (solo escucha en 127.0.0.1).
 
-**Qué cambió**
-
-- Ahora cada corrida escribe también `artifacts/reports/model_card.md`,
-  `datasheet.md`, `error_taxonomy.md`, `audit_worksheet.csv` y el re-chequeo con
-  anomalías plantadas (`real_data_default_check.md`). En el paso 6 se explica cada uno.
-- Todo lo sintético va a carpetas `_dev` (por ejemplo `artifacts/tuning/_dev/`), para
-  no pisar nunca los modelos oficiales.
+**Novedad.** Cada corrida escribe también `model_card.md`, `datasheet.md`, `error_taxonomy.md`,
+`audit_worksheet.csv` y `real_data_default_check.md` (el paso 6 explica cada uno). Lo sintético
+va a carpetas `_dev` y nunca pisa los modelos oficiales.
 
 **Sale bien si** la consola termina con `PIPELINE COMPLETE - artifact locations:`
 y el log dice `CORRIDA DE DESARROLLO (datos sintéticos)`. En una máquina de 4 núcleos
@@ -149,13 +152,9 @@ Con datos reales, ninguno de los dos debe aplicarse.
   los 3 últimos de OOT).
 - No subas el CSV a GitHub. `artifacts/` está fuera de Git a propósito.
 
-**Qué cambió (2026-12-07, PR #29).** Antes, si copiabas el panel real encima de
-`data.csv` y dejabas la marca, la corrida seguía creyendo que era sintético:
-guardaba los modelos en `_dev` y medía contra las respuestas del panel inventado.
-Ahora la marca guarda tamaño y SHA-256 del archivo que describe; si no coincide, el
-log dice `Synthetic marker ... describes a different file` y la corrida trata el
-panel como **real** e ignora esas respuestas. Borrar los dos archivos sigue siendo
-lo más limpio.
+**Novedad.** Si dejas la marca de sintético junto al panel real, la corrida ya lo detecta
+(`Synthetic marker ... describes a different file`) y trata el panel como real. Borrar los
+dos archivos sigue siendo lo más limpio.
 
 **Sale bien si** el log del paso 5 dice `Loading existing panel` y **no** dice
 `CORRIDA DE DESARROLLO`.
@@ -206,15 +205,9 @@ diagnostic:
 | `diagnostic.stability_refits` | `3` | Déjalo. `0` ahorra tiempo pero quita la columna "Estabilidad" del dashboard |
 | `diagnostic.segment_column` | Una categórica del panel | Déjala comentada |
 
-**Qué cambió**
-
-- `data.document_type_column` es nuevo (PR #20). Si la declaras y no existe en el
-  panel, la corrida se detiene con la lista de columnas disponibles.
-- `fusion.own_history` es nuevo (PR #22). Es un tercer detector, "historia propia",
-  que compara a cada persona con su propio pasado. Está apagado por la regla del
-  proyecto: **no se cambia un default hasta la corrida real**.
-- El IF ya lee los montos sin transformar (`iforest_numeric_view: untransformed`,
-  confirmado en 20 semillas nuevas). No hay que tocarlo.
+**Novedad.** `document_type_column` es nueva: si no existe en el panel, la corrida se detiene y
+lista las columnas. `fusion.own_history` (detector de historia propia) sigue apagada por la regla
+del proyecto: no se cambia un default hasta la corrida real. El IF ya lee los montos sin transformar.
 
 **Sale bien si** la corrida del paso 5 arranca y el log muestra
 `Configuration file: ... | sources: {...}` con tus valores.
@@ -249,13 +242,8 @@ parece a lo que pasará el mes que viene.
 No uses `--quick` con datos reales. No uses `--supervised`: las etiquetas reales
 entran por `--labels-path` y la compuerta 4.5 decide si se pueden usar.
 
-**Qué cambió**
-
-- La fase 7d re-chequea los defaults con anomalías plantadas en el panel real, en
-  cada corrida (ledger 9.8). Es diagnóstico: no cambia la cola.
-- La fase 7b calcula el detector de historia propia aunque esté apagado, para medirlo.
-- Al final se escriben la tarjeta del modelo, la ficha de datos y la hoja de
-  auditoría (paso 6 y paso 9).
+**Novedad.** Cada corrida re-chequea los defaults con anomalías plantadas en tu panel (diagnóstico,
+no cambia la cola) y escribe la tarjeta del modelo, la ficha de datos y la hoja de auditoría.
 
 **Sale bien si** termina con `PIPELINE COMPLETE - artifact locations:` y la línea
 `P95 agent evidence:` trae una ruta (no `unavailable`).
@@ -292,16 +280,9 @@ valor al lado de cada métrica.
 **Qué eliges.** Nada: aquí solo se lee. Ningún default cambia por este paso. Si un
 archivo dice `switch`, anótalo para el paso 11; decide Pablo, por PR.
 
-**Qué cambió.** Los siete archivos de la tabla, salvo el log y el reporte, son nuevos
-desde el 2026-11-30 (PR #14, #15, #20, #21, #23). Un archivo más antiguo que la
-corrida no se cita: la tarjeta lo nombra como desactualizado.
+**Novedad.** Los archivos 2 a 5 y 7 son nuevos. Uno más antiguo que la corrida no se cita: la tarjeta lo marca como desactualizado.
 
-**Sale bien si** los siete existen y tienen la fecha de esta corrida, y el log
-**no** tiene `Default re-check failed`.
-
-Antes del PR #29, el re-chequeo (fila 4) fallaba siempre con
-`KeyError: 'fusion_cauchy'` y `real_data_default_check.md` no se escribía. Si ves
-ese error, tu copia es anterior a la corrección: actualiza main.
+**Sale bien si** los siete existen con la fecha de esta corrida y el log **no** tiene `Default re-check failed`.
 
 **Si falla.** Un archivo ausente significa que su fase falló: busca su nombre en
 `execution.log`.
@@ -326,9 +307,7 @@ casos por límites de tamaño.
   se abstiene y no publica nada. `approved/review` permite publicar.
 - Lotes pequeños (25 personas como máximo) si el tenant corta por tamaño.
 
-**Qué cambió.** Desde el PR #25, al lado del paquete queda
-`RUN_ID_case_stability.json` (cuántos reajustes vuelven a poner a cada caso en la
-cola). El paquete sellado no cambia; el dashboard lo lee en el paso 8.
+**Novedad.** Junto al paquete queda `RUN_ID_case_stability.json` (cuántos reajustes devuelven cada caso a la cola); el dashboard lo lee en el paso 8.
 
 **Sale bien si** tienes un único JSON consolidado con una decisión por cada `case_id`.
 
@@ -352,10 +331,7 @@ los seleccionados, con sus motivos.
 **Qué eliges.** Para revisar una corrida vieja sin tocar la actual, agrega
 `--out artifacts/reports/replay_historico.html` al segundo comando.
 
-**Qué cambió.** El dashboard muestra la columna **Estabilidad** (PR #25): por
-ejemplo, "IF 3/3" significa que tres reajustes con otra semilla lo volvieron a poner
-en la cola. *Inestable* no descarta el caso: pide leerlo con más cuidado. *No
-medida* significa que la corrida no tuvo reajustes o que el caso vino solo por la fusión.
+**Novedad.** La columna **Estabilidad**: "IF 3/3" = tres reajustes con otra semilla lo volvieron a poner en la cola. *Inestable* pide leer el caso con más cuidado, no lo descarta. *No medida* = sin reajustes, o el caso vino solo por la fusión.
 
 **Sale bien si** el dashboard abre, las pestañas muestran casos y el perfil
 descarga la historia completa.
@@ -383,10 +359,7 @@ ciego, para que el analista no sepa cuál es cuál. Es la única forma honesta d
 **Qué eliges.** Blanco si no hay evidencia suficiente: el blanco cuenta como
 "desconocido", nunca como "normal".
 
-**Qué cambió.** La hoja es nueva (PR #24) y se escribe en cada corrida. La clave
-para deshacer el orden ciego (`audit_worksheet_key.csv`) no se le da al analista.
-Desde el PR #29 se leen `.xlsx` y CSV con `;` (lo que guarda Excel en español).
-Antes, los dos fallaban y la corrida seguía sin etiquetas, sin que se notara.
+**Novedad.** La hoja se escribe en cada corrida. `audit_worksheet_key.csv` (la clave del orden ciego) no se le da al analista. Se leen `.xlsx` y CSV con `;`.
 
 **Sale bien si** la siguiente corrida registra la compuerta 4.5 en el log
 (`Event-label gate 4.5:` en el resumen). Las etiquetas no ajustan nada hasta tener
@@ -397,36 +370,35 @@ Antes, los dos fallaban y la corrida seguía sin etiquetas, sin que se notara.
 ## Paso 9b. Devolver lo revisado al modelo y a la memoria de patrones
 
 **Qué haces.** Cuando los analistas cierren casos, agrega a cada uno la columna `resultado`
-(`confirmado`, `descartado` o `indeterminado`) y, si lo conocen, `patron` y `revisor`.
-Luego: `python tools/pattern_memory.py intake casos.xlsx`. El comando valida, junta todo en
-`data/reviewed_labels/reviewed_labels.csv` y te dice cuántos casos hay y qué pasa después.
-Si los confirmados comparten un patrón: `python tools/pattern_memory.py candidates` muestra los
-que encontró la corrida y `register` lo guarda con nombre, estado, quién lo decidió y por qué.
+(`confirmado`, `descartado` o `indeterminado`) y, si lo sabe, `patron`. Luego:
 
-**Por qué.** "Cerrado" en el dashboard solo dice que el analista terminó. Sin `resultado`, el
-modelo no sabe si el caso era real, y por eso el comando se niega a convertirlo en etiqueta.
-El registro de patrones es la memoria: cada corrida comprueba que lo ya confirmado siga llegando
-a la cola.
+```powershell
+py tools/pattern_memory.py intake casos.xlsx     # valida y suma a data/reviewed_labels/reviewed_labels.csv
+py tools/pattern_memory.py candidates            # patrones que encontró la última corrida
+py tools/pattern_memory.py register --name "Ruleteo" --status confirmed --variables v1,v2 --decided-by "Nombre" --reason "Por qué, mínimo 15 caracteres"
+```
 
-**Qué eliges.** `indeterminado` si no hay evidencia (cuenta como desconocido, nunca como
-normal). Estado del patrón: `confirmed` (es real), `benign` (revisado y normal), `watch`
-(en observación), `retired` (ya no aplica).
+Cada comando imprime qué pasa después. `list`, `set-status` y `verify` completan la herramienta.
 
-**Qué cambió.** Es nuevo: herramienta `tools/pattern_memory.py` y la fase 8e de `main.py`.
-Decisión del dueño del proyecto (2026-12-07): el **carril de patrones** viene **encendido** (10 %
-de la cola). Reserva esos lugares para entidades que coinciden con un patrón `confirmed` y quedaron
-bajo el corte. Mientras el registro no tenga un patrón `confirmed`, no cambia nada. Para apagarlo:
-`--pattern-lane-share 0` (o `fusion.pattern_lane_share: 0` en `configs/pipeline.yaml`).
-Ojo: un patrón `confirmed` con firma floja llena el carril con casos normales; revisa `n_match`
-antes de confirmar. `pattern_memory.md` dice cuántas entidades entraron solo por el carril, y
-también cuántos casos confirmados (conjunto de oro) siguen en la cola. Con menos de 30 episodios maduros las etiquetas no
-reentrenan nada; el registro sí funciona desde el primer patrón.
+**Por qué.** "Cerrado" en el dashboard solo dice que el analista terminó, no que el caso sea real;
+por eso `intake` exige `resultado`. El registro es la memoria: cada corrida comprueba que lo ya
+confirmado siga llegando a la cola, y `pattern_memory.md` lo muestra.
 
-**Sale bien si** `artifacts/reports/pattern_memory.md` lista el patrón con veredicto `held`.
-Si dice `leaking`, las entidades que quedaron bajo el corte están en `pattern_memory_leaks.csv`:
-decide una persona qué hacer (ver `docs/pattern_memory.md`).
-Mira también `drift_report.md`: si las variables del patrón salen `shifted`, la ventana de
-entrenamiento se movió y esa es la causa probable (fase 8f; compara con la corrida anterior).
+**Qué eliges.** `indeterminado` si no hay evidencia (cuenta como desconocido, nunca como normal).
+Estado del patrón: `confirmed` (real), `benign` (revisado y normal), `watch` (en observación),
+`retired` (ya no aplica).
+
+**Novedad.** Decisión del dueño del proyecto (2026-12-07): el **carril de patrones** viene
+**encendido** al 10 % de la cola. Reserva lugares para entidades que coinciden con un patrón
+`confirmed` y quedaron bajo el corte; sin patrones confirmados no hace nada. Apagarlo:
+`--pattern-lane-share 0`. Una firma floja llena el carril con casos normales: mira `n_match`
+antes de confirmar. Con menos de 30 episodios maduros las etiquetas no reentrenan nada; el
+registro sirve desde el primer patrón.
+
+**Sale bien si** `artifacts/reports/pattern_memory.md` lista el patrón como `held`. Si dice
+`leaking`, las entidades que cayeron bajo el corte están en `pattern_memory_leaks.csv` y decide una
+persona (ver [memoria de patrones](pattern_memory.md)). Si sus variables salen `shifted` en
+`drift_report.md`, la causa probable es que la ventana de entrenamiento se movió.
 
 ---
 
@@ -456,9 +428,7 @@ que salga.
 
 Solo `results/` sale del entorno, y solo si `scan` dice `"findings": "clean"`.
 
-**Qué cambió.** Es nuevo (PR #15, #19); la salida trae `next_steps` con lo que
-toca según el resultado. Detalle: [paquete de evidencia](real_data_evidence_packet.md)
-y [runbook, sección 6](execution_ml_agents_copilot.md).
+**Novedad.** La salida trae `next_steps` con lo que toca según el resultado. Detalle: [paquete de evidencia](real_data_evidence_packet.md).
 
 ---
 
@@ -473,7 +443,7 @@ Copia esta lista en el PR o en el mensaje a Pablo. Sin datos individuales.
       `Tipo de documento (tippartyidentificacion)` del log. Es solo información: todas
       se puntúan (decisión de Pablo, ledger 12.4).
 - [ ] Cada decisión `keep`/`switch` de `real_data_default_check.md`, con su IC.
-- [ ] Veredicto de deriva por detector.
+- [ ] Veredicto de deriva por detector, y si hay patrones registrados, el veredicto de `pattern_memory.md`.
 - [ ] Código de salida del paquete y resultado de `scan`.
 - [ ] Tiempo total de la corrida y memoria máxima, si la viste.
 

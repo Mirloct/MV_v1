@@ -11,6 +11,29 @@ the later one says so, but earlier numbers are not deleted.
 
 ---
 
+## 2026-12-07 — Tabular foundation-model challenger (criterion 13): TabPFN-OD, opt-in, negative result
+
+* **Arm.** `src/models/tabular_fm.py`: TabPFN-OD (each feature predicted from the
+  others by TabPFN in context, mean squared robust-scaled error; Ding et al. 2026).
+  Offline only (local `tabpfn-v2-regressor.ckpt`, Apache 2.0 + attribution, sha256
+  `2ab5a07d…0736`; HF offline; licence gate refuses TabPFN 2.5+ non-commercial
+  weights). OutFormer recorded as unavailable: no licence, empty `eval.py`, weights
+  only on Hugging Face. Optional dependency in `requirements-fm.txt`, not in the lock.
+* **Benchmark.** `tools/foundation_model_benchmark.py`, pre-registered in
+  `docs/tabular_foundation_models.md` before reading. Public block amended before any
+  result was read from 701–710 uncapped to 701–705 with a 4,000-row stratified test
+  cap (CPU time); 706–710 stay fresh.
+* **Result.** Panel (711–720, n = 10 seeds): TabPFN-OD all-types recall 0.090 vs
+  forest 0.466, −0.376 [−0.448, −0.305], Holm p 0.008; chance 0.050. ADBench (701–705,
+  n = 11 datasets): PR-AUC 0.371 vs forest 0.499, −0.128 [−0.352, +0.095], Holm p 1.
+  H1 not supported; no default change. Runs on CPU took ~60 min (panel) and ~75 min
+  (public).
+* **Ledger** 14.1–14.4 (14.4, OutFormer, open). Seed registry row 701–720.
+* **Seed overlap (found when merged with main).** Round 2 F5 had also read seeds
+  701–720 on the panel. Both uses are pre-registered and chose no default; the
+  registry records both. The reserve for the full-budget rerun moves from 706–710 to
+  1101–1110.
+
 ## 2026-12-07 — Round 2: own_z fix confirmed, reserved own-history lane, foundation-model feasibility
 
 * **Generator.** Optional history shapes in `src/data/synthetic.py`: flat-history

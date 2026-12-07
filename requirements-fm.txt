@@ -1,0 +1,5 @@
+# Optional: tabular foundation-model challengers (docs/tabular_foundation_models.md).
+# Not part of the pipeline or the lock file; benchmarks only. Weights are NOT
+# downloaded by this repo: place tabpfn-v2-regressor.ckpt locally (Apache 2.0 +
+# attribution, "Built with TabPFN") and set MV_TABPFN_MODEL_PATH.
+tabpfn==10.3.0

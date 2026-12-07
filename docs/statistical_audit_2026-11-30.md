@@ -122,6 +122,7 @@ contrast above (same JSON folder).
 | STAT-013 | Refit stability reported as one aggregate Jaccard; an analyst cannot tell which case is seed-fragile | Medium | Statistic fixed (section 8); package/dashboard surfacing handed to the ML-engineering thread |
 | STAT-014 | MDD printed only when labels exist; nobody can tell how many reviewed cases a 0.02 recall decision needs | Medium | Fixed (section 8, sample-size plan) |
 | STAT-015 | R-07 draw logged every run but never handed to analysts; queue precision needs every queue case reviewed | High | Fixed (section 8, R-07 worksheet) |
+| STAT-013 | Refit stability reported as one aggregate Jaccard; an analyst cannot tell which case is seed-fragile | Medium | Fixed (section 8): per queued case in a sidecar bound to the sealed package, shown in the dashboard |
 
 ## 5. Recommendations, with the trade-off of each
 
@@ -293,4 +294,26 @@ not to compare two good ones (see STAT-014 for that scale); no `status` column,
 because with one the loader keeps only `confirmed` rows and a tag typed without
 its status would vanish silently. The sheet lists entity ids, so it stays out of
 the evidence packet.
+**Per-case stability in the queue and the dashboard (STAT-013 follow-up, gap 18).**
+The per-case CSV above uses the suite's top-K rows (K = the largest alert budget,
+about 25 rows), which is not the queue an analyst works: the shipped queue is
+each detector's P95 of entity maxima, ties included. The suite now also returns
+each refit's raw OOT scores, and `refit_stability.queue_inclusion_by_case`
+applies the shipped rule to every refit (entity max, `review_policy.review_ids`
+at 95): for each queued case and each detector that queued it, the share of
+refits whose own P95 queue still holds it, with a Wilson interval. "Estable"
+means every measured detector that queued the case kept it in >= 80% of refits
+(with 3 refits: all 3). It is written as `agent_triage/<run_id>_case_stability.json`
+beside the sealed package, never inside it, carrying the SHA-256 of the
+package's `manifest.json`; `build_triaged_dashboard` loads it only when that
+hash matches, and shows a column "Estabilidad" (IF k/n, VAE k/n) and a line in
+the case profile. With no sidecar or a mismatched one the cell says "No medida"
+with the reason: never blank, never a guess. This resolves the architecture
+question without moving the refits before the package or re-hashing it.
+*Trade-offs, stated:* fusion-only cases read "No medida", because the fused score
+is not refit (refitting it needs each refit's validation reference scores,
+which the suite does not produce); 3 refits give a coarse 0, 1/3, 2/3, 1 scale
+with wide intervals (1/3 -> 0.06-0.79); the sidecar is not inside the sealed
+package, so the agent does not see stability, only the analyst does, by design
+(the agent's evidence stays immutable); stability measures seed sensitivity only.
 

@@ -17,6 +17,7 @@ from pathlib import Path
 import pandas as pd
 
 from src.data.loader import PanelSchema
+from src.evaluation.refit_stability import load_queue_stability
 from src.evaluation.triage_results import read_strict_json, validate_decisions, verified_package
 from src.utils import paths
 from src.utils.atomic_io import atomic_replace
@@ -91,7 +92,8 @@ def _months(detector: dict, oot: set) -> list:
                    if str(row["period"])[:10] in oot and row["score"] is not None and row["score"] >= cutoff})
 
 
-def _render(cases: dict, manifest: dict, response: dict, policy: dict, output: str, identity_columns) -> str:
+def _render(cases: dict, manifest: dict, response: dict, policy: dict, output: str, identity_columns,
+            case_stability: dict | None = None) -> str:
     from src.reporting.analyst_dashboard import build_analyst_dashboard
 
     columns = manifest["panel_schema"]
@@ -114,7 +116,7 @@ def _render(cases: dict, manifest: dict, response: dict, policy: dict, output: s
         agent_selection=_selection(cases, response, policy),
         selection_created_at=manifest.get("created"),
         vae_label=vae_display_label(manifest.get("vae_input", "stacked")),
-        fusion=fused)
+        fusion=fused, case_stability=case_stability)
 
 
 def vae_display_label(vae_input: str) -> str:
@@ -164,7 +166,8 @@ def _build_triaged_dashboard(*, cases_path: str, response_path: str, policy_path
     handle, temporary = tempfile.mkstemp(suffix=".html", dir=destination.parent)
     os.close(handle)
     try:
-        _render(cases, manifest, response, policy, temporary, identity_columns)
+        # Per-case refit stability: a sidecar bound to this package's manifest hash, never part of it.
+        _render(cases, manifest, response, policy, temporary, identity_columns, load_queue_stability(cases_path))
         atomic_replace(temporary, str(destination))
     finally:
         Path(temporary).unlink(missing_ok=True)

@@ -407,3 +407,24 @@ Research behind these fixes is in [score_fusion.md](../score_fusion.md)
 - **Replay:** `python tools/pattern_memory.py register ...` then `python main.py`, and read
   `artifacts/reports/pattern_memory.md`
 - **Recurrence:** P-19
+
+## FUS-021 A filled zero in a null-denominator ratio reads as a real zero
+
+- **Context:** The real-mart datasheet (docs/datasheets/datasheet_real_mart_202612.md, section 5) says the only
+  nulls are ratios whose denominator is null, that a zero is a real value, and that the pipeline imputes 0 with
+  no indicator.
+- **Symptom:** For those columns the detectors see 0 for both "the ratio is zero" and "there is no ratio". An
+  entity with no data looks like an entity whose ratio is exactly zero.
+- **Diagnostics:** `_make_numeric_imputer` fills a constant 0.0 with no indicator, by earlier explicit project
+  decision (no statistic is learned, so nothing leaks across the split). Nothing measured how often the two
+  zeros coincide on a real panel.
+- **Root cause:** The same one as FUS-018: a neutral fill for "not computable" sits where "normal" sits. The
+  decision to skip an indicator was made when nulls were assumed rare; the owner's answer shows where they are.
+- **Fix:** Measure first. Phase 8g writes `missing_zero_collision.{json,md}`: per column with nulls, nulls,
+  real zeros and the ambiguity nulls / (nulls + real zeros), `material` at 20% ambiguity and 1% nulls. No
+  indicator is added and no default changes: the previous decision stands until the planted-anomaly re-check on
+  the real panel shows an indicator helps (ledger 18.4, open).
+- **Proof:** `tests/test_missing_zero_and_seasonality.py::test_ambiguity_is_nulls_over_nulls_plus_real_zeros_and_flags_only_material_columns`
+- **Replay:** `python main.py` on the real panel, then read `artifacts/reports/missing_zero_collision.md`
+- **Recurrence:** P-18
+

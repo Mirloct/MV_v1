@@ -25,6 +25,9 @@ data:
   # Nombre en el mart confirmado por Pablo el 2026-12-07. Política: todas las
   # entidades se puntúan, también 7/L y a/b; el tipo es solo información.
   document_type_column: tippartyidentificacion
+  # Meses que el dueño del mart declara estacionales (datasheet 202612: diciembre, marzo y julio).
+  # Solo informa: si la ventana OOT incluye uno, drift_report.md lo dice. No cambia ningún score.
+  seasonal_months: [12, 3, 7]
 
 diagnostic:
   # Corre el capítulo "Diagnóstico cruzado IF-VAE" (false lo omite).

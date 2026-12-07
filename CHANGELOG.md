@@ -11,6 +11,19 @@ the later one says so, but earlier numbers are not deleted.
 
 ---
 
+## 2026-12-07 — Real-mart datasheet (202612) and what it showed
+
+* **Datasheet filed** at `docs/datasheets/datasheet_real_mart_202612.md` (ledger 10.4). Marc's answers: about 20k
+  people, 24 months, no fictitious 7/L documents (0%), an inline `target` reference column, seasonality in
+  December, March and July, ratios with a null denominator as the only nulls. Unknown items and the
+  [POR CONFIRMAR] on whether monthly values are corrected later stay open (ledger 10.7).
+* **FUS-021:** a filled zero in a null-denominator ratio reads as a real zero. Phase 8g measures it per run
+  (`missing_zero_collision.md`); no indicator is added and no default changes until the real re-check supports it.
+* **Seasonality:** `data.seasonal_months: [12, 3, 7]`; `drift_report.md` says when the OOT window includes one.
+* **`target` column:** locked by a test as never a model input.
+* The solo-fusion sign-off (ledger U.2) is NOT recorded: the draft stays out of `triage/CONTEXT.md` until the
+  investigator confirms and dates it.
+
 ## 2026-12-07 — Pattern lane on by default, golden set
 
 * **Owner decision (Pablo):** the remedy for forgetting a confirmed pattern is on by default.

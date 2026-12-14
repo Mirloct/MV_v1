@@ -18,8 +18,9 @@ Data sources / inputs: configured panel data, reviewed-label files, model
 artifacts, and ``configs/pipeline.yaml``; writes run models, diagnostics, and
 reporting context under the project artifact tree.
 Created: 2026-08-22
-Last modified: 2026-11-30
+Last modified: 2026-12-14
 Changelog:
+- 2026-12-14: Phase 9a2 review memory flags reviewed P95 candidates after selection (ADR-002).
 - 2026-11-30: Agent JSON/instructions and pending-page failures no longer block diagnostics or reports.
 - 2026-11-29: Bind publication to the successful current run; latent acceptance uses in-time evidence.
 - 2026-11-29: P95 agent packages; operational dashboard awaits validated selections.
@@ -304,6 +305,12 @@ class PipelineConfig:
     # this share of the fused P95 queue for entities that match a *confirmed* pattern in the register and
     # fell below the cut. Inert while the register has no confirmed pattern. 0 = off.
     pattern_lane_share: float = 0.1
+    # Review memory (ADR-002): folders of cases the team already discarded/confirmed, applied after
+    # selection only (never a model input). A discarded case is in grace for this many months after
+    # its review; inside the grace it is "flag"ged (default, owner's proposal pending) or "hide"n.
+    review_memory_dir: str = "review_memory"
+    review_grace_months: int = 1
+    review_in_grace_action: str = "flag"
     # Standardise the VAE's one-hot input on the train rows when not stacking.
     # Stacking always did this implicitly (build_stacked_matrix rescales every
     # column); measured to be what made the stacked VAE beat the parallel one.
@@ -1796,6 +1803,31 @@ def _pattern_memory_phase(config, df, schema, keys, models, masks, pattern_domin
         return {"status": "error", "error": f"{type(exc).__name__}: {exc}"}
 
 
+def _review_memory_phase(config, agent_export_result: dict, oot_periods, run_id: str, logger) -> dict:
+    """Phase 9a2: flag P95 candidates the team already reviewed (after selection; ADR-002)."""
+    from src.evaluation.agent_handoff import attempt_and_record, result_path
+    from src.evaluation.review_memory import write_review_annotations
+
+    out_dir = os.path.join(REPORTS_DIR, "review_memory", run_id)
+    with log_phase("Phase 9a2: review memory"):
+        result = attempt_and_record(
+            name="review_memory",
+            writer=lambda: write_review_annotations(
+                cases_json=result_path(agent_export_result, "cases_json", ""), oot_periods=oot_periods,
+                folder=config.review_memory_dir, grace_months=int(config.review_grace_months),
+                in_grace_action=config.review_in_grace_action, out_dir=out_dir),
+            logger=logger,
+            definition="Every P95 candidate carries its review state from the review memory folders.",
+            expected="review memory annotations written",
+            failure_action=f"Fix the file named in the error under {config.review_memory_dir}/ and rerun.",
+            evidence=out_dir,
+            continuation="Model outputs, dashboards and reports are unaffected.",
+        )
+        if result["value"]:
+            logger.info("Review memory: %s -> %s", result["value"]["counts"], result["value"]["csv"])
+    return result
+
+
 @serialized_artifacts
 @_finalize_failed_pipeline
 def run_pipeline(config: PipelineConfig) -> dict:
@@ -3214,6 +3246,7 @@ def run_pipeline(config: PipelineConfig) -> dict:
             "P95 investigative evidence and instructions: %s",
             result_path(agent_export_result, "manifest", "unavailable; see Phase 9a"),
         )
+    _review_memory_phase(config, agent_export_result, split.oot_periods, ctx.run_id, logger)
 
     # Only an externally validated agent selection may populate the operational dashboard.
     # This training/export stage publishes an explicit empty pending page, so a stale

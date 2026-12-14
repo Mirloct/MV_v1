@@ -178,3 +178,14 @@ fusion:
   # Cada corrida informa en pattern_memory.md cuántas entidades entraron solo por el carril.
   # pattern_lane_share: 0.1
   # Las columnas son features.panel_columns.
+
+review_memory:
+  # Memoria de revisión (ADR-002, review_memory/README.md). Se aplica DESPUÉS de puntuar y
+  # seleccionar: solo marca los casos del P95 que el equipo ya revisó. Nunca entra al modelo.
+  # Salida por corrida: artifacts/reports/review_memory/<run_id>/review_memory.{csv,json}.
+  folder: review_memory
+  # Meses de gracia de un descartado, contados desde el mes de su fecha_revision.
+  grace_months: 1
+  # Descartado dentro de la gracia: flag = se muestra marcado; hide = no se muestra en el
+  # dashboard (sigue en el JSON). Confirmados siempre se muestran.
+  discarded_in_grace: flag

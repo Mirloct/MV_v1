@@ -1,0 +1,48 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "mv_v1/agent_decision/1.0.0",
+  "title": "Respuesta de la etapa agéntica por lote",
+  "description": "Lo que devuelve el agente por cada caso del top 5%. Reemplaza triage/decision.schema.json. El esquema valida la forma; el verificador determinístico de la etapa B valida que cada referencia exista, que los números coincidan con el caso y que no haya casos de más o de menos.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["run_id", "batch_id", "prompt_version", "patterns_version", "model", "decisions"],
+  "properties": {
+    "run_id": { "type": "string" },
+    "batch_id": { "type": "string" },
+    "prompt_version": { "type": "string" },
+    "patterns_version": { "type": "string" },
+    "model": { "type": "string", "description": "Proveedor y modelo usados, para auditoría." },
+    "decisions": { "type": "array", "items": { "$ref": "#/$defs/decision" } }
+  },
+  "$defs": {
+    "decision": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["case_id", "typologies", "aggravating", "mitigating", "criticality", "recommended_action", "missing_information", "narrative"],
+      "properties": {
+        "case_id": { "type": "string" },
+        "typologies": {
+          "type": "array",
+          "maxItems": 3,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["code", "fit", "evidence", "counter_evidence"],
+            "properties": {
+              "code": { "type": "string", "pattern": "^(AML|FI|AI|OT)-[0-9]{2}$", "description": "Código del catálogo de patrones_investigacion.md." },
+              "fit": { "enum": ["fuerte", "moderado", "debil"] },
+              "evidence": { "type": "array", "minItems": 1, "items": { "type": "string", "description": "JSON Pointer relativo al caso." } },
+              "counter_evidence": { "type": "array", "items": { "type": "string" } }
+            }
+          }
+        },
+        "aggravating": { "type": "array", "items": { "type": "string", "description": "Código de agravante del catálogo, por ejemplo AG-01." } },
+        "mitigating": { "type": "array", "items": { "type": "string", "description": "Código de atenuante del catálogo, por ejemplo AT-02." } },
+        "criticality": { "enum": ["critica", "alta", "media", "baja", "abstencion"] },
+        "recommended_action": { "enum": ["investigar_prioritario", "investigar", "monitorear", "descarte_sugerido", "solicitar_informacion"] },
+        "missing_information": { "type": "array", "items": { "type": "string" } },
+        "narrative": { "type": "string", "minLength": 1, "maxLength": 900, "description": "Máximo unas 120 palabras. Solo hechos del caso, cada cifra con su referencia." }
+      }
+    }
+  }
+}

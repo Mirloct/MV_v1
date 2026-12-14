@@ -11,6 +11,18 @@ the later one says so, but earlier numbers are not deleted.
 
 ---
 
+## 2026-12-14 — Two-stage project: statistical (A) and agentic (B) — docs and contracts
+
+* **Owner decision (Marc), ADR-002:** the modelling flow ends without any agent or LLM; the agent
+  runs afterwards as stage B, outside modelling, with its own credential. The analyst dashboard will
+  stop waiting for the agent (behaviour change lands in a later PR of `docs/plan_actualizacion_2026-12.md`).
+* **Contracts added:** `schemas/top5_investigation.schema.json` (v3, the JSON of the top 5%) and
+  `schemas/agent_decision.schema.json` (replaces `triage/decision.schema.json` once stage B moves);
+  example at `docs/examples/`. Checked by `tests/test_two_stage_contracts.py`.
+* **Stage B material:** `agentic/README.md`, generic patterns catalogue and test prompt in
+  `agentic/prompts/` (public sources only; provisional until the investigators review it).
+* **Review memory folders** (`review_memory/`) and stage B outputs are git-ignored: they hold real case IDs.
+
 ## 2026-12-07 — Real-mart datasheet (202612) and what it showed
 
 * **Datasheet filed** at `docs/datasheets/datasheet_real_mart_202612.md` (ledger 10.4). Marc's answers: about 20k

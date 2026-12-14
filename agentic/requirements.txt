@@ -1,0 +1,5 @@
+# Dependencias de la etapa B (agéntica). No se instalan con requirements.txt de la etapa A.
+jsonschema>=4.21
+pandas>=2.1
+openpyxl>=3.1
+# Cliente del LLM: elegir uno según dónde corra la etapa B (pendiente de decisión).

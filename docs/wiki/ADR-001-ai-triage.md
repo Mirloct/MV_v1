@@ -2,6 +2,8 @@
 
 Fecha: 2026-11-29. Dueño: lead; revisores: workers de contratos y metodología.
 Estado: exportación y publicación filtrada implementadas; ejecución externa pendiente.
+**Reemplazado en parte por [ADR-002](ADR-002-two-stage.md) (2026-12-14):** el dashboard ya no
+espera al agente; el agente corre como etapa B, fuera del modelamiento.
 
 Problema: seleccionar por percentil produce volumen relativo y recurrencia;
 extremidad estadística no coincide necesariamente con utilidad investigativa.

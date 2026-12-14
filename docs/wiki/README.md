@@ -8,6 +8,7 @@ fuentes de verdad ([documentación GitHub](https://docs.github.com/en/communitie
 Este directorio es el log solicitado; no necesita una extensión `.wiki` especial.
 
 - [ADR-001: exportación y priorización en sombra](ADR-001-ai-triage.md).
+- [ADR-002: proyecto en dos etapas, estadística y agéntica](ADR-002-two-stage.md).
 - [Registro de discrepancias y soluciones](issue-log.md).
 - [Score fusion: issue wiki FUS-### (context, diagnostics, fix, proof, replay)](score-fusion-issues.md).
 - [Statistical audit: issue wiki STAT-### (benchmarks, metrics, alarms, generator)](statistical-audit-issues.md).

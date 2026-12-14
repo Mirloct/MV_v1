@@ -34,9 +34,10 @@ as JSON, JSONL, batches, schema, `instructions.json` and hashed manifest. The
 instruction bundle freezes `triage/AGENT.md`, operational context, dictionary/policy
 templates and response schema for that package. It preserves all retained panel
 periods and available explanation rows; it cannot recover previously removed rows.
-Excel stays P95. Main publishes a pending data-free analyst page; only
-`scripts/build_triaged_dashboard.py` may publish validated selected_for_review cases
-with justifications from an approved review-mode policy. No P99/P95 fallback queue.
+Excel stays P95. Main publishes the analyst page with the full P95 union and review
+marks (ADR-002, stage A, no agent); if that fails the pending data-free page stays.
+`scripts/build_triaged_dashboard.py` (stage B) may then replace it with validated
+selected_for_review cases and justifications from an approved review-mode policy. No P99 queue.
 No external AI calls are enabled. The initial draft policy focuses on
 patrimonial imbalance and negative-list interactions, requires a complete approved
 variable dictionary, and has no approved capacity or column mappings yet.

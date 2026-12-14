@@ -2,8 +2,9 @@
 
 Inputs: immutable local agent package, full response, approved review policy.
 Created: 2026-11-29
-Last modified: 2026-11-30
+Last modified: 2026-12-14
 Changelog: 2026-11-29 — gated second execution stage, no percentile fallback.
+2026-12-14 — rendering takes an explicit selection so stage A can reuse it (ADR-002).
 2026-11-30 — pass package creation time so re-selected managed cases are flagged.
 2026-11-29 — reject stale canonical replays before mutating the current page.
 """
@@ -92,8 +93,9 @@ def _months(detector: dict, oot: set) -> list:
                    if str(row["period"])[:10] in oot and row["score"] is not None and row["score"] >= cutoff})
 
 
-def _render(cases: dict, manifest: dict, response: dict, policy: dict, output: str, identity_columns,
-            case_stability: dict | None = None) -> str:
+def render_from_package(cases: dict, manifest: dict, selection: dict, output: str, identity_columns,
+                        case_stability: dict | None = None) -> str:
+    """Render the analyst dashboard from a verified P95 package and an explicit selection."""
     from src.reporting.analyst_dashboard import build_analyst_dashboard
 
     columns = manifest["panel_schema"]
@@ -113,7 +115,7 @@ def _render(cases: dict, manifest: dict, response: dict, policy: dict, output: s
         entity_records=history, identity_columns=(manifest.get("identity_columns", [])
                                                  if identity_columns is None else identity_columns),
         review_percentile=95,
-        agent_selection=_selection(cases, response, policy),
+        agent_selection=selection,
         selection_created_at=manifest.get("created"),
         vae_label=vae_display_label(manifest.get("vae_input", "stacked")),
         fusion=fused, case_stability=case_stability)
@@ -167,7 +169,8 @@ def _build_triaged_dashboard(*, cases_path: str, response_path: str, policy_path
     os.close(handle)
     try:
         # Per-case refit stability: a sidecar bound to this package's manifest hash, never part of it.
-        _render(cases, manifest, response, policy, temporary, identity_columns, load_queue_stability(cases_path))
+        render_from_package(cases, manifest, _selection(cases, response, policy), temporary, identity_columns,
+                            load_queue_stability(cases_path))
         atomic_replace(temporary, str(destination))
     finally:
         Path(temporary).unlink(missing_ok=True)

@@ -136,7 +136,8 @@ warnings (`tests/test_ml_engineering_dtypes.py`), warnings-as-errors in `tests/c
 ## Data contracts and source drift
 
 - The panel keys can be declared (`data.time_column`, `data.entity_column` in
-  `configs/pipeline.yaml`). Declare them for real data. Undeclared keys are
+  `configs/pipeline.yaml`). Declare them for real data; the synthetic fallback
+  panel ignores a declared key it lacks (warning) and infers. Undeclared keys are
   inferred by name (exact name, then whole token, then substring); two equally
   good candidates stop the run and name both.
 - `assumptions.validate_key_plausibility` stops when a resolved key cannot be a

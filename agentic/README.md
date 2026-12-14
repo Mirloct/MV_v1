@@ -72,7 +72,15 @@ queda en abstención por fallo técnico y se muestra en la cola aparte, nunca se
 ### B4. Criticidad por regla
 El LLM propone; la regla del catálogo (sección 4) decide. Así la misma evidencia produce
 siempre la misma criticidad, y los cortes se pueden calibrar sin cambiar el prompt.
-Desempate: puntos, luego percentil combinado, luego `case_id`.
+Orden de la cola, siempre el mismo para la misma evidencia: criticidad, luego puntos,
+luego confirmado antes (AG-01), luego percentil combinado, luego `case_id`.
+
+### B4b. Tamaño de la cola
+`tamano_cola` (por defecto 20) es una referencia de cuántos casos al mes puede revisar el
+equipo, no un corte duro. La cola completa se entrega ordenada; las primeras `tamano_cola`
+filas se marcan "para investigar este mes" y el resto "en reserva". Una crítica o alta que
+quede fuera de esas filas se muestra igual arriba de la reserva, con su motivo, para que el
+equipo decida si amplía el mes. Cambiar `tamano_cola` no cambia el orden, solo la marca.
 
 ### B5. Salida
 - `decisiones.json`: respuesta validada de todos los casos.
@@ -86,9 +94,9 @@ Desempate: puntos, luego percentil combinado, luego `case_id`.
 ## Memoria de revisión y fuga de datos
 
 Las carpetas `review_memory/descartados` y `review_memory/confirmados` se cruzan con el
-top 5% en la etapa A **después** de puntuar y seleccionar (`src/review/memory.py`). Por eso:
+top 5% en la etapa A **después** de puntuar y seleccionar (`src/evaluation/review_memory.py`). Por eso:
 - ningún caso revisado se saca del entrenamiento ni se usa para tunear o fijar el umbral;
-- el top 5% es el mismo con o sin las carpetas (lo comprueba `test_no_toca_scores_ni_filas`);
+- el top 5% es el mismo con o sin las carpetas (lo comprueba `test_order_and_count_of_cases_are_unchanged`);
 - la etapa B recibe la marca y los meses revisados como contexto, y un confirmado que vuelve
   a salir suma el agravante AG-01.
 Esto sigue la práctica de revisión periódica de actividad ya reportada (FinCEN pide revisar
@@ -99,7 +107,14 @@ aparece evidencia nueva sobre un caso conocido.
 
 Se corre en sombra al menos un mes: los investigadores revisan la cola de la etapa A como
 hoy y, en paralelo, se mide la de la etapa B.
-- Precisión en los primeros k (10, 50, 100) frente a los confirmados de ese mes.
+- Precisión en los primeros k (`tamano_cola`, 50, 100) frente a los confirmados de ese mes,
+  y la misma medida para la cola de la etapa A en su orden estadístico: la etapa B tiene
+  que subir confirmados a las primeras filas, no solo reordenar.
+- Patrones plantados: en una corrida sintética se plantan casos con cada patrón del
+  catálogo (`patrones_investigacion.md`); todos deben quedar dentro de las primeras
+  `tamano_cola` filas. Uno fuera es un fallo del prompt o de los puntos.
+- Casos ciegos: el equipo revisa también 5 casos al azar de la reserva. Si confirma alguno,
+  el corte de `tamano_cola` está dejando fuera casos de interés.
 - Cuántos confirmados quedaron en baja o descarte sugerido (lo que se perdería).
 - Tasa de abstención y de fallos del verificador.
 - Estabilidad: correr dos veces el mismo lote y medir cuántas criticidades cambian.

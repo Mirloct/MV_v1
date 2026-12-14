@@ -19,7 +19,7 @@ the later one says so, but earlier numbers are not deleted.
   such as "Caso revisado y descartado en 202602, 202603, 202604". Output per run:
   `artifacts/reports/review_memory/<run_id>/review_memory.{csv,json}`.
 * **Defaults** (`review_memory:` in `configs/pipeline.yaml`): 1 month of grace counted from the review month,
-  discarded cases inside the grace are flagged, not hidden. Marc's proposal, pending his confirmation.
+  discarded cases inside the grace are flagged, not hidden. Proposed default, pending the owner's confirmation.
 * **No leakage:** the phase reads only the candidate IDs and the last OOT month; it never sees the panel,
   scores or models. Review files are git-ignored.
 * **Not done:** re-alerting a discarded case inside the grace when it changes materially (no previous-run

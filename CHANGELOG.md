@@ -11,6 +11,30 @@ the later one says so, but earlier numbers are not deleted.
 
 ---
 
+## 2026-12-14 — Owner decisions applied: person ID, review memory, stage B queue
+
+* **Person ID:** the owner confirmed `codclavepartycli`; `configs/pipeline.yaml` now declares
+  `data.entity_column: codclavepartycli`. A declared key absent from the **synthetic** fallback panel
+  now warns and falls back to inference (`src/data/loader.py::_declared_key`), so the synthetic run
+  the owner wants when the CSV is missing keeps working; a real panel without it still stops.
+  Tests: `tests/test_source_drift_contracts.py` (2 new). Mutant: dropping the synthetic branch
+  fails the fallback test.
+* **Review memory:** 1 month from the review date, discarded cases flagged (not hidden), and a
+  discarded case always shows again when alerted, keeping its mark. Confirmed by the owner; the code
+  already did this, only the wording changed.
+* **Combiner unchanged:** IF runs first, then IF + VAE (score fusion), as before. No PR touched it.
+* **Stage B (runs outside this repo):** `agentic/README.md` states the queue order (criticality,
+  points, confirmed before, combined percentile, `case_id`), `tamano_cola` (default 20) as a
+  reference that marks rows "para investigar este mes" without cutting the queue, and the checks
+  that the top of the queue holds the cases of most interest (precision at k against confirmed
+  cases versus stage A's order, planted patterns inside the first `tamano_cola`, blind sample of
+  the reserve). Stale path to the review memory module fixed.
+* **Not done:** the real column names for the criteria (`configs/investigation_criteria.yaml`)
+  stay on the synthetic map until the owner's folder has them; `time_column` stays inferred
+  (`codmes` per the datasheet, not yet confirmed as declared).
+
+---
+
 ## 2026-12-14 — Top 5% export v3 with investigation criteria (Phase 9a3)
 
 * **New phase 9a3** (`src/evaluation/investigation_export.py`): after the review memory, the P95
@@ -51,7 +75,7 @@ the later one says so, but earlier numbers are not deleted.
   such as "Caso revisado y descartado en 202602, 202603, 202604". Output per run:
   `artifacts/reports/review_memory/<run_id>/review_memory.{csv,json}`.
 * **Defaults** (`review_memory:` in `configs/pipeline.yaml`): 1 month of grace counted from the review month,
-  discarded cases inside the grace are flagged, not hidden. Proposed default, pending the owner's confirmation.
+  discarded cases inside the grace are flagged, not hidden. Confirmed by the owner on 2026-12-14.
 * **No leakage:** the phase reads only the candidate IDs and the last OOT month; it never sees the panel,
   scores or models. Review files are git-ignored.
 * **Not done:** re-alerting a discarded case inside the grace when it changes materially (no previous-run

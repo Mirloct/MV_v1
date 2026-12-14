@@ -199,7 +199,9 @@ Produced by `src/data`, consumed by every downstream module:
   `None` for arbitrary inputs; callers must handle that.
 - **Declared keys and drift guard (2026-11-30)**: `data.time_column` /
   `data.entity_column` in `configs/pipeline.yaml` declare the keys (exact name,
-  must exist, else `PanelKeyError`). Undeclared keys are inferred by tier: exact
+  must exist in a real panel, else `PanelKeyError`; the synthetic fallback panel
+  only warns and infers). The project declares `entity_column: codclavepartycli`
+  (confirmed by the owner, 2026-12-14); `time_column` is still inferred. Undeclared keys are inferred by tier: exact
   name, then whole token (`entity_id` -> `id`), then substring; two candidates in
   the same tier raise `AmbiguousPanelKeyError` naming both.
   `assumptions.validate_key_plausibility` (called by `validate_panel`) stops on

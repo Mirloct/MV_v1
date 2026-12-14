@@ -415,9 +415,17 @@ def _marker_is_stale(payload: dict, data_path: str, n_rows: Optional[int]) -> bo
     return n_rows is not None and recorded is not None and int(recorded) != int(n_rows)
 
 
-def _declared_key(df: pd.DataFrame, name: Optional[str], key: str) -> Optional[str]:
-    """A key column declared in config (data.<key>_column): exact name, must exist."""
+def _declared_key(df: pd.DataFrame, name: Optional[str], key: str, synthetic: bool = False,
+                  logger: Optional[logging.Logger] = None) -> Optional[str]:
+    """A key column declared in config (data.<key>_column): exact name, must exist.
+
+    The synthetic fallback panel never carries the real mart's names, so there an absent
+    declared key only warns and inference takes over; a real panel still stops.
+    """
     if not name:
+        return None
+    if name not in df.columns and synthetic:
+        (logger or logging.getLogger(__name__)).warning("data.%s_column %r is not in the synthetic panel; inferring the key.", key, name)
         return None
     if name not in df.columns:
         raise PanelKeyError(
@@ -436,8 +444,9 @@ def _infer_schema(
     is_synthetic: bool = False, *, time_column: Optional[str] = None,
     entity_column: Optional[str] = None,
 ) -> PanelSchema:
-    time_col = _declared_key(df, time_column, "time") or _infer_time_col(df, logger)
-    entity_col = _declared_key(df, entity_column, "entity") or _infer_entity_col(df, time_col, logger)
+    time_col = _declared_key(df, time_column, "time", is_synthetic, logger) or _infer_time_col(df, logger)
+    entity_col = (_declared_key(df, entity_column, "entity", is_synthetic, logger)
+                  or _infer_entity_col(df, time_col, logger))
     target_col = _infer_target_col(df, logger)
 
     logger.info(

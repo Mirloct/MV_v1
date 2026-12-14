@@ -38,6 +38,11 @@ Excel stays P95. Main publishes the analyst page with the full P95 union and rev
 marks (ADR-002, stage A, no agent); if that fails the pending data-free page stays.
 `scripts/build_triaged_dashboard.py` (stage B) may then replace it with validated
 selected_for_review cases and justifications from an approved review-mode policy. No P99 queue.
+Phase 9a3 writes `artifacts/reports/top5_investigation/<run_id>/top5_investigation.json`
+(contract v3, `schemas/top5_investigation.schema.json`): ranks, scores, drivers, history,
+review marks and the criteria in `configs/investigation_criteria.yaml` (provisional, evaluated
+after selection, no LLM; a null or unmapped column is `not_evaluable`). Entity references are
+HMAC-SHA256 pseudonyms when `MV_PSEUDONYM_KEY` is set, real IDs otherwise.
 No external AI calls are enabled. The initial draft policy focuses on
 patrimonial imbalance and negative-list interactions, requires a complete approved
 variable dictionary, and has no approved capacity or column mappings yet.

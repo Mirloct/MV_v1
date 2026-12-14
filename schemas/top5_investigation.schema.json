@@ -11,11 +11,12 @@
     "run": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["run_id", "created_at", "data_origin", "periods", "models", "config_sha256", "code_version"],
+      "required": ["run_id", "created_at", "data_origin", "entity_ref_method", "periods", "models", "config_sha256", "code_version"],
       "properties": {
         "run_id": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$" },
         "created_at": { "type": "string", "format": "date-time" },
         "data_origin": { "enum": ["real", "synthetic"], "description": "synthetic cuando el cargador usó el generador porque no encontró datos." },
+        "entity_ref_method": { "enum": ["hmac_sha256", "plain"], "description": "hmac_sha256 cuando la variable de entorno MV_PSEUDONYM_KEY tiene la clave; plain si no, y entity_ref es el ID real." },
         "periods": {
           "type": "object",
           "additionalProperties": false,
@@ -29,21 +30,21 @@
         "models": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["iforest", "vae", "combiner"],
+          "required": ["combiner"],
           "properties": {
             "iforest": { "$ref": "#/$defs/model_ref" },
             "vae": { "$ref": "#/$defs/model_ref" },
-            "combiner": { "enum": ["stacked", "fusion_cauchy", "cascade"], "description": "stacked: el VAE recibe el score del IF como variable (flujo descrito por Marc). fusion_cauchy: IF y VAE en paralelo y se combinan p-valores. cascade: el VAE reordena solo el gate del IF." }
+            "combiner": { "enum": ["stacked", "standalone", "fusion_cauchy", "cascade"], "description": "stacked: el VAE recibe el score del IF como variable (flujo descrito por Marc). standalone: el VAE sin el score del IF. fusion_cauchy: IF y VAE en paralelo y se combinan p-valores. cascade: el VAE reordena solo el gate del IF." }
           }
         },
-        "config_sha256": { "$ref": "#/$defs/sha256" },
-        "code_version": { "type": "string", "description": "Commit de git de la corrida." }
+        "config_sha256": { "oneOf": [{ "$ref": "#/$defs/sha256" }, { "type": "null" }] },
+        "code_version": { "type": ["string", "null"], "description": "Commit de git de la corrida; null si no hay git." }
       }
     },
     "selection": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["percentile", "unit", "entity_aggregation", "population_entities", "selected_entities", "tie_rule", "lanes"],
+      "required": ["percentile", "unit", "entity_aggregation", "population_entities", "selected_entities", "tie_rule"],
       "properties": {
         "percentile": { "type": "number", "exclusiveMinimum": 50, "exclusiveMaximum": 100, "description": "95 para el top 5%." },
         "unit": { "const": "entity" },
@@ -138,7 +139,7 @@
       "required": ["case_id", "entity_ref", "rank", "flagged_periods", "representative_period", "scores", "detectors", "drivers", "history", "criteria", "review", "data_quality"],
       "properties": {
         "case_id": { "type": "string", "pattern": "^[A-Za-z0-9_-]{4,64}$", "description": "Estable entre corridas para la misma entidad." },
-        "entity_ref": { "type": "string", "description": "Seudónimo con hash con clave (HMAC-SHA256). El ID real queda solo en el lado del banco." },
+        "entity_ref": { "type": "string", "description": "Seudónimo HMAC-SHA256 con la clave de MV_PSEUDONYM_KEY; sin clave, el ID real (ver run.entity_ref_method)." },
         "rank": { "type": "integer", "minimum": 1 },
         "flagged_periods": { "type": "array", "items": { "$ref": "#/$defs/period" }, "minItems": 1, "description": "Meses OOT en que la entidad cayó en el top 5%." },
         "representative_period": { "$ref": "#/$defs/period" },

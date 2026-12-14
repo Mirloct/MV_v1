@@ -11,6 +11,20 @@ the later one says so, but earlier numbers are not deleted.
 
 ---
 
+## 2026-12-14 — Review memory (Phase 9a2)
+
+* **New phase 9a2** (`src/evaluation/review_memory.py`): after the P95 package is written, each candidate
+  gets its review state from `review_memory/descartados/` and `review_memory/confirmados/` (nuevo,
+  previamente_descartado, previamente_confirmado, descartado_y_confirmado), the months reviewed and a label
+  such as "Caso revisado y descartado en 202602, 202603, 202604". Output per run:
+  `artifacts/reports/review_memory/<run_id>/review_memory.{csv,json}`.
+* **Defaults** (`review_memory:` in `configs/pipeline.yaml`): 1 month of grace counted from the review month,
+  discarded cases inside the grace are flagged, not hidden. Proposed default, pending the owner's confirmation.
+* **No leakage:** the phase reads only the candidate IDs and the last OOT month; it never sees the panel,
+  scores or models. Review files are git-ignored.
+* **Not done:** re-alerting a discarded case inside the grace when it changes materially (no previous-run
+  percentile is stored yet); showing the marks on the dashboards and in the JSON (next PRs).
+
 ## 2026-12-14 — Two-stage project: statistical (A) and agentic (B) — docs and contracts
 
 * **Owner decision (Marc), ADR-002:** the modelling flow ends without any agent or LLM; the agent

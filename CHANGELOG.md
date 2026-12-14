@@ -11,6 +11,25 @@ the later one says so, but earlier numbers are not deleted.
 
 ---
 
+## 2026-12-14 — Top 5% export v3 with investigation criteria (Phase 9a3)
+
+* **New phase 9a3** (`src/evaluation/investigation_export.py`): after the review memory, the P95
+  package becomes `top5_investigation.json` (contract v3), validated against
+  `schemas/top5_investigation.schema.json` before it is written. Per case: rank, IF / VAE / combined
+  scores, the variables each detector named with their value against the entity's own median and
+  robust z, the history columns the criteria use, the criteria results and the review mark.
+* **Criteria** (`configs/investigation_criteria.yaml`, provisional, no threshold approved): seven
+  deterministic rules evaluated after selection; a null or an unmapped column gives `not_evaluable`,
+  never `not_met`. The column map ships with the synthetic panel's names. CR-04 (segment p99) needs
+  the segment population and stays `not_evaluable` here.
+* **Pseudonyms:** with `MV_PSEUDONYM_KEY` set, `entity_ref` is HMAC-SHA256 and `case_id` is stable
+  across runs; without it the real ID is written and `run.entity_ref_method` says `plain`.
+* **Schema v3 adjusted to what stage A can fill today:** model artifact hashes and selection lanes are
+  optional, `config_sha256` / `code_version` may be null, `standalone` added as combiner,
+  `entity_ref_method` added. Driver `contribution` is null (the explanation tables carry names only).
+* **Not done:** `material_change` stays null (needs the previous run's percentiles); the v2 package
+  is still written for the current stage B scripts.
+
 ## 2026-12-14 — Analyst dashboard without agent gate (Phase 9b, stage A)
 
 * **Phase 9b** now builds the analyst dashboard from this run's P95 package

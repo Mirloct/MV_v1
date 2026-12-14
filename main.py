@@ -22,6 +22,7 @@ Last modified: 2026-12-14
 Changelog:
 - 2026-12-14: Phase 9a2 review memory flags reviewed P95 candidates after selection (ADR-002).
 - 2026-12-14: Phase 9b builds the analyst dashboard from the statistical P95 queue; no agent gate.
+- 2026-12-14: Phase 9a3 writes the top 5% JSON v3 with deterministic investigation criteria.
 - 2026-11-30: Agent JSON/instructions and pending-page failures no longer block diagnostics or reports.
 - 2026-11-29: Bind publication to the successful current run; latent acceptance uses in-time evidence.
 - 2026-11-29: P95 agent packages; operational dashboard awaits validated selections.
@@ -1829,6 +1830,45 @@ def _review_memory_phase(config, agent_export_result: dict, oot_periods, run_id:
     return result
 
 
+def _config_file_sha256(config) -> Optional[str]:
+    import hashlib
+
+    from src.utils.config_file import find_config_file
+
+    path = find_config_file(config.config_file)
+    if not path or not os.path.isfile(path):
+        return None
+    with open(path, "rb") as stream:
+        return hashlib.sha256(stream.read()).hexdigest()
+
+
+def _top5_export_phase(config, agent_export_result: dict, review_result: dict, run_id: str,
+                       synthetic: bool, logger) -> dict:
+    """Phase 9a3: top 5% JSON v3 with deterministic investigation criteria (ADR-002, no LLM)."""
+    from src.evaluation.agent_handoff import attempt_and_record, result_path
+    from src.evaluation.investigation_export import build_top5_export
+
+    out_dir = os.path.join(REPORTS_DIR, "top5_investigation", run_id)
+    with log_phase("Phase 9a3: top 5% export for stage B"):
+        result = attempt_and_record(
+            name="top5_investigation",
+            writer=lambda: build_top5_export(
+                cases_path=result_path(agent_export_result, "cases_json", ""),
+                review_path=result_path(review_result, "json", None), out_dir=out_dir,
+                synthetic=synthetic, config_sha256=_config_file_sha256(config)),
+            logger=logger,
+            definition="The top 5% JSON (contract v3) validates against schemas/top5_investigation.schema.json.",
+            expected="top5_investigation.json written",
+            failure_action="Fix configs/investigation_criteria.yaml or Phase 9a and rerun.",
+            evidence=out_dir,
+            continuation="Model outputs, dashboards and reports are unaffected.",
+        )
+        if result["value"]:
+            logger.info("Top 5%% export: %d cases, %d criteria met -> %s",
+                        result["value"]["cases"], result["value"]["criteria_met"], result["value"]["json"])
+    return result
+
+
 def _statistical_dashboard_phase(config, agent_export_result: dict, review_result: dict, logger) -> tuple:
     """Phase 9b: analyst dashboard = P95 union without agent, with review marks (ADR-002).
 
@@ -3278,6 +3318,7 @@ def run_pipeline(config: PipelineConfig) -> dict:
             result_path(agent_export_result, "manifest", "unavailable; see Phase 9a"),
         )
     review_result = _review_memory_phase(config, agent_export_result, split.oot_periods, ctx.run_id, logger)
+    _top5_export_phase(config, agent_export_result, review_result, ctx.run_id, bool(schema.is_synthetic), logger)
 
     # ADR-002: the analyst dashboard shows this run's statistical P95 queue with review marks; it no
     # longer waits for the agent (stage B runs afterwards, outside modelling). If the package or the

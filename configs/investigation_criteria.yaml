@@ -1,0 +1,87 @@
+# Criterios de investigación de la etapa A (determinísticos, sin LLM). Se evalúan sobre el
+# top 5% después de puntuar y seleccionar; nunca entran al ajuste, al tuneo ni a los umbrales.
+# Estado: PROVISIONAL. Ningún umbral está aprobado por el equipo.
+#
+# `columns` traduce los nombres conceptuales de los criterios a columnas del panel. Los valores
+# de abajo son los del panel sintético; cámbialos por los del mart real
+# (docs/datasheets/datasheet_real_mart_202612.md). Una columna que no está en el panel, o un
+# nulo, da `not_evaluable`, nunca `not_met`.
+
+version: "0.1"
+
+columns:
+  abonos_mes: monthly_transactions_amount
+  haber_mensual: income
+  cargos_mes: withdrawal_amount
+  saldo_medio: account_balance
+  n_depositantes_lista_negativa: depositantes_lista
+  n_depositantes_distintos: n_depositantes_distintos
+  fecha_retiro: fecretirocolaborador
+
+seasonal_months: [3, 4, 5, 7, 11, 12]   # Perú: utilidades, CTS y gratificación
+
+criteria:
+  - id: CR-01
+    name: Abonos muy por encima de los haberes
+    family: fraude_interno
+    kind: ratio_k_of_n
+    inputs: [abonos_mes, haber_mensual]
+    rule: "abonos_mes / haber_mensual > 3 en al menos 2 de los últimos 3 meses; un mes estacional no cuenta"
+    threshold: 3.0
+    window_months: 3
+    min_months: 2
+    exclude_seasonal: true
+
+  - id: CR-02
+    name: Depositantes en listas negativas
+    family: aml
+    kind: any_at_least
+    inputs: [n_depositantes_lista_negativa]
+    rule: "n_depositantes_lista_negativa >= 1 en algún mes de los últimos 3"
+    threshold: 1
+    window_months: 3
+
+  - id: CR-03
+    name: Salto brusco frente a la propia historia
+    family: aml
+    kind: robust_z
+    inputs: [abonos_mes]
+    rule: "z robusta de abonos_mes del mes representativo frente a sus 6 meses previos > 4"
+    threshold: 4.0
+    window_months: 6
+
+  - id: CR-04
+    name: Muchos depositantes distintos
+    family: aml
+    kind: segment_percentile
+    inputs: [n_depositantes_distintos]
+    rule: "n_depositantes_distintos > percentil 99 de su segmento en el mes"
+    threshold: p99_segmento
+    window_months: 1
+
+  - id: CR-05
+    name: Entra y sale en el mismo mes
+    family: aml
+    kind: flow_through
+    inputs: [abonos_mes, cargos_mes, saldo_medio]
+    rule: "cargos_mes / abonos_mes > 0.9 y saldo_medio / abonos_mes < 0.1 en el mes representativo"
+    threshold: [0.9, 0.1]
+    window_months: 1
+
+  - id: CR-06
+    name: Persistencia en el top 5%
+    family: calidad_de_dato
+    kind: persistence
+    inputs: [combined_percentile]
+    rule: "meses con score combinado sobre el corte P95 en los últimos 3 >= 2"
+    threshold: 2
+    window_months: 3
+
+  - id: CR-07
+    name: Salida próxima
+    family: amenaza_interna
+    kind: exit_near
+    inputs: [fecha_retiro]
+    rule: "fecha de retiro dentro de 3 meses antes o después del mes representativo; solo aquí, nunca en el modelo"
+    threshold: 3
+    window_months: 3

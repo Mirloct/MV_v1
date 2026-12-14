@@ -194,9 +194,11 @@ into helpers that own their branching (see `apply_second_pass_phase`,
 
 - Excel uses P95+ for control. Report cards show cumulative unique-person
   unions at P95/P97/P99 with detector breakdown. P95 union is the agent input.
-  Operational dashboard contains only validated agent-selected cases plus their
-  justifications, under an approved review policy. Missing/invalid results leave
-  a pending data-free page; never fall back to P99 or the full P95 candidate queue.
+  ADR-002: main publishes the analyst dashboard with the full P95 union (stage A,
+  no agent), each case marked with its review-memory state. If the package or the
+  page fails, the pending data-free page stays; never fall back to P99. The agent
+  (stage B, outside modelling) may replace it with validated agent-selected cases
+  and justifications under an approved review policy.
   Include ties in candidate selection; percentile ranks are display values only.
 - Case state is independent of model classification; history downloads include
   all available periods. Empty configured identity lists are valid.

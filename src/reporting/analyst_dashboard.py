@@ -25,7 +25,7 @@ Data sources / inputs: explicit agent selections and justifications, detector OO
 scores/percentiles, exported explanation tables, retained entity history, and the
 legacy technical review percentile.
 Created: 2026-08-30
-Last modified: 2026-11-30
+Last modified: 2026-12-14
 Changelog:
 - 2026-11-22: Made the review universe, labels, recurrence, and logs use the
   configured official percentile (P99 by default).
@@ -35,6 +35,7 @@ Changelog:
 - 2026-11-29: Bound the mobile table column so horizontal scrolling remains reachable.
 - 2026-11-29: Clarify default pending, explicit technical legacy and retained-history contracts.
 - 2026-11-30: Mark managed cases re-selected by a later publication of the same page.
+- 2026-12-14: Statistical P95 selection (no agent) with a "Revisión previa" column (ADR-002).
 """
 
 from __future__ import annotations
@@ -49,7 +50,7 @@ import pandas as pd
 from src.data.loader import PanelSchema
 from src.reporting.analyst_selection import (
     PRIORITY_LABELS,
-    decision_cells, resolve_dashboard_selection, selection_banner, selection_chrome,
+    decision_cells, resolve_dashboard_selection, review_cell, selection_banner, selection_chrome,
     selection_presentation,
 )
 from src.reporting.case_stability_view import queued_by, stability_header, stability_view
@@ -312,7 +313,6 @@ def build_analyst_dashboard(
         agent_selection, if_score_by_entity, vae_score_by_entity,
         if_percentile_by_entity, vae_percentile_by_entity, review_percentile, technical_legacy,
     )
-    agent_mode = selection["status"] != "legacy"
     review_label, agent_headers, queue_suffix = selection_presentation(selection, review_percentile)
     if_review_ids = selection["if_candidate_ids"]
     vae_review_ids = selection["vae_candidate_ids"]
@@ -369,7 +369,7 @@ def build_analyst_dashboard(
         if has_identity else ""
     )
     stability_th = stability_header(case_stability)
-    n_header_cols = (8 + (1 if has_identity else 0) + (2 if agent_mode else 0) + (1 if fused["present"] else 0)
+    n_header_cols = (8 + (1 if has_identity else 0) + agent_headers.count("<th") + (1 if fused["present"] else 0)
                      + stability_th.count("<th"))
 
     for i, eid in enumerate(entity_ids, start=1):
@@ -424,7 +424,7 @@ def build_analyst_dashboard(
           {fusion_td}
           {stability_td}
           <td class="vars5" title="{safe_top5}">{safe_top5 or '&mdash;'}</td>
-          {decision_cells(selection['decisions_by_entity'].get(eid))}
+          {decision_cells(selection['decisions_by_entity'].get(eid))}{review_cell(selection, eid)}
           <td class="monthscell">
             <span class="mcount mcount-{sev}">{months_count}/{n_months}</span>
             <span class="mdots">{_month_dots_html(present, all_periods, sev)}</span>

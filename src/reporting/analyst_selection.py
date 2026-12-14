@@ -1,9 +1,11 @@
-"""Validate explicit agent dashboard selections; legacy quantiles are nonoperational.
+"""Validate dashboard selections: statistical P95 queue, agent selection, legacy technical view.
 
-Data sources / inputs: validated agent decisions, P95 candidate IDs and legacy score maps.
+Data sources / inputs: P95 candidate IDs, review-memory labels, validated agent decisions and
+legacy score maps.
 Created: 2026-11-29
-Last modified: 2026-11-29
+Last modified: 2026-12-14
 Changelog: 2026-11-29 — separate exact agent queues from legacy technical rendering.
+2026-12-14 — "statistical" selection: the P95 union without any agent, with review marks (ADR-002).
 """
 from __future__ import annotations
 
@@ -86,9 +88,25 @@ def _legacy_ids(scores: dict, percentiles: dict, percentile: float) -> set[str]:
     return {key for key, value in percentiles.items() if float(value) >= percentile}
 
 
+def _statistical_selection(selection: dict) -> dict:
+    ordered = _ids(selection.get("ordered_entity_ids", []), "ordered_entity_ids")
+    candidates = {key: set(_ids(selection.get(f"{key}_candidate_ids", []), f"{key}_candidate_ids"))
+                  for key in ("if", "vae", "fusion")}
+    if not set(ordered).issubset(set().union(*candidates.values())):
+        raise ValueError("statistical selection IDs must belong to the P95 candidates")
+    labels = selection.get("review_labels", {})
+    if not isinstance(labels, dict) or any(not isinstance(v, str) for v in labels.values()):
+        raise ValueError("review_labels must map entity IDs to text")
+    return {"ordered_entity_ids": ordered, **{f"{k}_candidate_ids": v for k, v in candidates.items()},
+            "status": "statistical", "run_id": selection.get("run_id"), "policy_version": None,
+            "decisions_by_entity": {}, "review_labels": labels}
+
+
 def resolve_dashboard_selection(selection, if_scores: dict, vae_scores: dict,
                                 if_percentiles: dict, vae_percentiles: dict,
                                 percentile: float, technical_legacy: bool = False) -> dict:
+    if isinstance(selection, dict) and selection.get("status") == "statistical":
+        return _statistical_selection(selection)
     if selection is not None:
         return _agent_selection(selection)
     if not technical_legacy:
@@ -107,6 +125,8 @@ def resolve_dashboard_selection(selection, if_scores: dict, vae_scores: dict,
 
 def selection_banner(selection: dict) -> str:
     messages = {"pending": "Pendiente de resultado del agente: 0 casos seleccionados; sin selección automática por percentil.",
+                "statistical": (f"Cola estadística P95, sin agente: {len(selection['ordered_entity_ids']):,} casos. "
+                                "Los casos ya revisados llevan su marca en la columna Revisión previa."),
                 "ready": "Selección del agente validada", "legacy": "Vista técnica legacy no operativa"}
     text = messages[selection["status"]]
     if selection["status"] == "ready" and not selection["ordered_entity_ids"]:
@@ -118,12 +138,14 @@ def selection_presentation(selection: dict, percentile: float) -> tuple[str, str
     if selection["status"] == "legacy":
         label = f"P{float(percentile):g}"
         return label, "", f" (≥ {label})"
+    if selection["status"] == "statistical":
+        return "P95 estadístico", "<th>Revisión previa</th>", " (P95, sin agente)"
     return ("Agente / candidatos P95", "<th>Prioridad del agente</th><th>Justificación</th>",
             " (selección del agente)")
 
 
 def selection_chrome(selection: dict, row_count: int, population_count: int) -> dict:
-    if selection["status"] != "legacy":
+    if selection["status"] not in ("legacy", "statistical"):
         return {"hint": "", "badge": '<span class="badge" id="rowCountBadge" hidden></span>',
                 "count_prefix": ""}
     return {"hint": '<span class="hint">clic en una fila &rarr; perfil completo</span>',
@@ -141,3 +163,12 @@ def decision_cells(decision: dict | None) -> str:
     return (f'<td class="agent-priority" data-priority="{html.escape(decision["priority"], quote=True)}">'
             f'{html.escape(label, quote=True)}</td>'
             f'<td class="agent-justification">{html.escape(decision["justification"], quote=True)}</td>')
+
+
+def review_cell(selection: dict, entity_id: str) -> str:
+    """The "Revisión previa" cell of the statistical queue; nothing in the other modes."""
+    if selection["status"] != "statistical":
+        return ""
+    label = selection["review_labels"].get(entity_id, "Caso nuevo")
+    state = "nuevo" if label == "Caso nuevo" else "revisado"
+    return f'<td class="review-label" data-review="{state}">{html.escape(label, quote=True)}</td>'

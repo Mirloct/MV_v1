@@ -21,6 +21,7 @@ Created: 2026-08-22
 Last modified: 2026-12-14
 Changelog:
 - 2026-12-14: Phase 9a2 review memory flags reviewed P95 candidates after selection (ADR-002).
+- 2026-12-14: Phase 9b builds the analyst dashboard from the statistical P95 queue; no agent gate.
 - 2026-11-30: Agent JSON/instructions and pending-page failures no longer block diagnostics or reports.
 - 2026-11-29: Bind publication to the successful current run; latent acceptance uses in-time evidence.
 - 2026-11-29: P95 agent packages; operational dashboard awaits validated selections.
@@ -1828,6 +1829,36 @@ def _review_memory_phase(config, agent_export_result: dict, oot_periods, run_id:
     return result
 
 
+def _statistical_dashboard_phase(config, agent_export_result: dict, review_result: dict, logger) -> tuple:
+    """Phase 9b: analyst dashboard = P95 union without agent, with review marks (ADR-002).
+
+    Returns (dashboard path or None, queue status, rows shown, rows shown / OOT population).
+    """
+    from src.evaluation.agent_handoff import analyst_queue_status, attempt_and_record, result_path
+    from src.reporting.statistical_dashboard import build_statistical_dashboard
+
+    with log_phase("Phase 9b: analyst dashboard (statistical P95 queue)"):
+        result = attempt_and_record(
+            name="analyst_dashboard",
+            writer=lambda: build_statistical_dashboard(
+                cases_path=result_path(agent_export_result, "cases_json", ""),
+                review_path=result_path(review_result, "json", None),
+                identity_columns=config.analyst_identity_columns),
+            logger=logger,
+            definition="The analyst dashboard shows this run's P95 candidate union with review marks.",
+            expected="analyst dashboard available",
+            failure_action="Inspect Phase 9a/9b; the page stays pending until the package is valid.",
+            evidence=paths.ANALYST_DASHBOARD_DEFAULT,
+            continuation="Diagnostic suite and reports will continue.",
+        )
+    built = result["value"]
+    if not built:
+        return None, analyst_queue_status(agent_export_result), 0, 0.0
+    logger.info("Analyst dashboard: %d of %d P95 candidates shown (%s)",
+                built["shown"], built["candidates"], built["dashboard"])
+    return built["dashboard"], "statistical_p95", built["shown"], built["shown"] / max(1, built["population"])
+
+
 @serialized_artifacts
 @_finalize_failed_pipeline
 def run_pipeline(config: PipelineConfig) -> dict:
@@ -3246,31 +3277,13 @@ def run_pipeline(config: PipelineConfig) -> dict:
             "P95 investigative evidence and instructions: %s",
             result_path(agent_export_result, "manifest", "unavailable; see Phase 9a"),
         )
-    _review_memory_phase(config, agent_export_result, split.oot_periods, ctx.run_id, logger)
+    review_result = _review_memory_phase(config, agent_export_result, split.oot_periods, ctx.run_id, logger)
 
-    # Only an externally validated agent selection may populate the operational dashboard.
-    # This training/export stage publishes an explicit empty pending page, so a stale
-    # unfiltered queue cannot masquerade as this run's operational output.
-    with log_phase("Phase 9b: analyst dashboard pending agent decisions"):
-        expected_cases_path = result_path(
-            agent_export_result, "cases_json",
-            os.path.join(REPORTS_DIR, "agent_triage", ctx.run_id, "cases.json"),
-        )
-        pending_result = attempt_and_record(
-            name="pending_analyst_dashboard",
-            writer=lambda: write_pending_dashboard(expected_cases_path),
-            logger=logger,
-            definition="A data-free pending page represents the operational analyst queue.",
-            expected="pending dashboard available",
-            failure_action="Inspect Phase 9b; do not substitute the unfiltered P95 package.",
-            evidence=paths.ANALYST_DASHBOARD_DEFAULT,
-            continuation="Diagnostic suite and reports will continue.",
-        )
-        analyst_dashboard_path = pending_result["value"]
-        from src.evaluation.agent_handoff import analyst_queue_status as queue_status
-        analyst_queue_status = queue_status(agent_export_result)
-        oot_review_count = 0
-        oot_review_rate = 0.0
+    # ADR-002: the analyst dashboard shows this run's statistical P95 queue with review marks; it no
+    # longer waits for the agent (stage B runs afterwards, outside modelling). If the package or the
+    # page fails, the pending page written at run start stays, so no stale queue survives.
+    analyst_dashboard_path, analyst_queue_status, oot_review_count, oot_review_rate = (
+        _statistical_dashboard_phase(config, agent_export_result, review_result, logger))
 
     # -- Phase 9c: IF-VAE diagnostic suite (on by default) ------------------- #
     # Cross-validates this run's own already-fitted IF+VAE against the

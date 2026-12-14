@@ -11,6 +11,19 @@ the later one says so, but earlier numbers are not deleted.
 
 ---
 
+## 2026-12-14 — Analyst dashboard without agent gate (Phase 9b, stage A)
+
+* **Phase 9b** now builds the analyst dashboard from this run's P95 package
+  (`src/reporting/statistical_dashboard.py`): the whole IF / IF+VAE union, highest percentile first,
+  with a "Revisión previa" column from Phase 9a2. Cases in their grace period are left out only when
+  `review_memory.discarded_in_grace: hide`; with the default `flag` they stay, marked.
+* **Fallback:** if the package or the page fails, the pending data-free page written at run start stays;
+  never a P99 queue. Report status `statistical_p95`; the report hero now leads with the queue size.
+* **Stage B unchanged:** `scripts/build_triaged_dashboard.py` can still replace the page with the
+  agent's validated selection.
+* **Known gap:** the queue-stability sidecar is written after Phase 9b, so this page shows stability as
+  unavailable for now.
+
 ## 2026-12-14 — Review memory (Phase 9a2)
 
 * **New phase 9a2** (`src/evaluation/review_memory.py`): after the P95 package is written, each candidate

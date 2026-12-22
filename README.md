@@ -525,8 +525,9 @@ combinaciones son cuatro puntos de entrada, cada uno un nombre de conveniencia
 sobre banderas de `main.py` -- ninguno duplica lógica, los cuatro llaman al
 mismo `run_pipeline`:
 
-Las cuatro opciones exportan candidatos P95 y dejan el dashboard pendiente.
-Después de procesarlos con el agente, publica exclusivamente sus seleccionados:
+Las cuatro opciones exportan candidatos P95 y publican el dashboard del analista con la
+unión P95 completa y la marca de revisión previa (etapa A, sin agente). Si después los procesas
+con el agente (etapa B), puedes reemplazarlo por sus seleccionados:
 `python scripts/build_triaged_dashboard.py --cases PAQUETE/cases.json --response decisiones.json --policy politica_aprobada.json`.
 No se vuelve a entrenar en ese segundo paso; se requieren todas las decisiones y sus justificaciones.
 
@@ -724,9 +725,9 @@ must decrease or stay unchanged. CI verifies the same contract.
 
 The Excel control export uses P95+. The report adds cumulative P95/P97/P99
 unique-person cards with IF/IF+VAE/intersection breakdown. The official analyst
-dashboard contains only validated agent-selected P95 candidates and their reasons.
-Main leaves it pending; publish via `scripts/build_triaged_dashboard.py` after the
-agent response. Display percentile ranks do not define membership.
+dashboard shows the full P95 union with review marks (ADR-002, stage A, no agent).
+After the agent response, `scripts/build_triaged_dashboard.py` (stage B) may replace it
+with the validated agent-selected cases and their reasons. Display percentile ranks do not define membership.
 
 `--best-params` / `--reuse-trained` now require the model `.inputs.json`
 manifest. Run training once after upgrading old artifacts. A changed in-time

@@ -1,0 +1,236 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "mv_v1/top5_investigation/3.0.0",
+  "title": "Top 5% de la etapa estadística para la etapa agéntica (contrato v3)",
+  "description": "Salida de la etapa A (estadística). Contiene exactamente los casos del top 5% por entidad tras IF + VAE, con scores, variables que más empujan, historia mínima, criterios de investigación evaluados de forma determinística y el estado en la memoria de revisión. No contiene decisiones de ningún LLM. La etapa B (agéntica) lo lee fuera del flujo de modelamiento.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "run", "selection", "review_memory", "criteria_catalog", "cases"],
+  "properties": {
+    "schema_version": { "const": "3.0.0" },
+    "run": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["run_id", "created_at", "data_origin", "entity_ref_method", "periods", "models", "config_sha256", "code_version"],
+      "properties": {
+        "run_id": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$" },
+        "created_at": { "type": "string", "format": "date-time" },
+        "data_origin": { "enum": ["real", "synthetic"], "description": "synthetic cuando el cargador usó el generador porque no encontró datos." },
+        "entity_ref_method": { "enum": ["hmac_sha256", "plain"], "description": "hmac_sha256 cuando la variable de entorno MV_PSEUDONYM_KEY tiene la clave; plain si no, y entity_ref es el ID real." },
+        "periods": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["panel_start", "panel_end", "scored_periods"],
+          "properties": {
+            "panel_start": { "$ref": "#/$defs/period" },
+            "panel_end": { "$ref": "#/$defs/period" },
+            "scored_periods": { "type": "array", "items": { "$ref": "#/$defs/period" }, "minItems": 1, "description": "Meses puntuados fuera de muestra (OOT) sobre los que se arma el top 5%." }
+          }
+        },
+        "models": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["combiner"],
+          "properties": {
+            "iforest": { "$ref": "#/$defs/model_ref" },
+            "vae": { "$ref": "#/$defs/model_ref" },
+            "combiner": { "enum": ["stacked", "standalone", "fusion_cauchy", "cascade"], "description": "stacked: el VAE recibe el score del IF como variable (flujo descrito por Marc). standalone: el VAE sin el score del IF. fusion_cauchy: IF y VAE en paralelo y se combinan p-valores. cascade: el VAE reordena solo el gate del IF." }
+          }
+        },
+        "config_sha256": { "oneOf": [{ "$ref": "#/$defs/sha256" }, { "type": "null" }] },
+        "code_version": { "type": ["string", "null"], "description": "Commit de git de la corrida; null si no hay git." }
+      }
+    },
+    "selection": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["percentile", "unit", "entity_aggregation", "population_entities", "selected_entities", "tie_rule"],
+      "properties": {
+        "percentile": { "type": "number", "exclusiveMinimum": 50, "exclusiveMaximum": 100, "description": "95 para el top 5%." },
+        "unit": { "const": "entity" },
+        "entity_aggregation": { "enum": ["max", "max_adjusted_by_months", "last_month"] },
+        "population_entities": { "type": "integer", "minimum": 1 },
+        "selected_entities": { "type": "integer", "minimum": 0 },
+        "tie_rule": { "enum": ["include_ties", "rank_then_id"] },
+        "lanes": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["own_history_share", "pattern_share"],
+          "properties": {
+            "own_history_share": { "type": "number", "minimum": 0, "maximum": 0.5 },
+            "pattern_share": { "type": "number", "minimum": 0, "maximum": 0.5 }
+          }
+        }
+      }
+    },
+    "review_memory": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["applied", "grace_months", "discarded_action", "files"],
+      "description": "Cómo se cruzó el top 5% con lo ya revisado. Se aplica DESPUÉS de puntuar y seleccionar; nunca entra al ajuste, al tuneo ni a los umbrales.",
+      "properties": {
+        "applied": { "type": "boolean" },
+        "grace_months": { "type": "integer", "minimum": 0, "maximum": 24 },
+        "discarded_action": { "enum": ["flag", "hide"] },
+        "files": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["folder", "name", "sha256", "rows"],
+            "properties": {
+              "folder": { "enum": ["descartados", "confirmados"] },
+              "name": { "type": "string" },
+              "sha256": { "$ref": "#/$defs/sha256" },
+              "rows": { "type": "integer", "minimum": 0 }
+            }
+          }
+        }
+      }
+    },
+    "criteria_catalog": {
+      "type": "array",
+      "description": "Criterios de investigación que la etapa A evaluó de forma determinística (configs/investigation_criteria.yaml).",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "version", "name", "family", "inputs", "rule"],
+        "properties": {
+          "id": { "type": "string", "pattern": "^[A-Z]{2,5}-[0-9]{2,3}$" },
+          "version": { "type": "string" },
+          "name": { "type": "string" },
+          "family": { "enum": ["aml", "fraude_interno", "amenaza_interna", "calidad_de_dato"] },
+          "inputs": { "type": "array", "items": { "type": "string" } },
+          "rule": { "type": "string", "description": "Fórmula legible, por ejemplo: abonos_mes / ingreso_declarado > 3 en 2 de 3 meses." }
+        }
+      }
+    },
+    "cases": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/case" }
+    }
+  },
+  "$defs": {
+    "period": { "type": "string", "pattern": "^[0-9]{4}(0[1-9]|1[0-2])$" },
+    "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "model_ref": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["artifact_sha256", "trained_at"],
+      "properties": {
+        "artifact_sha256": { "$ref": "#/$defs/sha256" },
+        "trained_at": { "type": "string", "format": "date-time" },
+        "params": { "type": "object" }
+      }
+    },
+    "score": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["raw", "percentile"],
+      "properties": {
+        "raw": { "type": "number" },
+        "percentile": { "type": "number", "minimum": 0, "maximum": 100 },
+        "p_value": { "type": ["number", "null"], "minimum": 0, "maximum": 1 }
+      }
+    },
+    "case": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["case_id", "entity_ref", "rank", "flagged_periods", "representative_period", "scores", "detectors", "drivers", "history", "criteria", "review", "data_quality"],
+      "properties": {
+        "case_id": { "type": "string", "pattern": "^[A-Za-z0-9_-]{4,64}$", "description": "Estable entre corridas para la misma entidad." },
+        "entity_ref": { "type": "string", "description": "Seudónimo HMAC-SHA256 con la clave de MV_PSEUDONYM_KEY; sin clave, el ID real (ver run.entity_ref_method)." },
+        "rank": { "type": "integer", "minimum": 1 },
+        "flagged_periods": { "type": "array", "items": { "$ref": "#/$defs/period" }, "minItems": 1, "description": "Meses OOT en que la entidad cayó en el top 5%." },
+        "representative_period": { "$ref": "#/$defs/period" },
+        "scores": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["iforest", "vae", "combined"],
+          "properties": {
+            "iforest": { "$ref": "#/$defs/score" },
+            "vae": { "$ref": "#/$defs/score" },
+            "combined": { "$ref": "#/$defs/score" }
+          }
+        },
+        "detectors": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["in_if_top", "in_vae_top", "selected_by"],
+          "properties": {
+            "in_if_top": { "type": "boolean" },
+            "in_vae_top": { "type": "boolean" },
+            "selected_by": { "enum": ["combined", "own_history_lane", "pattern_lane"] }
+          }
+        },
+        "drivers": {
+          "type": "array",
+          "maxItems": 10,
+          "description": "Variables que más empujan el score en el mes representativo.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["feature", "value", "reference", "robust_z", "contribution", "source"],
+            "properties": {
+              "feature": { "type": "string" },
+              "value": { "type": ["number", "string", "null"] },
+              "reference": { "type": ["number", "null"], "description": "Mediana de la entidad en sus meses previos, o de su segmento si no hay historia." },
+              "robust_z": { "type": ["number", "null"] },
+              "contribution": { "type": ["number", "null"], "description": "Con signo. SHAP del IF o error de reconstrucción por variable del VAE." },
+              "source": { "enum": ["iforest_shap", "vae_reconstruction", "own_history"] }
+            }
+          }
+        },
+        "history": {
+          "type": "array",
+          "description": "Solo las columnas que usan los criterios y los drivers, un registro por mes disponible.",
+          "items": {
+            "type": "object",
+            "required": ["period"],
+            "properties": {
+              "period": { "$ref": "#/$defs/period" },
+              "combined_percentile": { "type": ["number", "null"] }
+            },
+            "additionalProperties": { "type": ["number", "string", "boolean", "null"] }
+          }
+        },
+        "criteria": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "status", "value", "threshold", "window", "evidence"],
+            "properties": {
+              "id": { "type": "string" },
+              "status": { "enum": ["met", "not_met", "not_evaluable"] },
+              "value": { "type": ["number", "string", "boolean", "null"] },
+              "threshold": { "type": ["number", "string", "null"] },
+              "window": { "type": "array", "items": { "$ref": "#/$defs/period" } },
+              "evidence": { "type": "array", "items": { "type": "string", "description": "JSON Pointer relativo al caso, por ejemplo /history/2/abonos_mes." } },
+              "reason_not_evaluable": { "type": ["string", "null"] }
+            }
+          }
+        },
+        "review": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["state", "discarded_periods", "confirmed_periods", "last_review_date", "in_grace", "hidden_in_dashboard", "label"],
+          "properties": {
+            "state": { "enum": ["nuevo", "previamente_descartado", "previamente_confirmado", "descartado_y_confirmado"] },
+            "discarded_periods": { "type": "array", "items": { "$ref": "#/$defs/period" } },
+            "confirmed_periods": { "type": "array", "items": { "$ref": "#/$defs/period" } },
+            "last_review_date": { "type": ["string", "null"], "format": "date" },
+            "in_grace": { "type": "boolean", "description": "true si el último descarte está dentro del periodo de gracia." },
+            "material_change": { "type": ["boolean", "null"], "description": "true si el caso volvió con un cambio material (re-alerta) pese a estar en gracia." },
+            "hidden_in_dashboard": { "type": "boolean" },
+            "label": { "type": "string", "description": "Texto que muestra el dashboard, por ejemplo: Caso revisado y descartado en 202602, 202603, 202604." }
+          }
+        },
+        "data_quality": {
+          "type": "array",
+          "items": { "type": "string", "description": "Por ejemplo: nulo en abonos_mes 202604; fila casi vacía en 202603." }
+        }
+      }
+    }
+  }
+}

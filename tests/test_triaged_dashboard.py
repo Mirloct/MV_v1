@@ -2,9 +2,10 @@
 
 Data sources / inputs: continuous person-month panel, full OOT scores, synthetic agent response.
 Created: 2026-11-29
-Last modified: 2026-11-30
+Last modified: 2026-12-14
 Changelog: 2026-11-29 — selected-only flow, justification, failures and zero decisions.
 2026-11-30 — disclose package-unavailable state without exposing candidate counts.
+2026-12-14 — card contract test follows ADR-002 (statistical P95 dashboard).
 """
 import json
 import subprocess
@@ -141,7 +142,7 @@ def test_render_failure_leaves_pending_page_without_previous_selected_cases(flow
     def failed_render(*args):
         raise OSError("injected render failure")
 
-    monkeypatch.setattr(triaged_dashboard, "_render", failed_render)
+    monkeypatch.setattr(triaged_dashboard, "render_from_package", failed_render)
     with pytest.raises(OSError, match="render failure"):
         build_triaged_dashboard(**flow)
     page = Path(flow["out_path"]).read_text(encoding="utf-8")
@@ -241,14 +242,14 @@ def test_report_dataset_table_omits_zero_queue_while_agent_is_pending(status):
         "anomaly_rate": 0.1, "n_anomalies": 3}
 
 
-def test_report_cards_state_the_agent_selected_p95_dashboard_contract():
+def test_report_cards_state_the_statistical_p95_dashboard_contract():
     from src.reporting.percentile_cards import percentile_cards_html, percentile_cards_markdown
     scores = {f"P{i}": float(i) for i in range(100)}
     context = {"chart_data": {"models": {"iforest": {"true_oot_entity_scores": scores},
                                          "vae": {"true_oot_entity_scores": scores}}}}
     for text in (percentile_cards_html(context), percentile_cards_markdown(context)):
         assert "únicamente P99" not in text
-        assert "seleccionados por el agente" in text
+        assert "unión P95 completa (etapa A, sin agente)" in text
 
 
 @pytest.mark.browser

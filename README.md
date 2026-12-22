@@ -9,6 +9,8 @@ Los ejes propuestos son desbalance patrimonial e interacciones con listas negati
 con diccionario integral obligatorio. Excel sigue P95. El dashboard sólo contiene
 la selección validada del agente con justificaciones; hasta importarla queda pendiente.
 No se envían datos automáticamente a un proveedor.
+El [agente local de priorización](docs/local_triage_agent.md) decide esos casos dentro del equipo
+(`python scripts/run_local_triage_agent.py`) y muestra avance y motivos en HTML.
 El [manual ML → agentes y Copilot Studio](docs/execution_ml_agents_copilot.md)
 detalla comandos, configuración del tenant, lotes, validación y recuperación.
 El [inventario de estados](docs/state_machine_inventory.md) documenta arquitectura,

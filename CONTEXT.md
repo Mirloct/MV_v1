@@ -47,6 +47,11 @@ never replaced by zero. Abstain only where missing evidence prevents a conclusio
 Read `docs/ai_triage_strategy.md`, `triage/AGENT.md`, `triage/CONTEXT.md`, and the
 versioned multiagent log `docs/wiki/README.md`. Validate returned decisions with
 `scripts/validate_triage_results.py`; a valid contract is not a fraud verdict.
+`scripts/run_local_triage_agent.py` (`src/triage_agent/`, `docs/local_triage_agent.md`) answers the
+package on this machine: rank acceptability over the mapped business columns, abstention on a draft or
+incomplete policy, blocked non-loopback traffic, `decision_trace.html` per attempt and the hash-chained
+`artifacts/agent_audit.jsonl`. main.py does not run it. An optional loopback language model only rewords
+justifications of selected cases. Publication still needs an approved review policy and the builder.
 
 This project is a research framework for anomaly detection in banking-sector
 panel data. It combines an Isolation Forest model and a Variational

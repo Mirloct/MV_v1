@@ -25,8 +25,9 @@ Data sources / inputs: explicit agent selections and justifications, detector OO
 scores/percentiles, exported explanation tables, retained entity history, and the
 legacy technical review percentile.
 Created: 2026-08-30
-Last modified: 2026-11-30
+Last modified: 2026-12-22
 Changelog:
+- 2026-12-22: Dropped the Google Fonts links; opening the page makes no external request.
 - 2026-11-22: Made the review universe, labels, recurrence, and logs use the
   configured official percentile (P99 by default).
 - 2026-11-25: Use shared raw-score review selection and validate browser case state.
@@ -488,8 +489,6 @@ def build_analyst_dashboard(
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Cola de Revisión OOT</title>
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@600;700;800&family=Public+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500;600&display=swap">
 <style>
 {_CSS}
 </style>

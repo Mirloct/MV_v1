@@ -11,6 +11,18 @@ the later one says so, but earlier numbers are not deleted.
 
 ---
 
+## 2026-12-22 — Local triage agent
+
+* **Request (Marc):** the missing agentic step that prioritizes cases, visible in HTML, with nothing leaving
+  the machine. `scripts/run_local_triage_agent.py` answers the P95 package with the existing decision contract.
+* **Why rank acceptability (SMAA-2) and not weights or a language model:** the policy has no approved weights,
+  and there are no mature labels to train a gate. The rank range shows when the order depends on the weighting.
+* **Shadow by default:** the shipped draft policy abstains on every case. main.py and its defaults are unchanged.
+* **Network:** the agent blocks non-loopback connections, DNS and child processes. The analyst dashboard no
+  longer requests Google Fonts; it falls back to system fonts.
+* **Not measured:** investigative quality on real data, and wording with a real language model (tests use a
+  stub server).
+
 ## 2026-12-07 — Real-mart datasheet (202612) and what it showed
 
 * **Datasheet filed** at `docs/datasheets/datasheet_real_mart_202612.md` (ledger 10.4). Marc's answers: about 20k

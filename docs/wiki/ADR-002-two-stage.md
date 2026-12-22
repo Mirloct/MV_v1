@@ -1,6 +1,7 @@
 # ADR-002 — Proyecto en dos etapas: estadística (A) y agéntica (B)
 
 Fecha: 2026-12-14. Dueño: Marc. Reemplaza la regla de publicación de ADR-001.
+Reemplazado en parte por [ADR-003](ADR-003-local-experts.md): el agente local corre dentro de `main.py`.
 Estado: aceptado; implementación por PRs según `docs/plan_actualizacion_2026-12.md`.
 
 Problema: con ADR-001 el dashboard analista queda "pendiente" hasta que un agente

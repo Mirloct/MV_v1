@@ -11,17 +11,22 @@ the later one says so, but earlier numbers are not deleted.
 
 ---
 
-## 2026-12-22 — Local triage agent
+## 2026-12-22 — Local mixture of experts orders the top 5%; past alerts do not repeat (ADR-003)
 
-* **Request (Marc):** the missing agentic step that prioritizes cases, visible in HTML, with nothing leaving
-  the machine. `scripts/run_local_triage_agent.py` answers the P95 package with the existing decision contract.
-* **Why rank acceptability (SMAA-2) and not weights or a language model:** the policy has no approved weights,
-  and there are no mature labels to train a gate. The rank range shows when the order depends on the weighting.
-* **Shadow by default:** the shipped draft policy abstains on every case. main.py and its defaults are unchanged.
-* **Network:** the agent blocks non-loopback connections, DNS and child processes. The analyst dashboard no
-  longer requests Google Fonts; it falls back to system fonts.
-* **Not measured:** investigative quality on real data, and wording with a real language model (tests use a
-  stub server).
+* **Request (Marc):** ingestion, standardisation, IF + VAE, top 5%, then an agent that re-orders it with a focus
+  on patrimonial imbalance, and only then the dashboards. Editable folder, at least five test iterations to
+  drop experts that add nothing, free light models, and a CSV of past alerts that the next run leaves out.
+* **Agent:** `agentic/` (experts, gate, page, audit log, no-network guard). Order: criticality, points,
+  confirmed before, combined percentile. Weights in `agentic/config/prioridades.yaml`.
+* **Removed by evidence:** pass-through accounts, IF + VAE percentile, repeated months and detector agreement
+  did not improve the queue in ten synthetic iterations. Results in `agentic/evaluacion/README.md`.
+* **Language models:** seven open models were tried in five iterations. The best one added +0.010 NDCG@20 on six
+  fresh banks (95% CI -0.002 to 0.024), so none is in the mixture. One can be switched on from the priorities file.
+* **Dashboard:** opens on "Cola completa", the whole queue in the agent's order.
+* **Past alerts:** `alertas_pasadas/alertas_pasadas.csv`. A person returns only for a month never alerted.
+* **Fallback:** if the agent fails the dashboard keeps the statistical order.
+* The analyst dashboard no longer requests Google Fonts.
+
 ## 2026-12-14 — Owner decisions applied: person ID, review memory, stage B queue
 
 * **Person ID:** the owner confirmed `codclavepartycli`; `configs/pipeline.yaml` now declares

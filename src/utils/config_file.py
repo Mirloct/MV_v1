@@ -298,6 +298,11 @@ CONFIG_KEYS: dict[str, tuple[str, Callable[[Any], Any]]] = {
     "review_memory.folder": ("review_memory_dir", _text),
     "review_memory.grace_months": ("review_grace_months", _at_least(0)),
     "review_memory.discarded_in_grace": ("review_in_grace_action", _choice("flag", "hide")),
+    # -- Past alerts and local agent, both after selection (ADR-003) --
+    "past_alerts.enabled": ("past_alerts_enabled", _bool),
+    "past_alerts.folder": ("past_alerts_dir", _text),
+    "agent.enabled": ("agent_enabled", _bool),
+    "agent.priorities": ("agent_priorities", _text),
 }
 
 

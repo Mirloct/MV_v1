@@ -113,9 +113,6 @@ repetir la exportación antes de enviar datos al agente; nunca usar una corrida 
 
 ## 4. Apartado especializado: Copilot Studio
 
-Alternativa sin servicios externos: el [agente local](local_triage_agent.md) produce el mismo
-`decisions.json` dentro del equipo. Lo que sigue aplica solo si se elige Copilot.
-
 ### 4.1 Elegir la experiencia del tenant
 
 Consulta de fuentes: 2026-11-29. Microsoft distingue **standard harness** y

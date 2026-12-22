@@ -9,8 +9,6 @@ Los ejes propuestos son desbalance patrimonial e interacciones con listas negati
 con diccionario integral obligatorio. Excel sigue P95. El dashboard sólo contiene
 la selección validada del agente con justificaciones; hasta importarla queda pendiente.
 No se envían datos automáticamente a un proveedor.
-El [agente local de priorización](docs/local_triage_agent.md) decide esos casos dentro del equipo
-(`python scripts/run_local_triage_agent.py`) y muestra avance y motivos en HTML.
 El [manual ML → agentes y Copilot Studio](docs/execution_ml_agents_copilot.md)
 detalla comandos, configuración del tenant, lotes, validación y recuperación.
 El [inventario de estados](docs/state_machine_inventory.md) documenta arquitectura,
@@ -32,8 +30,8 @@ al entrenar.
 
 El pipeline es **ejecutable de punta a punta**: `python main.py` prepara datos,
 ajusta/evalúa modelos y genera Excel de control OOT, intenta el paquete P95, diagnóstico
-cruzado IF–VAE y reporte HTML/MD. Deja el dashboard pendiente; la segunda etapa
-publica exclusivamente la selección validada del agente con sus motivos.
+cruzado IF–VAE y reporte HTML/MD. El dashboard del analista sale ordenado por el
+agente local, con la criticidad y el motivo de cada caso.
 Está construido sobre un diseño estrictamente cronológico y
 libre de fugas — ver [`docs/leakage_free_pipeline.md`](docs/leakage_free_pipeline.md)
 para la derivación de 7 fases y el checklist anti-fugas.
@@ -525,9 +523,10 @@ combinaciones son cuatro puntos de entrada, cada uno un nombre de conveniencia
 sobre banderas de `main.py` -- ninguno duplica lógica, los cuatro llaman al
 mismo `run_pipeline`:
 
-Las cuatro opciones exportan candidatos P95 y publican el dashboard del analista con la
-unión P95 completa y la marca de revisión previa (etapa A, sin agente). Si después los procesas
-con el agente (etapa B), puedes reemplazarlo por sus seleccionados:
+Las cuatro opciones exportan el top 5%, lo ordenan con el [agente local](agentic/README.md) según las
+prioridades de `agentic/config/prioridades.yaml` y publican el dashboard del analista en ese orden. Las
+personas y meses que salen quedan en [`alertas_pasadas/`](alertas_pasadas/README.md) y no se repiten en la
+siguiente corrida. Para publicar en cambio la selección de un agente externo:
 `python scripts/build_triaged_dashboard.py --cases PAQUETE/cases.json --response decisiones.json --policy politica_aprobada.json`.
 No se vuelve a entrenar en ese segundo paso; se requieren todas las decisiones y sus justificaciones.
 

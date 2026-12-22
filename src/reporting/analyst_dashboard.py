@@ -50,6 +50,7 @@ import pandas as pd
 
 from src.data.loader import PanelSchema
 from src.reporting.analyst_selection import (
+    whole_queue_tab,
     PRIORITY_LABELS,
     decision_cells, resolve_dashboard_selection, review_cell, selection_banner, selection_chrome,
     selection_presentation,
@@ -475,6 +476,8 @@ def build_analyst_dashboard(
         for i, col in enumerate(identity_columns)
     )
 
+    # The agent's order only makes sense over the whole queue, so that view comes first when there is one.
+    whole = whole_queue_tab(selection, counts, recurrent_counts)
     # Shown only when the run shipped a fused queue: a parallel or stacked run
     # never has fusion-only cases, and an always-empty tab would mislead.
     fusion_tab_html = (
@@ -531,10 +534,11 @@ def build_analyst_dashboard(
           {chrome['badge']}
         </div>
         <div class="tabs" role="tablist" aria-label="Coincidencia entre detectores">
+          {whole['button']}
           <button class="tabbtn" role="tab" data-tab-target="if_only" onclick="setActiveTab('if_only')">Solo IF <span>{counts['if_only']:,}</span></button>
           <button class="tabbtn" role="tab" data-tab-target="vae_only" onclick="setActiveTab('vae_only')">Solo {html.escape(vae_label)} <span>{counts['vae_only']:,}</span></button>
           {fusion_tab_html}
-          <button class="tabbtn active" role="tab" data-tab-target="intersection" onclick="setActiveTab('intersection')">Intersección <span>{counts['intersection']:,}</span></button>
+          <button class="{whole['intersection_class']}" role="tab" data-tab-target="intersection" onclick="setActiveTab('intersection')">Intersección <span>{counts['intersection']:,}</span></button>
           <button class="tabbtn tab-reviewed" role="tab" data-tab-target="reviewed" onclick="setActiveTab('reviewed')" title="Casos marcados En revisión o Cerrado en este navegador">Casos revisados <span id="reviewedCount">0</span></button>
           <button class="export-cases-btn" id="exportCasesBtn" onclick="exportReviewedCases()" disabled>Exportar casos revisados (.csv)</button>
         </div>
@@ -647,9 +651,9 @@ var COUNTS = {_script_json(counts)};
 var RECURRENT_COUNTS = {_script_json(recurrent_counts)};
 var RECORD_COLUMNS = {_script_json(record_columns)};
 var PUBLISHED_AT = {_script_json(selection_created_at)};
-var ACTIVE_TAB = "intersection";
+var ACTIVE_TAB = "{whole['first']}";
 var ACTIVE_PROFILE = null;
-var TAB_LABELS = {{if_only:"Solo IF", vae_only:{_script_json("Solo " + vae_label)}, fusion_only:"Solo fusión", intersection:"Intersección", reviewed:"Casos revisados"}};
+var TAB_LABELS = {{if_only:"Solo IF", vae_only:{_script_json("Solo " + vae_label)}, fusion_only:"Solo fusión", intersection:"Intersección", all:"Cola completa", reviewed:"Casos revisados"}};
 var STATUS_LABELS = {{sin_revision:"Sin revisión", en_revision:"En revisión", cerrado:"Cerrado"}};
 var CASE_STORAGE_KEY = "analyst-case-status:v1:" + window.location.pathname;
 var CASES = loadCases();
@@ -779,7 +783,7 @@ function filterTable(query){{
     rows.forEach(function(row){{
       var inTab = ACTIVE_TAB === "reviewed"
         ? row.dataset.caseStatus !== "sin_revision"
-        : row.dataset.tab === ACTIVE_TAB;
+        : ACTIVE_TAB === "all" || row.dataset.tab === ACTIVE_TAB;
       var match = inTab && (!needle || rowSearchText(row).indexOf(needle) !== -1);
       row.hidden = !match;
       if (match) shown++;

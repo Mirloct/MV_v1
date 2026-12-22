@@ -97,9 +97,13 @@ def _statistical_selection(selection: dict) -> dict:
     labels = selection.get("review_labels", {})
     if not isinstance(labels, dict) or any(not isinstance(v, str) for v in labels.values()):
         raise ValueError("review_labels must map entity IDs to text")
+    notes = selection.get("agent_notes", {})
+    if notes and set(notes) != set(ordered):
+        raise ValueError("agent_notes must describe every listed case")
     return {"ordered_entity_ids": ordered, **{f"{k}_candidate_ids": v for k, v in candidates.items()},
             "status": "statistical", "run_id": selection.get("run_id"), "policy_version": None,
-            "decisions_by_entity": {}, "review_labels": labels}
+            "decisions_by_entity": {}, "review_labels": labels, "agent_notes": notes,
+            "ranked_by_agent": bool(selection.get("ranked_by_agent"))}
 
 
 def resolve_dashboard_selection(selection, if_scores: dict, vae_scores: dict,
@@ -129,6 +133,11 @@ def selection_banner(selection: dict) -> str:
                                 "Los casos ya revisados llevan su marca en la columna Revisión previa."),
                 "ready": "Selección del agente validada", "legacy": "Vista técnica legacy no operativa"}
     text = messages[selection["status"]]
+    if selection.get("ranked_by_agent"):
+        text = (f"Cola del top 5% priorizada por el agente local: {len(selection['ordered_entity_ids']):,} casos. "
+                "El orden es una propuesta; no es un veredicto.")
+        if not selection["ordered_entity_ids"]:
+            text = "Sin casos nuevos: todo el top 5% ya se alertó en corridas anteriores o está oculto por la memoria de revisión."
     if selection["status"] == "ready" and not selection["ordered_entity_ids"]:
         text += ": 0 casos seleccionados (resultado completo vacío)."
     return f'<div id="agentSelectionStatus" role="status">{html.escape(text)}</div>'
@@ -138,10 +147,22 @@ def selection_presentation(selection: dict, percentile: float) -> tuple[str, str
     if selection["status"] == "legacy":
         label = f"P{float(percentile):g}"
         return label, "", f" (≥ {label})"
+    if selection.get("ranked_by_agent"):
+        return ("P95 priorizado", "<th>Criticidad</th><th>Por qué</th><th>Revisión previa</th>", " (P95, orden del agente)")
     if selection["status"] == "statistical":
         return "P95 estadístico", "<th>Revisión previa</th>", " (P95, sin agente)"
     return ("Agente / candidatos P95", "<th>Prioridad del agente</th><th>Justificación</th>",
             " (selección del agente)")
+
+
+def whole_queue_tab(selection: dict, counts: dict, recurrent_counts: dict) -> dict:
+    """The "Cola completa" tab, open by default when the agent ordered the queue; adds its totals to the counts."""
+    if not selection.get("ranked_by_agent"):
+        return {"button": "", "first": "intersection", "intersection_class": "tabbtn active"}
+    counts["all"], recurrent_counts["all"] = sum(counts.values()), sum(recurrent_counts.values())
+    return {"first": "all", "intersection_class": "tabbtn", "button": (
+        '<button class="tabbtn active" role="tab" data-tab-target="all" onclick="setActiveTab(\'all\')" '
+        f'title="Todos los casos en el orden del agente">Cola completa <span>{counts["all"]:,}</span></button>')}
 
 
 def selection_chrome(selection: dict, row_count: int, population_count: int) -> dict:
@@ -166,9 +187,12 @@ def decision_cells(decision: dict | None) -> str:
 
 
 def review_cell(selection: dict, entity_id: str) -> str:
-    """The "Revisión previa" cell of the statistical queue; nothing in the other modes."""
+    """Agent criticality and reason when present, then "Revisión previa"; nothing in the other modes."""
     if selection["status"] != "statistical":
         return ""
     label = selection["review_labels"].get(entity_id, "Caso nuevo")
     state = "nuevo" if label == "Caso nuevo" else "revisado"
-    return f'<td class="review-label" data-review="{state}">{html.escape(label, quote=True)}</td>'
+    note = selection["agent_notes"].get(entity_id)
+    prefix = (f'<td class="agent-priority" data-priority="{html.escape(note["criticality"], quote=True)}">'
+              f'{html.escape(note["label"])}</td><td class="agent-justification">{html.escape(note["why"])}</td>') if note else ""
+    return f'{prefix}<td class="review-label" data-review="{state}">{html.escape(label, quote=True)}</td>'

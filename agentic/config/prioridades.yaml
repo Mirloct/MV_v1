@@ -1,0 +1,44 @@
+# Qué debe priorizar el agente. Este archivo es tuyo: edítalo y vuelve a correr.
+# Ningún valor está aprobado por el equipo; son un punto de partida.
+version: "0.1"
+
+# Casos al mes que el equipo puede revisar. Es una marca, no un corte: la cola sale completa.
+tamano_cola: 20
+
+# Expertos. activo: true/false. peso: multiplica su opinión (0.5 la reduce a la mitad).
+# Si varios expertos comparten tipología, cuenta la opinión más fuerte.
+# tipologia: código del catálogo prompts/patrones_investigacion.md.
+expertos:
+  patrimonial: {activo: true, peso: 1.0, tipologia: FI-01}   # abonos muy por encima del haber
+  acumulacion: {activo: true, peso: 1.0, tipologia: FI-01}   # saldo que crece más de lo que el haber explica
+  listas:      {activo: true, peso: 1.0, tipologia: AML-04}  # depositantes en listas negativas
+  paso:        {activo: false, peso: 1.0, tipologia: AML-03}  # entra y sale en el mismo mes; apagado: no mejoró la cola
+  cambio:      {activo: true, peso: 1.0, tipologia: AML-06}  # salto frente a su propia historia
+
+# Puntos extra, de 0 a este valor según la intensidad (0 a 1) de cada experto.
+# Aquí se decide el foco: subir patrimonial pone el desbalance patrimonial más arriba.
+puntos_extra:
+  patrimonial: 2.0
+  atipicidad: 0        # percentil IF + VAE; apagado: no mejoró la cola. Solo desempata
+
+# Experto opcional: un modelo de lenguaje libre que corre dentro de este equipo y lee la tabla del caso.
+# Sus instrucciones están en prompts/experto_llm.md. Cómo instalarlo: agentic/README.md.
+modelo_lenguaje:
+  activo: false
+  archivo: ""          # ruta del archivo .gguf en este equipo
+  puntos: 1.0          # puntos extra, de 0 a este valor
+
+# Severidad base por tipología (1 baja, 2 media, 3 alta) y ajuste según la intensidad del experto.
+severidad: {FI-01: 3, AML-04: 3, AML-03: 3, AML-06: 2}
+ajuste:
+  fuerte:   {desde: 0.60, factor: 1.0}
+  moderado: {desde: 0.35, factor: 0.6}
+  debil:    {desde: 0.15, factor: 0.3}
+
+# Puntos que suma cada agravante y resta cada atenuante del catálogo. 0 lo apaga.
+# AG-02 (varios meses) y AG-03 (IF y VAE coinciden) quedaron en 0: no mejoraron la cola en las pruebas.
+agravantes: {AG-01: 1, AG-02: 0, AG-03: 0, AG-04: 1, AG-05: 1, AG-07: 1}
+atenuantes: {AT-01: 1, AT-02: 1, AT-03: 1, AT-04: 1}
+
+# Puntos mínimos por criticidad.
+criticidad: {critica: 5, alta: 3, media: 1.5}

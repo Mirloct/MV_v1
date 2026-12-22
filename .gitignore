@@ -46,3 +46,7 @@ review_memory/**
 # Stage B (agentic) outputs: decisions, queues and logs from real cases.
 agentic/salidas/*
 !agentic/salidas/.gitkeep
+
+# Past alerts hold real person IDs: only the README is tracked.
+alertas_pasadas/*
+!alertas_pasadas/README.md

@@ -191,3 +191,15 @@ review_memory:
   # Descartado dentro de la gracia: flag = se muestra marcado; hide = no se muestra en el
   # dashboard (sigue en el JSON). Confirmados siempre se muestran.
   discarded_in_grace: flag
+
+past_alerts:
+  # Alertas pasadas (ADR-003). Al final de cada corrida se guarda codclavepartycli y codmes de
+  # todos los casos que salieron. En la siguiente, esas personas no vuelven a salir por esos meses.
+  # Para que un caso vuelva a salir, borra su fila. false = no excluye ni guarda.
+  enabled: true
+  folder: alertas_pasadas
+
+agent:
+  # Agente local: reordena el top 5% antes de generar los dashboards. Pesos y prompts en agentic/.
+  enabled: true
+  priorities: agentic/config/prioridades.yaml

@@ -52,6 +52,7 @@
         "population_entities": { "type": "integer", "minimum": 1 },
         "selected_entities": { "type": "integer", "minimum": 0 },
         "tie_rule": { "enum": ["include_ties", "rank_then_id"] },
+        "already_alerted_entities": { "type": "integer", "minimum": 0, "description": "Personas del top 5% que no salen porque todos sus meses ya se alertaron en corridas anteriores." },
         "lanes": {
           "type": "object",
           "additionalProperties": false,

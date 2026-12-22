@@ -62,12 +62,6 @@
     }
   },
   "concept_mappings": [],
-  "concept_mapping_contract": {
-    "concept": "one of business_priorities",
-    "column": "exact package column with a complete dictionary entry on the same priority_axis",
-    "direction": "higher | lower: which end deserves earlier review",
-    "month_statistic": "max | last: most extreme or latest usable month (default max)"
-  },
   "negative_lists": {
     "representation": "monthly aggregate panel feature, not individual-record Boolean screening",
     "required_aggregate_definition": [
@@ -111,10 +105,6 @@
       "Ignore or flag missing nondecisive values without zero-fill; clarify and abstain when decisive evidence is missing. Absence of evidence is not low priority.",
       "Anomaly percentile and detector explanations provide context, never substitute for investigator facts or define business priority."
     ],
-    "criteria_supported_by_the_local_agent": {
-      "approved_capacity_selection_rule": "top_k_by_acceptability",
-      "approved_high_medium_low_criteria": ["high_min_acceptability", "medium_min_acceptability"]
-    },
     "approved_high_medium_low_criteria": null,
     "approved_tie_rule": null,
     "approved_capacity_selection_rule": null,

@@ -1,126 +1,113 @@
-# Etapa B: capa agéntica
+# Agente local de priorización
 
-Fecha: 2026-12-14. Estado: diseño y prompts de prueba; runner por implementar.
+Fecha: 2026-12-22. Estado: funcionando dentro de `main.py`; pesos provisionales, sin validar con datos reales.
 
-La etapa B corre **fuera** del flujo de modelamiento, después de que la etapa A terminó
-(modelos, dashboards y exportación). Lee el JSON del top 5%, aplica el catálogo de patrones
-con un LLM y devuelve una cola mucho más corta, ordenada por la criticidad que le importa
-al equipo. La etapa A no conoce esta carpeta, no tiene API key y no llama a ningún servicio.
-
-## Separación con la etapa A
-
-| | Etapa A (estadística) | Etapa B (agéntica) |
-|---|---|---|
-| Código | `main.py`, `src/` | `agentic/` (runner propio) |
-| Dependencias | `requirements.txt` | `agentic/requirements.txt` (cliente del LLM, jsonschema) |
-| Credenciales | ninguna | API key en variable de entorno o bóveda, nunca en el repo |
-| Entrada | panel CSV/Parquet + `review_memory/` | `artifacts/runs/<run_id>/07_export/top5_investigation.json` |
-| Salida | modelos, dashboards, JSON | `agentic/salidas/<run_id>/` |
-| Puede cambiar scores o el top 5% | sí (es quien los calcula) | no, nunca |
-| Prueba de frontera | CI falla si `main.py` o `src/` importan `agentic` o una librería de LLM | CI falla si `agentic` escribe en `artifacts/runs/` |
-
-## Flujo
+El agente toma el top 5% de IF + VAE y lo reordena según lo que le importa al negocio, con foco en
+desbalance patrimonial. Después salen los dashboards, en ese orden. Todo corre en tu equipo.
 
 ```mermaid
-flowchart TD
-    J[top5_investigation.json + manifest] --> B0[B0 Verificar paquete: hashes, esquema v3, run_id]
-    B0 -->|falla| X[Detener y reportar; no usar corridas viejas]
-    B0 --> B1[B1 Preparar lotes de 25; omitir ocultos en gracia sin cambio material]
-    P[patrones_investigacion.md + prompt de triaje] --> B2
-    B1 --> B2[B2 LLM por lote: tipologías, evidencia, agravantes, atenuantes]
-    B2 --> B3{B3 Verificador determinístico}
-    B3 -->|referencia inexistente, cifra distinta, caso faltante o extra| R[Reintento del lote con el error, máx. 2]
-    R --> B2
-    B3 -->|falla tras reintentos| A[Caso en abstención por fallo técnico]
-    B3 -->|ok| B4[B4 Criticidad por regla: severidad × ajuste + agravantes − atenuantes]
-    A --> B5
-    B4 --> B5[B5 Cola priorizada: crítica y alta primero; abstenciones aparte]
-    B5 --> O[cola_priorizada.xlsx / .html + decisiones.json + bitácora]
-    O --> H[Investigadores revisan]
-    H -->|descartado| D[review_memory/descartados]
-    H -->|confirmado| C[review_memory/confirmados]
-    D -.siguiente corrida de la etapa A.-> J
-    C -.siguiente corrida de la etapa A.-> J
+flowchart LR
+    A[Ingesta] --> B[Estandarización] --> C[IF + VAE] --> D[Top 5%]
+    P[(alertas_pasadas)] -->|quita lo ya alertado| D
+    D --> E[Mezcla de expertos]
+    F[config/prioridades.yaml] --> E
+    E --> G[Dashboards]
+    G -->|guarda persona y mes| P
 ```
 
-### B0. Verificar el paquete
-Recalcula SHA-256 de cada archivo contra `manifest.json`, valida el JSON contra
-`schemas/top5_investigation.schema.json` y comprueba que el `run_id` es el último de la
-etapa A. Si algo falla, se detiene. Nunca se procesa una corrida anterior por defecto.
+## Qué puedes cambiar
 
-### B1. Lotes
-Lotes de 25 casos (el límite que ya usa el repo). Los casos con
-`review.hidden_in_dashboard = true` y sin `material_change` no se envían al LLM: ya están
-revisados y en gracia. Se registran en la salida como "omitido por memoria de revisión".
+| Quiero cambiar | Archivo |
+|---|---|
+| Foco, pesos, expertos encendidos, puntos, cortes y tamaño de la cola | `agentic/config/prioridades.yaml` |
+| Qué columna del mart es cada concepto (abonos, haber, saldo, listas) | `configs/investigation_criteria.yaml`, sección `columns` |
+| Instrucciones del modelo de lenguaje opcional | `agentic/prompts/experto_llm.md` |
+| Catálogo de tipologías, de referencia | `agentic/prompts/patrones_investigacion.md` |
 
-### B2. LLM
-Una llamada por lote con el prompt y el catálogo. Temperatura 0, salida estructurada
-contra `schemas/agent_decision.schema.json`. Se guardan prompt, versión del catálogo,
-modelo, tokens y respuesta cruda en la bitácora.
+**Antes de usarlo con datos reales** cambia `columns`: hoy tiene los nombres del panel sintético. Una columna que no
+existe deja a su experto "sin dato"; si faltan abonos o haber, el caso queda "Sin datos suficientes" al final.
 
-### B3. Verificador determinístico (sin LLM)
-Inspirado en los verificadores de los trabajos de triaje con LLM (ver Referencias):
-- cada `case_id` del lote aparece una sola vez y no hay extras;
-- cada JSON Pointer existe en el caso;
-- cada número de la narrativa coincide con un valor citado (tolerancia de redondeo);
-- los códigos de tipología, agravante y atenuante existen en el catálogo;
-- AG-01 solo si `review` lo respalda; AT-02 solo en meses de gratificación, CTS o utilidades;
-- no aparecen términos de atributos protegidos.
-Si falla, se reintenta el lote con el error concreto (máximo 2). Si sigue fallando, el caso
-queda en abstención por fallo técnico y se muestra en la cola aparte, nunca se pierde.
+Para probar otros pesos sin volver a entrenar:
 
-### B4. Criticidad por regla
-El LLM propone; la regla del catálogo (sección 4) decide. Así la misma evidencia produce
-siempre la misma criticidad, y los cortes se pueden calibrar sin cambiar el prompt.
-Orden de la cola, siempre el mismo para la misma evidencia: criticidad, luego puntos,
-luego confirmado antes (AG-01), luego percentil combinado, luego `case_id`.
+```powershell
+py -m agentic.run --top5 artifacts/reports/top5_investigation/RUN_ID/top5_investigation.json
+```
 
-### B4b. Tamaño de la cola
-`tamano_cola` (por defecto 20) es una referencia de cuántos casos al mes puede revisar el
-equipo, no un corte duro. La cola completa se entrega ordenada; las primeras `tamano_cola`
-filas se marcan "para investigar este mes" y el resto "en reserva". Una crítica o alta que
-quede fuera de esas filas se muestra igual arriba de la reserva, con su motivo, para que el
-equipo decida si amplía el mes. Cambiar `tamano_cola` no cambia el orden, solo la marca.
+Eso genera una cola nueva; el dashboard del analista se actualiza en la siguiente corrida de `main.py`.
 
-### B5. Salida
-- `decisiones.json`: respuesta validada de todos los casos.
-- `cola_priorizada.xlsx` y `.html`: una fila por caso con criticidad, acción, tipologías,
-  marca de revisión previa y narrativa; crítica y alta arriba, abstenciones en su pestaña.
-- `bitacora.jsonl`: una línea por lote con hashes, versiones, modelo, tokens y resultado
-  del verificador.
-- Opcional: el dashboard analista de la etapa A puede leer `decisiones.json` y mostrar la
-  criticidad como columna adicional. Si no existe, el dashboard funciona igual.
+## Expertos
+
+| Experto | Qué mira | Estado |
+|---|---|---|
+| Desbalance patrimonial | Abonos recientes frente al haber, sin contar meses de gratificación, CTS o utilidades | Encendido, es el foco |
+| Acumulación de saldo | Cuánto creció el saldo frente a los haberes del año | Encendido |
+| Cambio frente a su historia | Abonos por unidad de haber frente a sus meses anteriores; un ascenso no cuenta | Encendido |
+| Listas negativas | Meses y número de depositantes en listas | Encendido por cautela |
+| Cuenta de paso | Dinero que entra y sale en el mismo mes | Apagado: no mejoró la cola |
+| Atipicidad IF + VAE | Percentil del modelo | Apagado como puntos; desempata |
+| Modelo de lenguaje | Un modelo libre lee la tabla del caso | Opcional |
+
+La evidencia está en [evaluacion/README.md](evaluacion/README.md).
+
+## Cómo se ordena
+
+Los puntos suman la severidad de la tipología principal por su ajuste, los puntos extra del foco y los agravantes,
+menos los atenuantes. La cola sale por criticidad, puntos, confirmados antes, percentil combinado y `case_id`.
+Los primeros `tamano_cola` casos (20) se marcan "investigar este mes" y el resto queda "en reserva"; nada se corta.
+
+## Salidas
+
+En `artifacts/reports/agent_decisions/<run_id>/attempt_NNNN/`:
+
+- `decisiones.html`: avance, cola, opinión de cada experto y suma de puntos de cada caso.
+- `cola_priorizada.csv`: la misma cola para Excel.
+- `decisiones.json`: contrato `schemas/agent_decision.schema.json`.
+
+Tienen identificadores de personas, salvo que uses seudónimos con `MV_PSEUDONYM_KEY`. `artifacts/agent_audit.jsonl`
+guarda una línea por corrida con los hashes de entradas, pesos, código y salidas. Si alguien edita una línea, el
+agente se detiene en la siguiente corrida y el dashboard sale con el orden estadístico.
+
+## Nada sale del equipo
+
+Mientras decide, el agente bloquea conexiones externas, consultas DNS y programas hijos; un intento detiene al agente.
+El bloqueo cubre solo esa etapa del proceso, no el resto de `main.py`. No hay API key ni servicio en la nube.
+
+## Modelo de lenguaje opcional
+
+Viene apagado. Se probaron siete modelos libres y ninguno demostró que mejora la mezcla de reglas; el detalle está
+en [evaluacion/README.md](evaluacion/README.md#modelos-de-lenguaje). La mezcla funciona sin él.
+
+Si quieres probar uno:
+
+1. Instala el motor, que corre dentro del mismo proceso: `py -m pip install -r agentic/requirements.txt`.
+2. Descarga de Hugging Face un modelo en formato `.gguf` y guárdalo en tu equipo. Es el único paso que usa internet.
+3. En `config/prioridades.yaml` pon `activo: true` y la ruta en `archivo`.
+4. Edita `prompts/experto_llm.md` si quieres cambiar en qué se fija.
+
+El modelo recibe una tabla con meses y proporciones frente al haber, sin identificadores ni montos. Solo puede sumar hasta
+`puntos` al caso: no inventa hechos, no cambia puntajes y no escribe texto en el resultado.
+
+## Reentrenamiento
+
+La mezcla no se entrena sola. Cada mes compara las primeras 20 filas con lo que el equipo confirmó o descartó en
+`review_memory/`, e incluye 5 casos al azar de la reserva. Cambia los pesos solo si la mejora se repite en meses que no usaste
+para ajustarlos, y anota el cambio subiendo `version`. Con 30 casos confirmados o más se puede probar una compuerta entrenada.
 
 ## Memoria de revisión y fuga de datos
 
-Las carpetas `review_memory/descartados` y `review_memory/confirmados` se cruzan con el
-top 5% en la etapa A **después** de puntuar y seleccionar (`src/evaluation/review_memory.py`). Por eso:
-- ningún caso revisado se saca del entrenamiento ni se usa para tunear o fijar el umbral;
-- el top 5% es el mismo con o sin las carpetas (lo comprueba `test_order_and_count_of_cases_are_unchanged`);
-- la etapa B recibe la marca y los meses revisados como contexto, y un confirmado que vuelve
-  a salir suma el agravante AG-01.
-Esto sigue la práctica de revisión periódica de actividad ya reportada (FinCEN pide revisar
-cada 90 días si la actividad continúa) y la idea de Palantir de volver a alertar cuando
-aparece evidencia nueva sobre un caso conocido.
+Las carpetas `review_memory/descartados` y `review_memory/confirmados` se cruzan con el top 5% **después** de puntuar y
+seleccionar (`src/evaluation/review_memory.py`). `alertas_pasadas/` se aplica en ese mismo punto. Por eso:
+- ningún caso revisado se saca del entrenamiento ni se usa para ajustar el modelo o fijar el corte;
+- la selección estadística y el Excel de control son los mismos con o sin esas carpetas;
+- un confirmado que vuelve a salir en un mes nuevo suma el agravante AG-01.
 
-## Evaluar si la capa agéntica sirve
+## Comprobar que sirve con tus datos
 
-Se corre en sombra al menos un mes: los investigadores revisan la cola de la etapa A como
-hoy y, en paralelo, se mide la de la etapa B.
-- Precisión en los primeros k (`tamano_cola`, 50, 100) frente a los confirmados de ese mes,
-  y la misma medida para la cola de la etapa A en su orden estadístico: la etapa B tiene
-  que subir confirmados a las primeras filas, no solo reordenar.
-- Patrones plantados: en una corrida sintética se plantan casos con cada patrón del
-  catálogo (`patrones_investigacion.md`); todos deben quedar dentro de las primeras
-  `tamano_cola` filas. Uno fuera es un fallo del prompt o de los puntos.
-- Casos ciegos: el equipo revisa también 5 casos al azar de la reserva. Si confirma alguno,
-  el corte de `tamano_cola` está dejando fuera casos de interés.
-- Cuántos confirmados quedaron en baja o descarte sugerido (lo que se perdería).
-- Tasa de abstención y de fallos del verificador.
-- Estabilidad: correr dos veces el mismo lote y medir cuántas criticidades cambian.
-- Comparación contra una línea base sin LLM: ordenar por criterios cumplidos + percentil.
-  Si la línea base iguala al agente, la regla basta y el LLM solo aporta la narrativa.
-Con esos números se decide pasar a producción y se calibran los cortes de criticidad.
+Las pruebas actuales usan historias sintéticas. Durante el primer mes real, mide:
+- Confirmados entre las primeras 20 y 50 filas, con el orden del agente y con el orden por percentil.
+- Confirmados que quedaron en criticidad baja o descarte sugerido, que son los que se perderían.
+- Casos "Sin datos suficientes". Si son muchos, revisa `columns`.
+- Lo que confirme el equipo en los 5 casos al azar de la reserva.
 
 ## Referencias
 - Torres, Cheng y Hu, *Explainable AML Triage with LLMs: Evidence Retrieval and Counterfactual Checks*: https://arxiv.org/pdf/2604.19755

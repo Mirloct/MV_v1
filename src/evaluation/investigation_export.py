@@ -57,6 +57,16 @@ def _case_id(entity_ref: str) -> str:
     return "C" + hashlib.sha256(entity_ref.encode("utf-8")).hexdigest()[:24]
 
 
+def pseudonym_key() -> bytes | None:
+    return os.environ.get("MV_PSEUDONYM_KEY", "").encode("utf-8") or None
+
+
+def entities_by_case_id(cases: dict) -> dict[str, str]:
+    """Real person behind each v3 ``case_id``, for local outputs that need it."""
+    key = pseudonym_key()
+    return {_case_id(_entity_ref(str(c["entity_id"]), key)): str(c["entity_id"]) for c in cases["cases"]}
+
+
 def _combined_name(case: dict) -> str:
     return "fusion" if "fusion" in case["detectors"] else "vae"
 
@@ -274,9 +284,15 @@ def _history_block(rows: list[dict], columns: set[str]) -> list[dict]:
     return [{"period": row["period"], **{c: row.get(c) for c in sorted(columns) if c in row}} for row in rows]
 
 
+def _new_periods(case: dict, ctx: dict) -> list[str]:
+    """Flagged months that no earlier run alerted for this person (past_alerts.py)."""
+    seen = ctx["alerted"].get(str(case["entity_id"]), set())
+    return [p for p in _flagged_periods(case, ctx["scored"]) if p not in seen]
+
+
 def _v3_case(case: dict, rank: int, ctx: dict) -> dict:
     rows = _monthly(case, ctx["time_col"])
-    flagged = _flagged_periods(case, ctx["scored"])
+    flagged = _new_periods(case, ctx)
     period = flagged[-1]
     drivers = _drivers(case, rows, period)
     mapped = [c for c in ctx["config"]["columns"].values() if c]
@@ -348,15 +364,18 @@ def _catalog(config: dict) -> list[dict]:
              "inputs": r["inputs"], "rule": r["rule"]} for r in config["criteria"]]
 
 
-def _context(cases: dict, manifest: dict, config: dict, review: dict | None, key: bytes | None) -> dict:
+def _context(cases: dict, manifest: dict, config: dict, review: dict | None, key: bytes | None,
+             alerted: dict) -> dict:
     return {"time_col": manifest["panel_schema"]["time_col"], "config": config, "key": key,
+            "alerted": alerted,
             "scored": sorted({_period(p) for p in cases["oot_periods"]}),
             "marks": {str(m["entity_id"]): m for m in (review or {}).get("cases", [])}}
 
 
 def _v3_cases(cases: dict, ctx: dict) -> list[dict]:
-    """Highest detector percentile first, ties by entity, as in the analyst dashboard."""
-    ranked = sorted(cases["cases"], key=lambda c: (-_max_percentile(c), str(c["entity_id"])))
+    """Highest detector percentile first, ties by entity; people with nothing new to alert are left out."""
+    fresh = [case for case in cases["cases"] if _new_periods(case, ctx)]
+    ranked = sorted(fresh, key=lambda c: (-_max_percentile(c), str(c["entity_id"])))
     return [_v3_case(case, rank, ctx) for rank, case in enumerate(ranked, start=1)]
 
 
@@ -365,26 +384,30 @@ def _panel_periods(v3_cases: list[dict]) -> list[str]:
 
 
 def build_top5_export(*, cases_path: str, review_path: str | None, out_dir: str, synthetic: bool,
-                      config_sha256: str | None = None, criteria_path: str | Path = CRITERIA_PATH) -> dict:
+                      config_sha256: str | None = None, criteria_path: str | Path = CRITERIA_PATH,
+                      alerted: dict | None = None) -> dict:
     """Write ``top5_investigation.json`` (contract v3) beside the run's other reports.
 
     Reads the package only; scores, selection and the package files are never changed.
+    ``alerted`` holds the months earlier runs already alerted per person; they do not come out again.
     ``MV_PSEUDONYM_KEY`` set: entity references are HMAC-SHA256 pseudonyms; unset: real IDs.
     """
     cases = verified_package(cases_path)
     manifest = read_strict_json(Path(cases_path).parent / "manifest.json")
     config = yaml.safe_load(Path(criteria_path).read_text(encoding="utf-8"))
     review = _read_review(review_path)
-    key = os.environ.get("MV_PSEUDONYM_KEY", "").encode("utf-8") or None
-    v3_cases = _v3_cases(cases, _context(cases, manifest, config, review, key))
+    key = pseudonym_key()
+    v3_cases = _v3_cases(cases, _context(cases, manifest, config, review, key, alerted or {}))
     meta = {"synthetic": synthetic, "pseudonymized": key is not None, "config_sha256": config_sha256,
             "fusion": any("fusion" in c["detectors"] for c in cases["cases"])}
     document = {"schema_version": "3.0.0", "run": _run_block(cases, manifest, _panel_periods(v3_cases), meta),
                 "selection": {"percentile": 95, "unit": "entity", "entity_aggregation": "max",
                               "population_entities": int(manifest["oot_population_count"]),
-                              "selected_entities": len(v3_cases), "tie_rule": "include_ties"},
+                              "selected_entities": len(v3_cases), "tie_rule": "include_ties",
+                              "already_alerted_entities": len(cases["cases"]) - len(v3_cases)},
                 "review_memory": _review_summary(review),
                 "criteria_catalog": _catalog(config), "cases": v3_cases}
     path = _write_validated(document, out_dir)
     met = sum(1 for case in v3_cases for c in case["criteria"] if c["status"] == "met")
-    return {"json": str(path), "cases": len(v3_cases), "criteria_met": met, "pseudonymized": key is not None}
+    return {"json": str(path), "cases": len(v3_cases), "criteria_met": met, "pseudonymized": key is not None,
+            "already_alerted": len(cases["cases"]) - len(v3_cases)}

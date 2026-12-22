@@ -110,11 +110,12 @@ sequenceDiagram
 
 ## Reglas de frontera
 
-1. `main.py` y `src/` no importan nada de `agentic/` ni librerías de LLM. Prueba en CI.
+1. `main.py` llama al agente local de `agentic/` antes del dashboard ([ADR-003](wiki/ADR-003-local-experts.md)); `src/` no lo
+   importa. Ninguno usa un servicio de LLM.
 2. La etapa B no escribe en `artifacts/runs/`. Lee el paquete y escribe en `agentic/salidas/`.
 3. La memoria de revisión se aplica después de la selección. El top 5% y los scores son
    idénticos con o sin las carpetas. Prueba en CI.
-4. Los dashboards de la etapa A no dependen de la etapa B.
+4. Si el agente falla, los dashboards salen con el orden estadístico.
 5. El JSON lleva solo seudónimos y las columnas que usan criterios y drivers.
 
 ## Qué pasa con lo que ya existe

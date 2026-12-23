@@ -11,6 +11,24 @@ the later one says so, but earlier numbers are not deleted.
 
 ---
 
+## 2026-12-23 — The mixture of experts filters the top 5% by the owner's criterion
+
+* **Request (Marc):** the models must not hand back the same 5% reordered; they must clear the alerts he does not care
+  about, with Qwen inside the mixture reading his own .md. He agreed to the design before the change.
+* **What changed:** each expert votes from 0 (investigate) to 1 (filter). Qwen answers with the number of the rule of the
+  criterion that the case meets; its vote is the probability on rule digits. `nivel` and `cambio` vote to filter when no
+  high or medium variable is clearly out of the ordinary in their reading. A case leaves the queue when the weighted
+  vote reaches `depuracion.umbral` (0.83).
+* **Controls:** "siempre arriba", previously confirmed, pattern-lane and no-data cases are never filtered; with
+  `requiere_modelo` nothing is filtered without a language model; a model that cites no rule of the criterion does not
+  vote; 5 filtered cases go back to the month's queue, drawn with the run id as seed and not set apart on the dashboard;
+  filtered cases are not stored as past alerts. `indicadores.json` says how many priority and confirmed cases each
+  expert would filter on its own.
+* **Not verified:** Qwen was not run for this change (the model file is not in this environment). The tests use a stub;
+  the criterion shipped is an example until Marc adds his.
+
+---
+
 ## 2026-12-23 — Full review: bugs fixed, bottlenecks removed, documentation rewritten
 
 * **Request (Marc):** an exhaustive review for bottlenecks, optimisations and bugs, after merging PR 42.

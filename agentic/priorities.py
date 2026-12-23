@@ -10,6 +10,7 @@ from pathlib import Path
 
 import yaml
 
+from agentic.depuracion import load_criterion
 from agentic.experts import number
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -40,6 +41,18 @@ def _check_numbers(config: dict) -> None:
             raise ValueError(f"{name} must be a whole number from 1")
     if not 0 <= config["criticidad"]["alta"] <= 10:
         raise ValueError("criticidad: alta goes from 0 to 10")
+    _check_filter(config["depuracion"])
+
+
+def _check_filter(setting: dict) -> None:
+    if type(setting["activa"]) is not bool or type(setting["requiere_modelo"]) is not bool:
+        raise ValueError("depuracion: activa and requiere_modelo are true or false")
+    if not 0 < setting["umbral"] <= 1:
+        raise ValueError("depuracion: umbral goes above 0 and up to 1")
+    if type(setting["muestra_control"]) is not int or setting["muestra_control"] < 0:
+        raise ValueError("depuracion: muestra_control must be a whole number from 0")
+    if setting["activa"]:
+        load_criterion(setting["criterio"])
 
 
 def load_priorities(path: str | Path = PRIORITIES) -> dict:

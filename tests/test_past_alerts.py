@@ -144,5 +144,5 @@ def test_pipeline_shows_the_agent_order_and_stores_alerts_only_when_the_dashboar
     stored = alerts_file(config.past_alerts_dir, synthetic=True)
     main._record_alerts_phase(config, export, top5, None, "r2", True, logging.getLogger("t"))
     assert not stored.exists()
-    main._record_alerts_phase(config, export, top5, "d.html", "r2", True, logging.getLogger("t"))
-    assert alerted_months(stored, "r3") == {c["entity_ref"]: set(c["flagged_periods"]) for c in cases}
+    main._record_alerts_phase(config, export, top5, "d.html", "r2", True, logging.getLogger("t"), [cases[0]["case_id"]])
+    assert alerted_months(stored, "r3") == {c["entity_ref"]: set(c["flagged_periods"]) for c in cases[1:]}

@@ -26,6 +26,11 @@ Decisión:
    del dueño. Son archivos libres de terceros, sin datos propios. `AGENTS.md` sigue prohibiendo publicar datos individuales y
    modelos entrenados con ellos.
 
+Cambio del 2026-12-23: el dueño pidió que los modelos no devuelvan el mismo 5% reordenado sino que depuren lo que no le
+importa. Los expertos votan sacar o investigar cada caso, Qwen con el criterio del dueño en un .md, y el caso sale si el voto
+ponderado llega al umbral de `prioridades.yaml`. Nunca salen los casos "siempre arriba", confirmados, de un patrón confirmado
+o sin datos; cinco depurados vuelven cada mes como control y ninguno se guarda como alertado.
+
 Cambio del 2026-12-22: la primera versión ordenaba con tipologías, severidades y agravantes escritos a mano. El dueño
 la rechazó: el score ya sube a personas muy endeudadas y lo que necesita es que su propia lista decida el orden.
 

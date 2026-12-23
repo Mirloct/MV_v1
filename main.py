@@ -1923,8 +1923,9 @@ def _agent_phase(config, top5_result: dict, logger) -> dict:
             continuation="The dashboard falls back to the statistical order.",
         )
         if result["value"]:
-            logger.info("Agent queue: %d cases, %d for this month -> %s",
-                        result["value"]["cases"], result["value"]["this_month"], result["value"]["page"])
+            logger.info("Agent queue: %d cases, %d for this month, %d filtered out -> %s",
+                        result["value"]["cases"], result["value"]["this_month"], len(result["value"]["filtered"]),
+                        result["value"]["page"])
     return result
 
 
@@ -1955,9 +1956,17 @@ def _dashboard_queue(agent_export_result: dict, top5_result: dict, agent_result:
     return [{"entity_id": people[item["case_id"]], "note": item["note"]} for item in items]
 
 
+def _filtered_cases(agent_result: dict) -> list:
+    """Cases the agent took out of the month's queue; none when it did not run."""
+    return (agent_result["value"] or {}).get("filtered", [])
+
+
 def _record_alerts_phase(config, agent_export_result: dict, top5_result: dict, dashboard: Optional[str],
-                         run_id: str, synthetic: bool, logger) -> dict:
-    """Phase 9b2: remember the person-months this run alerted. Nothing is stored if no dashboard was published."""
+                         run_id: str, synthetic: bool, logger, filtered=()) -> dict:
+    """Phase 9b2: remember the person-months this run alerted. Nothing is stored if no dashboard was published.
+
+    Cases the agent filtered out of the queue were not alerted, so they can come out again.
+    """
     from src.evaluation.agent_handoff import attempt_and_record, result_path
     from src.evaluation.investigation_export import entities_by_case_id
     from src.evaluation.past_alerts import alerts_file, record_alerts
@@ -1970,7 +1979,8 @@ def _record_alerts_phase(config, agent_export_result: dict, top5_result: dict, d
     def _store() -> dict:
         people = entities_by_case_id(read_strict_json(result_path(agent_export_result, "cases_json", "")))
         cases = read_strict_json(result_path(top5_result, "json", ""))["cases"]
-        added = record_alerts(path, run_id, {people[c["case_id"]]: c["flagged_periods"] for c in cases})
+        added = record_alerts(path, run_id, {people[c["case_id"]]: c["flagged_periods"] for c in cases
+                                             if c["case_id"] not in set(filtered)})
         return {"csv": str(path), "added": added}
 
     with log_phase("Phase 9b2: past alerts"):
@@ -3447,7 +3457,7 @@ def run_pipeline(config: PipelineConfig) -> dict:
         _statistical_dashboard_phase(config, agent_export_result, review_result,
                                      _dashboard_queue(agent_export_result, top5_result, agent_result), logger))
     _record_alerts_phase(config, agent_export_result, top5_result, analyst_dashboard_path, ctx.run_id,
-                         bool(schema.is_synthetic), logger)
+                         bool(schema.is_synthetic), logger, _filtered_cases(agent_result))
 
     # -- Phase 9c: IF-VAE diagnostic suite (on by default) ------------------- #
     # Cross-validates this run's own already-fitted IF+VAE against the

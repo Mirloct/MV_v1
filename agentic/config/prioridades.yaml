@@ -19,6 +19,21 @@ expertos:
 # normal, y es alta desde estos puntos (de 0 a 10). Baja: ninguna lo está, aunque un modelo le dé puntos.
 criticidad: {alta: 5.0}
 
+# Depuración: los expertos votan si un caso sale de la cola del mes según tu criterio. Cada uno vota de 0 (investigar)
+# a 1 (sacar) con su peso de arriba o de modelos_lenguaje; el caso sale si el promedio llega al umbral.
+#   criterio:  tu .md con las reglas numeradas del 1 al 9, dentro de agentic/. El modelo responde con el número de la regla.
+#   umbral:    con nivel, cambio y Qwen en 1, 0.83 pide que los dos numéricos voten sacar y que Qwen ponga al menos la
+#              mitad de su probabilidad en una regla. Si subes el peso de Qwen, decide más; con peso 10 decide casi solo.
+#   requiere_modelo: sin un modelo de lenguaje que lea tu criterio no se saca ningún caso.
+#   muestra_control: casos sacados que vuelven a la cola cada mes, al azar, para ver si el filtro se equivoca.
+# Nunca salen: "siempre arriba", confirmados antes, patrones confirmados y casos sin datos.
+depuracion:
+  activa: true
+  criterio: prompts/criterio_depuracion.md
+  umbral: 0.83
+  requiere_modelo: true
+  muestra_control: 5
+
 # Hay dos listas y el programa elige sola: `sintetica` cuando la corrida es sintética y `real` con tu base.
 #
 # Cada variable lleva:

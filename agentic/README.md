@@ -74,6 +74,31 @@ py -m agentic.run --top5 artifacts/reports/top5_investigation/RUN_ID/top5_invest
 
 Si agregas una columna nueva a la lista, corre `main.py`: el archivo del top 5% solo lleva las columnas que estaban listadas.
 
+## Cómo se depura
+
+Antes de ordenar, los expertos votan qué casos salen de la cola del mes según tu criterio, el bloque `depuracion` de
+`config/prioridades.yaml`:
+
+1. Tu criterio es un .md con las reglas de depuración numeradas del 1 al 9, una por línea. Mientras no pongas el tuyo, se usa
+   `prompts/criterio_depuracion.md`, que es un ejemplo.
+2. Qwen lee tu criterio, tu lista de variables y cada caso del top 5%, y responde con el número de la regla que se cumple, o 0 si
+   el caso se investiga. Su voto es la probabilidad que pone en las reglas; si no responde con un número o cita una regla que
+   tu criterio no tiene, no vota.
+3. `nivel` y `cambio` votan sacar cuando ninguna variable de importancia alta o media se sale de lo normal en su lectura.
+4. El caso sale si el promedio de los votos, con los pesos de cada experto, llega a `umbral`. Con todo en 1 y `umbral` 0.83, sale
+   solo si los dos numéricos votan sacar y Qwen pone al menos la mitad en una regla. Con más peso, Qwen decide más.
+
+Controles:
+
+- Nunca salen los casos "siempre arriba", los confirmados antes, los de un patrón confirmado ni los que no tienen datos.
+- Sin un modelo de lenguaje que lea tu criterio no sale ningún caso (`requiere_modelo`).
+- `muestra_control` casos depurados (5) vuelven a la cola cada mes, al azar y siempre los mismos para la misma corrida. En el
+  dashboard se ven como cualquier otro caso; en `decisiones.html` y en los CSV llevan la marca de control. Si al revisarlos
+  confirmas alguno, el filtro se está equivocando.
+- Los depurados no se guardan en `alertas_pasadas/`, así que pueden volver a salir.
+- El informe dice cuántos casos con tus variables prioritarias fuera de lo normal, y cuántos confirmados, sacaría cada experto por
+  su cuenta.
+
 ## Modelos de lenguaje
 
 De siete modelos libres se quedó uno, **Qwen3.5 4B** (licencia Apache 2.0, 2.6 GB). La comparación completa está en
@@ -96,7 +121,8 @@ Lee cada caso en unos segundos, sin GPU. Para que una cola de 1,000 casos no tom
 Para probar otro, agrégalo a `modelos_lenguaje` con `peso: 0`: el informe te muestra cómo se comporta sin mover la cola.
 
 El modelo recibe una línea por variable, con proporciones o valores y sus meses. No recibe el identificador de la persona. No
-escribe texto en el resultado: solo da una urgencia de 0 a 9.
+escribe texto en el resultado: solo da una urgencia de 0 a 9 y el número de una regla de tu criterio. La urgencia la da sobre los
+primeros `casos_por_modelo`; la regla, sobre todos los casos, con un segundo pase.
 
 ## Cómo se comporta cada modelo con tus datos
 
@@ -113,6 +139,7 @@ En `artifacts/reports/agent_decisions/<run_id>/attempt_NNNN/`:
 
 - `decisiones.html`: avance, cola y el valor de cada una de tus variables por caso.
 - `cola_priorizada.csv`: la misma cola para Excel, con lo que votó cada experto.
+- `depurados.csv`: los casos que salieron, con el voto ponderado, la regla citada y lo que votó cada experto.
 - `indicadores.json`: cómo se comportó cada modelo.
 - `decisiones.json`: contrato `schemas/agent_decision.schema.json`.
 

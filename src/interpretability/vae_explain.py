@@ -30,6 +30,7 @@ import numpy as np
 import scipy.sparse as sp
 import torch
 
+from src.evaluation.visualize import UMAP_MAX_POINTS
 from src.preprocessing.pipeline import (
     aggregate_attribution_by_source,
     categorical_feature_mask,
@@ -89,7 +90,7 @@ def latent_space_plot(
     out_dir: str = _DEFAULT_FIG_DIR,
     y=None,
     filename: str = "vae_latent_space.png",
-    max_points: int = 50000,
+    max_points: int = UMAP_MAX_POINTS,
     random_state: int = 42,
     return_data: bool = False,
 ):

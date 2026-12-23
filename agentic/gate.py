@@ -40,7 +40,11 @@ def level(readings: list[dict], variables: list[dict], total: float, cuts: dict)
 
 
 def order(judged: list[dict]) -> list[dict]:
-    """The queue, with its position from 1; cases without data go last."""
-    ranked = sorted(judged, key=lambda j: (LEVELS.index(j["criticality"]), -j["points"], not j["confirmed"],
+    """The queue, with its position from 1; cases without data go last.
+
+    Points with and without a language model are not comparable, so within a criticality the cases it read go first.
+    They are the ones the owner's variables had already put first.
+    """
+    ranked = sorted(judged, key=lambda j: (LEVELS.index(j["criticality"]), not j["read_by_models"], -j["points"], not j["confirmed"],
                                            -j["combined_percentile"], j["case_id"]))
     return [{**j, "position": i} for i, j in enumerate(ranked, 1)]

@@ -271,5 +271,33 @@ class TestAntiCollapseGuard(Base):
         self.assertTrue(payload["best_value"] > 0 and payload["best_value"] == float("inf"))
 
 
+class FitSpeed(unittest.TestCase):
+    def test_rows_by_batches_come_in_the_order_the_loader_always_gave(self):
+        from torch.utils.data import DataLoader, TensorDataset
+
+        from src.models.vae import _RowBlocks
+
+        rows = torch.arange(46.0).reshape(23, 2)
+        torch.manual_seed(5)
+        expected = [batch for (batch,) in DataLoader(TensorDataset(rows), batch_size=5, shuffle=True)]
+        torch.manual_seed(5)
+        loader = DataLoader(_RowBlocks(rows), batch_size=5, shuffle=True, collate_fn=tuple)
+        got = [batch for (batch,) in loader]
+        self.assertEqual(len(got), 5)
+        for left, right in zip(got, expected):
+            self.assertTrue(torch.equal(left, right))
+
+    def test_rows_by_batches_fit_gives_the_threads_back(self):
+        X, valid = _data(n=180)
+        before = torch.get_num_threads()
+        try:
+            torch.set_num_threads(3)
+            with tempfile.TemporaryDirectory() as folder:
+                VAEDetector(latent_dim=2, epochs=1).fit(X, checkpoint_dir=folder, valid_mask=valid)
+            self.assertEqual(torch.get_num_threads(), 3)
+        finally:
+            torch.set_num_threads(before)
+
+
 if __name__ == "__main__":
     unittest.main()

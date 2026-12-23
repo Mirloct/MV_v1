@@ -51,6 +51,22 @@ def test_people_alerted_in_all_their_months_are_left_out_and_a_new_month_brings_
     assert document["selection"]["already_alerted_entities"] == 1
 
 
+def test_a_person_only_one_detector_marks_is_alerted_only_in_that_month(tmp_path):
+    """The forest alone marks 0050 in October. Fusion never does, so November was stored as alerted too and stayed hidden."""
+    frame = pd.MultiIndex.from_product([[f"0{i:03d}" for i in range(100)], MONTHS], names=["id", "month"]).to_frame(index=False)
+    frame["abonos"] = 1.0
+    quiet = frame[["id", "month"]].assign(anomaly_score=frame["id"].astype(float))
+    forest = quiet.copy()
+    forest.loc[(frame["id"] == "0050") & (frame["month"] == "2026-10"), "anomaly_score"] = 500.0
+    records = {"iforest": forest, "vae": quiet, "fusion": quiet}
+    top = {d: r.groupby("id")["anomaly_score"].max().to_dict() for d, r in records.items()}
+    cases = export_agent_package(entity_records=frame, schema=PanelSchema("month", "id", None), model_scores=top, model_tables={},
+                                 score_records=records, oot_periods=MONTHS, run_id="r3", out_dir=str(tmp_path))["cases_json"]
+    document, alerted = _export(cases, tmp_path)
+    assert alerted["0050"] == ["202610"] and alerted["0099"] == ["202610", "202611"]
+    assert {c["entity_ref"]: c["representative_period"] for c in document["cases"]}["0050"] == "202610"
+
+
 def test_second_run_repeats_nothing_and_repeating_a_run_keeps_its_own_cases(package, tmp_path):
     path = alerts_file(tmp_path / "alertas", synthetic=True)
     _, first = _export(package, tmp_path)
@@ -66,6 +82,15 @@ def test_ids_keep_their_leading_zeros_and_a_spanish_excel_copy_is_read(tmp_path)
     record_alerts(path, "r1", {"0012": ["202611"]})
     path.write_text(path.read_text(encoding="utf-8-sig").replace(",", ";"), encoding="utf-8-sig")
     assert alerted_months(path, "r2") == {"0012": {"202611"}}
+
+
+def test_the_panel_keeps_the_declared_id_as_the_alerts_file_writes_it(tmp_path):
+    from src.data.loader import load_or_generate_panel
+
+    path = tmp_path / "data.csv"
+    path.write_text("codclavepartycli,codmes,abonos\n0012,202611,5\n9007199254740993,202611,7\n", encoding="utf-8")
+    frame, _ = load_or_generate_panel(str(path), time_column="codmes", entity_column="codclavepartycli")
+    assert frame["codclavepartycli"].tolist() == ["0012", "9007199254740993"]
 
 
 @pytest.mark.parametrize("month", ["202613", "2026-11", ""])

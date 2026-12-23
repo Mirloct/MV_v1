@@ -90,7 +90,8 @@ En Mac o Linux el modelo sale del mismo lugar y el motor, de `agentic/requiremen
 El archivo es la versión `Q4_K_M` que preparó [Unsloth](https://huggingface.co/unsloth/Qwen3.5-4B-GGUF) a partir de
 [Qwen/Qwen3.5-4B](https://huggingface.co/Qwen/Qwen3.5-4B). `config/descargas.json` guarda la huella SHA-256 del que se evaluó.
 
-Lee cada caso en unos 2 segundos con 4 hilos de CPU y sin GPU, así que una cola de 1,000 casos toma cerca de media hora.
+Lee cada caso en unos segundos, sin GPU. Para que una cola de 1,000 casos no tome media hora o más, solo lee los primeros
+`casos_por_modelo` (100) según tus variables, y la página muestra cuántos lleva. El resto queda detrás, en el orden de tus variables.
 
 Para probar otro, agrégalo a `modelos_lenguaje` con `peso: 0`: el informe te muestra cómo se comporta sin mover la cola.
 

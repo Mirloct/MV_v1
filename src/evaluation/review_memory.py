@@ -26,8 +26,15 @@ COLUMNS = ("review_state", "review_discarded_periods", "review_confirmed_periods
            "review_last_date", "review_in_grace", "review_hidden_in_dashboard", "review_label")
 
 
+def _read_csv(path: Path) -> pd.DataFrame:
+    """Comma, or the ';' Excel writes when it saves a CSV in Spanish."""
+    with path.open(encoding="utf-8-sig") as stream:
+        separator = ";" if ";" in stream.readline() else ","
+    return pd.read_csv(path, dtype=str, sep=separator, encoding="utf-8-sig")
+
+
 def _read_file(path: Path) -> pd.DataFrame:
-    frame = pd.read_csv(path, dtype=str) if path.suffix == ".csv" else pd.read_excel(path, dtype=str)
+    frame = _read_csv(path) if path.suffix.lower() == ".csv" else pd.read_excel(path, dtype=str)
     missing = [c for c in REQUIRED if c not in frame.columns]
     if missing:
         raise ValueError(f"review memory {path.name}: missing columns {missing}; see review_memory/README.md")
@@ -50,7 +57,7 @@ def load_review_memory(root: str | Path) -> tuple[pd.DataFrame, list[dict]]:
     frames, files = [], []
     for folder in FOLDERS:
         paths = sorted(p for p in (Path(root) / folder).glob("*")
-                       if p.suffix in (".csv", ".xlsx") and not p.name.startswith("plantilla_"))
+                       if p.suffix.lower() in (".csv", ".xlsx") and not p.name.startswith("plantilla_"))
         for path in paths:
             frame = _clean(_read_file(path), folder)
             frames.append(frame)

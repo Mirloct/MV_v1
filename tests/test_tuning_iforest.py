@@ -481,3 +481,19 @@ class TestReuseAndSuiteFlags(unittest.TestCase):
         self.assertFalse(cfg.run_diagnostic_suite)
         cfg2 = self._config("--run-sensitivity-analysis", "--no-suite")
         self.assertFalse(cfg2.run_sensitivity_analysis)
+
+
+def test_parallel_scoring_and_cutoff_are_scikit_learns_to_the_last_bit(monkeypatch):
+    from sklearn.ensemble import IsolationForest
+
+    from src.models import iforest as module
+
+    monkeypatch.setattr(module, "_MIN_SCORE_BLOCK", 50)   # force several uneven blocks
+    X = np.random.default_rng(3).normal(size=(733, 6)).astype(np.float32)
+    options = dict(n_estimators=40, max_samples=128, max_features=0.7, contamination=0.03, random_state=5)
+    reference = IsolationForest(**options).fit(X)
+    detector = module.IsolationForestDetector(n_jobs=3, **options).fit(X)
+    assert np.array_equal(detector.score_samples(X), -reference.score_samples(X))
+    assert detector.model_.offset_ == reference.offset_
+    assert detector.predict(X).sum() == (reference.predict(X) == -1).sum() == 22
+    assert detector.model_.contamination == 0.03

@@ -63,6 +63,7 @@ from __future__ import annotations
 import hashlib
 import os
 import time
+from contextlib import contextmanager
 from typing import Callable, Optional, Sequence, Union
 
 import numpy as np
@@ -72,7 +73,7 @@ import yaml
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
-from torch.utils.data import DataLoader, TensorDataset
+from torch.utils.data import DataLoader, Dataset
 
 from src.models.mixed_vae import (
     MIXED_ARCHITECTURE,
@@ -440,6 +441,41 @@ def collapse_verdict(diagnostics: dict) -> dict:
 # --------------------------------------------------------------------------- #
 # Detector                                                                     #
 # --------------------------------------------------------------------------- #
+#: These networks (up to 3 layers of 128, batches of 256-512 rows) gain nothing past two threads. With one
+#: thread per core, any other program in use makes every batch wait for the slowest: 0.6 s epochs took 27 s.
+_FIT_THREADS = 2
+
+
+@contextmanager
+def _few_threads():
+    before = torch.get_num_threads()
+    torch.set_num_threads(min(before, _FIT_THREADS))
+    try:
+        yield
+    finally:
+        torch.set_num_threads(before)
+
+
+class _RowBlocks(Dataset):
+    """Rows of a matrix, taken a whole batch at a time.
+
+    ``TensorDataset`` returns them one by one and stacks them again, which on a large panel costs more
+    than the training itself. The loader still draws the same order, so the fit is the same.
+    """
+
+    def __init__(self, rows: torch.Tensor):
+        self.rows = rows
+
+    def __len__(self) -> int:
+        return self.rows.size(0)
+
+    def __getitem__(self, index):
+        return self.rows[index]
+
+    def __getitems__(self, indices: list) -> list:
+        return [self.rows[torch.as_tensor(indices)]]
+
+
 class VAEDetector:
     """A project-consistent, sklearn-ish VAE anomaly detector.
 
@@ -605,6 +641,7 @@ class VAEDetector:
         )
 
     # -- fit ---------------------------------------------------------------- #
+    @_few_threads()
     def fit(
         self,
         X: ArrayLike,
@@ -615,7 +652,7 @@ class VAEDetector:
     ) -> "VAEDetector":
         """Train the VAE with per-epoch checkpointing and crash recovery.
 
-        A ``TensorDataset``/``DataLoader`` (shuffled train split) is built from
+        A ``_RowBlocks``/``DataLoader`` (shuffled train split) is built from
         a densified ``float32`` copy of ``X``. Training runs with a tqdm bar
         over epochs, logging per-epoch train/val loss and epoch duration, all
         wrapped in ``log_phase``.
@@ -707,9 +744,9 @@ class VAEDetector:
         n_val = int(val_idx.size)
 
         X_t = torch.from_numpy(Xd)
-        train_ds = TensorDataset(X_t[train_idx])
         train_loader = DataLoader(
-            train_ds, batch_size=self.batch_size, shuffle=True, drop_last=False
+            _RowBlocks(X_t[train_idx]), batch_size=self.batch_size, shuffle=True, drop_last=False,
+            collate_fn=tuple,
         )
         val_tensor = X_t[val_idx].to(self.device) if n_val > 0 else None
 

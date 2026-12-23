@@ -92,6 +92,19 @@ def test_dealings_with_listed_people_open_the_queue_whatever_the_score(run):
     assert _rows(result)["listado"]["criticidad"] == "critica"
 
 
+@pytest.mark.parametrize("flag", [True, 1, "1"])
+def test_a_listed_dealing_counts_as_a_flag_or_text_and_after_the_month_the_model_marked(run, flag):
+    listed = _case("listada", 95.0, listas=lambda i: flag if i == len(MONTHS) - 1 else type(flag)(0))
+    listed.update(representative_period=MONTHS[-3], flagged_periods=[MONTHS[-3]])
+    result = run([_case("otra", 99.9, abonos=_late(6000.0)), listed])
+    assert _names(result)[0] == "listada" and MONTHS[-1] in _rows(result)["listada"]["motivo"]
+
+
+def test_a_listed_column_without_numbers_stops_the_agent_naming_it(run):
+    with pytest.raises(ValueError, match="listas.*'SI'"):
+        run([_case("a", listas=lambda i: "SI")])
+
+
 def test_every_listed_case_is_for_this_month_even_beyond_the_queue_size(run):
     cases = [_case(f"listado{i}", listas=_late(2, plain=0)) for i in range(3)]
     marks = _rows(run([*cases, *_plain()], tamano_cola=1))
@@ -211,6 +224,15 @@ def test_a_model_alone_cannot_raise_a_case_in_which_no_important_variable_moved(
     result = run(cases, modelos_lenguaje=[{"nombre": "uno", "archivo": "uno.gguf", "peso": 9}])
     assert _names(result) == ["abonos", "ruido"]
     assert float(_rows(result)["ruido"]["puntos"]) > 2 and _rows(result)["ruido"]["criticidad"] == "baja"
+
+
+def test_language_model_reads_only_the_first_cases_and_the_rest_stay_behind_them(run, monkeypatch):
+    monkeypatch.setattr("agentic.llm_expert.LocalModel", _Stub)
+    monkeypatch.setattr(_Stub, "seen", [])
+    cases = [_case(f"n{i}", 99.0 - i, deuda=lambda i: None) for i in range(4)]
+    result = run(cases, modelos_lenguaje=[{"nombre": "uno", "archivo": "uno.gguf", "peso": 1}], casos_por_modelo=2)
+    assert len(_Stub.seen) == 2 and _names(result) == ["n0", "n1", "n2", "n3"]
+    assert [_rows(result)[n]["uno"] for n in ("n1", "n2")] == ["0.0", ""]
 
 
 def test_language_model_reads_the_unusual_months_in_words():

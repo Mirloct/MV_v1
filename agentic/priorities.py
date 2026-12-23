@@ -10,6 +10,8 @@ from pathlib import Path
 
 import yaml
 
+from agentic.experts import number
+
 ROOT = Path(__file__).resolve().parents[1]
 PRIORITIES = ROOT / "agentic" / "config" / "prioridades.yaml"
 LISTS = {"synthetic": "sintetica", "real": "real"}
@@ -33,8 +35,9 @@ def _check_numbers(config: dict) -> None:
     weights = [*config["importancia"].values(), *config["expertos"].values(), *models]
     if min(weights) < 0 or max(config["importancia"].values()) <= 0 or sum(config["expertos"].values()) <= 0:
         raise ValueError("no weight may be negative, and importancia and expertos need at least one above zero")
-    if type(config["tamano_cola"]) is not int or config["tamano_cola"] < 1:
-        raise ValueError("tamano_cola must be a whole number from 1")
+    for name in ("tamano_cola", "casos_por_modelo"):
+        if type(config[name]) is not int or config[name] < 1:
+            raise ValueError(f"{name} must be a whole number from 1")
     if not 0 <= config["criticidad"]["alta"] <= 10:
         raise ValueError("criticidad: alta goes from 0 to 10")
 
@@ -72,4 +75,13 @@ def missing_columns(cases: list[dict], variables: list[dict]) -> list[str]:
     alive = [v for v in variables if v["importancia"] == "alta" and v["columna"] not in absent and v.get("entre") not in absent]
     if cases and not alive:
         raise ValueError(f"no variable of high importance is in the data; missing columns: {sorted(set(absent))}")
+    _check_readable(cases, variables)
     return sorted(set(absent))
+
+
+def _check_readable(cases: list[dict], variables: list[dict]) -> None:
+    """A column that has values but no number would look like missing data, and "siempre arriba" would never act."""
+    for column in {v[k] for v in variables for k in ("columna", "entre") if v.get(k)}:
+        values = [row[column] for case in cases for row in case["history"] if row.get(column) not in (None, "")]
+        if values and all(number(value) is None for value in values):
+            raise ValueError(f"{column}: its values are not numbers (for example {values[0]!r}); use a numeric column or a 0/1 one")

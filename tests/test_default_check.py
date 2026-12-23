@@ -10,8 +10,8 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from src.evaluation.default_check import (Panel, decide, measure, plant, run_check, to_markdown,
-                                          with_fusion_arms)
+from src.evaluation.default_check import (Panel, decide, measure, plant, run_check, score_changed_entities,
+                                          to_markdown, with_fusion_arms)
 
 
 def _panel(n_ent=240, periods=6, seed=0):
@@ -194,3 +194,32 @@ def test_dependency_plant_keeps_marginals_and_breaks_the_joint_structure():
                        types=("dependency",))
     assert result["summary"]["joint"]["recall_dependency"] > 0.9
     assert result["decisions"]["d"]["verdict"] == "switch"
+
+
+def test_rescoring_only_the_planted_entities_gives_the_scores_of_the_whole_panel():
+    panel = _panel(n_ent=60)
+    scored = []
+
+    def score_rows(frame, rows):   # a row depends on its entity's other months, like the lag features
+        scored.append(len(frame))
+        gap = frame["a"] - frame.groupby("ent")["a"].transform("mean")
+        return {"own": (gap + frame["b"]).to_numpy()[rows]}
+
+    quick = score_changed_entities(panel, score_rows)
+    for kind in ("global", "dependency", "clustered"):
+        planted, entities = plant(panel, seed=5, per_type=4, types=(kind,))
+        assert entities[kind]
+        assert quick(planted)["own"].tolist() == score_rows(planted, panel.val_rows)["own"].tolist()
+    # First call: the clean panel; then 4 entities x 6 months a time, not all 60 entities.
+    assert scored == [360, 24, 360, 24, 360, 24, 360]
+
+
+def test_history_of_a_planted_entity_counts_even_when_only_a_past_month_changed():
+    panel = _panel(n_ent=30)
+    quick = score_changed_entities(panel, lambda f, rows: {
+        "own": (f["a"] - f.groupby("ent")["a"].transform("mean")).to_numpy()[rows]})
+    clean = quick(panel.frame)["own"]
+    changed = panel.frame.copy()
+    changed.loc[(changed["ent"] == 7) & (changed["t"] == 0), "a"] = 1000.0
+    moved = np.flatnonzero(quick(changed)["own"] != clean)
+    assert panel.frame.loc[panel.val_rows, "ent"].to_numpy()[moved].tolist() == [7]

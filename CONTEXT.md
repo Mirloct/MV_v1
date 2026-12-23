@@ -40,6 +40,8 @@ the page fails the pending data-free page stays.
 Phase 9a4 (`agentic/run.py`) is a mixture of experts that ranks by the owner's list of variables (one list
 for synthetic runs, one for real runs; no business rule in code) in
 `agentic/config/prioridades.yaml`; it runs under a no-network guard and never changes scores or selection.
+Its language models read only the first `casos_por_modelo` cases in the owner's order (default 100).
+A case counts as alerted in the months in which any detector passes its own P95 cut. The declared person ID is text.
 Phase 9b2 stores the alerted person-months in `alertas_pasadas/` and Phase 9a3 leaves them out of later
 runs (`src/evaluation/past_alerts.py`); synthetic runs use a separate file.
 `scripts/build_triaged_dashboard.py` (stage B) may then replace it with validated

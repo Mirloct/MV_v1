@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import os
 import tempfile
+import zipfile
 import unittest
 from unittest.mock import patch
 
@@ -253,6 +254,25 @@ class OOTExportTests(unittest.TestCase):
         self.assertEqual(set(table["entity_id"]), {"e098", "e099"})
         self.assertEqual(set(table["period"]), {"2026-10"})
         self.assertEqual(set(table["percentil"]), {"p99"})
+
+
+
+class WorkbookShape(unittest.TestCase):
+    def test_shape_read_from_the_file_is_the_one_pandas_reads(self):
+        from src.evaluation.oot_report import _workbook_shape
+
+        frame = pd.DataFrame({"id": ["007", "8"], "nota": ["a </row> b", None], "monto": [1.5, np.nan]})
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "t.xlsx")
+            frame.to_excel(path, index=False)
+            self.assertEqual(_workbook_shape(path), pd.read_excel(path).shape)
+            self.assertEqual(_workbook_shape(path), (2, 3))
+            with open(path, "rb") as stream:
+                whole = stream.read()
+            with open(path, "wb") as stream:
+                stream.write(whole[: len(whole) // 2])
+            with self.assertRaises(zipfile.BadZipFile):
+                _workbook_shape(path)
 
 
 if __name__ == "__main__":

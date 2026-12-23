@@ -4,6 +4,9 @@ version: "1.0"
 # Casos al mes que el equipo puede revisar. Es una marca, no un corte: la cola sale completa.
 tamano_cola: 20
 
+# Casos que lee cada modelo de lenguaje, que tarda segundos por caso. Tus variables ordenan toda la cola y él afina los primeros.
+casos_por_modelo: 100
+
 # Cuánto pesa cada nivel de importancia. Una variable "baja" casi no sube a nadie, aunque su valor sea extremo.
 importancia: {alta: 3.0, media: 2.0, baja: 0.2}
 

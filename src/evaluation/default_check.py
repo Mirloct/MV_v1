@@ -151,7 +151,8 @@ def _plant_dependency(frame, panel, rng, pool, k, cols):
 def _plant_clustered(frame, panel, rng, pool, k, cols):
     ents, times = frame[panel.entity_col].to_numpy(), frame[panel.time_col].to_numpy()
     period = times[np.flatnonzero(panel.val_rows)[0]]
-    members = [e for e in pool if ((ents == e) & (times == period) & panel.val_rows).any()][:k]
+    present = set(ents[(times == period) & panel.val_rows])
+    members = [e for e in pool if e in present][:k]
     picked = list(rng.choice(cols, size=min(3, len(cols)), replace=False))
     centre = {c: panel.train_quantiles.loc[0.98, c] for c in picked}
     for ent in members:
@@ -164,6 +165,39 @@ def _plant_clustered(frame, panel, rng, pool, k, cols):
 
 _PLANTERS = {"global": _plant_global, "local": _plant_local,
              "dependency": _plant_dependency, "clustered": _plant_clustered}
+
+
+def score_changed_entities(panel: Panel, score_rows: Callable) -> Callable[[pd.DataFrame], dict]:
+    """``score_frame`` that rescores only the entities a planting changed.
+
+    ``score_rows(frame, rows)`` returns ``{arm: scores of rows}``. A planting touches a few tens of
+    entities, so on a 20,000-entity panel rescoring all of them repeats almost all of the work. Only for
+    arms whose score of a row depends on that row's own entity alone (no cross-entity statistics).
+    """
+    ents, _ = pd.factorize(panel.frame[panel.entity_col])
+    clean: dict = {}
+
+    def score_frame(frame: pd.DataFrame) -> dict:
+        if not clean:
+            clean.update(score_rows(panel.frame, panel.val_rows))
+        touched = np.isin(ents, np.unique(ents[_changed_rows(panel, frame)]))
+        scores = {arm: np.array(values, dtype=float) for arm, values in clean.items()}
+        if touched.any():
+            part = score_rows(frame.loc[touched].reset_index(drop=True), panel.val_rows[touched])
+            for arm, values in part.items():
+                scores[arm][touched[panel.val_rows]] = values
+        return scores
+
+    return score_frame
+
+
+def _changed_rows(panel: Panel, frame: pd.DataFrame) -> np.ndarray:
+    changed = np.zeros(len(frame), dtype=bool)
+    for col in panel.numeric_cols:
+        old = pd.to_numeric(panel.frame[col]).to_numpy(dtype=float, na_value=np.nan)
+        new = frame[col].to_numpy(dtype=float, na_value=np.nan)
+        changed |= (old != new) & ~(np.isnan(old) & np.isnan(new))
+    return changed
 
 
 def _entity_scores(scores, panel: Panel, frame: pd.DataFrame) -> pd.Series:

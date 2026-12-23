@@ -1654,7 +1654,7 @@ def _dominance_null_scorer(models, preprocessor, feature_names, scoring_context,
 
 def _default_check_arms(config, ctx):
     """Arms fitted on TRAIN rows only; returns ``score_frame(frame) -> {arm: val-row scores}``."""
-    from src.evaluation.default_check import build_panel
+    from src.evaluation.default_check import build_panel, score_changed_entities
     from src.evaluation.sensitivity import _ModelRuntime, _score_frame
     from src.models import IsolationForestDetector
     from src.models.ecod import ECODDetector
@@ -1671,15 +1671,21 @@ def _default_check_arms(config, ctx):
     ecod = ECODDetector().fit(views["untransformed"].transform(ctx["df"], X_full)[train])
     vae_runtime = {"vae": _ModelRuntime(ctx["vae_detector"], np.zeros(0), 0.0)}
 
-    def score_frame(frame):
+    def score_rows(frame, rows):
         X = pre.transform(frame)
-        rows = panel.val_rows
         x_u = views["untransformed"].transform(frame, X)[rows]
         return {"iforest_untransformed": forests["untransformed"].score_samples(x_u),
                 "iforest_shared": forests["shared"].score_samples(views["shared"].transform(frame, X)[rows]),
                 "ecod": ecod.score_samples(x_u),
-                "vae": _score_frame(frame, pre, names, vae_runtime, ctx["scoring_context"], rows)["vae"],
-                "own_history": own_history.score_samples(frame)[rows]}
+                "vae": _score_frame(frame, pre, names, vae_runtime, ctx["scoring_context"], rows)["vae"]}
+
+    # Contextual residuals compare a row with its whole month: there every row has to be rescored.
+    whole = pre.named_steps["panel_features"].contextual_residual != "none"
+    detectors = ((lambda frame: score_rows(frame, panel.val_rows)) if whole
+                 else score_changed_entities(panel, score_rows))
+
+    def score_frame(frame):
+        return {**detectors(frame), "own_history": own_history.score_samples(frame)[panel.val_rows]}
 
     # Ledger 11.10: always an arm here, whether or not the run fuses it, so the
     # re-check can recommend turning it on (or off) from this panel's numbers.

@@ -78,6 +78,12 @@ def test_bad_files_stop_with_the_cause(tmp_path, rows, header, message):
         load_review_memory(tmp_path)
 
 
+def test_a_csv_saved_by_excel_in_spanish_keeps_its_ids(tmp_path):
+    _write(tmp_path, "confirmados", "excel.CSV", ["0012;202605;2026-06-20"], header="\ufeffid_entidad;periodo;fecha_revision")
+    reviews, _ = load_review_memory(tmp_path)
+    assert annotate_cases(["0012"], reviews, "202606")["review_state"].tolist() == ["previamente_confirmado"]
+
+
 def test_no_folders_means_every_case_is_new(tmp_path):
     reviews, files = load_review_memory(tmp_path)
     assert files == [] and annotate_cases(["A"], reviews, "202605").at[0, "review_state"] == "nuevo"

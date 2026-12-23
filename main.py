@@ -1849,6 +1849,19 @@ def _config_file_sha256(config) -> Optional[str]:
         return hashlib.sha256(stream.read()).hexdigest()
 
 
+def _agent_columns(config, synthetic: bool, logger) -> set:
+    """Panel columns of the agent's list; a broken file is reported here and stops only the agent."""
+    if not config.agent_enabled:
+        return set()
+    from agentic.priorities import columns_for
+
+    try:
+        return columns_for(config.agent_priorities, "synthetic" if synthetic else "real")
+    except (OSError, ValueError) as error:
+        logger.warning("Agent priorities not read (%s); the top 5%% is exported without them", error)
+        return set()
+
+
 def _top5_export_phase(config, agent_export_result: dict, review_result: dict, run_id: str,
                        synthetic: bool, logger) -> dict:
     """Phase 9a3: top 5% JSON v3 with deterministic investigation criteria (ADR-002, no LLM)."""
@@ -1866,7 +1879,8 @@ def _top5_export_phase(config, agent_export_result: dict, review_result: dict, r
                 cases_path=result_path(agent_export_result, "cases_json", ""),
                 review_path=result_path(review_result, "json", None), out_dir=out_dir,
                 synthetic=synthetic, config_sha256=_config_file_sha256(config),
-                alerted=alerted_months(alerts, run_id) if config.past_alerts_enabled else None),
+                alerted=alerted_months(alerts, run_id) if config.past_alerts_enabled else None,
+                agent_columns=_agent_columns(config, synthetic, logger)),
             logger=logger,
             definition="The top 5% JSON (contract v3) validates against schemas/top5_investigation.schema.json.",
             expected="top5_investigation.json written",
@@ -1906,6 +1920,17 @@ def _agent_phase(config, top5_result: dict, logger) -> dict:
             logger.info("Agent queue: %d cases, %d for this month -> %s",
                         result["value"]["cases"], result["value"]["this_month"], result["value"]["page"])
     return result
+
+
+def _agent_indicators(config, agent_result: dict) -> Optional[dict]:
+    """How each expert behaved in this run, for the report; a status without rows when the agent did not finish."""
+    from src.evaluation.triage_results import read_strict_json
+
+    if not config.agent_enabled:
+        return None
+    if not agent_result["value"]:
+        return {"status": "failed"}
+    return {"status": "executed", **read_strict_json(agent_result["value"]["indicators"])}
 
 
 def _dashboard_queue(agent_export_result: dict, top5_result: dict, agent_result: dict) -> Optional[list]:
@@ -2133,6 +2158,7 @@ def run_pipeline(config: PipelineConfig) -> dict:
             n_individuals=config.n_individuals,
             n_periods=config.n_periods,
             seed=config.seed,
+            business_columns=True,
         )
         # Set once, here, before anything reads `schema`: every phase that decides what
         # the model sees (feature building, VAE categorical sources, the exact-zero-row
@@ -3863,6 +3889,7 @@ def run_pipeline(config: PipelineConfig) -> dict:
             "detector_evidence": detector_evidence,
             "sensitivity_analysis": sensitivity_result,
             "event_supervision": event_supervision_result,
+            "agent_indicators": _agent_indicators(config, agent_result),
             # Quick-glance mirror of ERROR/CRITICAL lines logged so far this
             # run. Routine warnings are intentionally excluded from reports.
             # `execution.log` is always the complete, authoritative record;

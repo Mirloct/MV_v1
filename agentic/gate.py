@@ -1,87 +1,46 @@
-"""Gate of the mixture: experts' opinions become catalogue points, criticality and the queue order.
+"""Gate of the mixture: the experts' opinions become points, criticality and the queue order.
 
-Inputs: a v3 case, the opinions of ``experts.consult`` and agentic/config/prioridades.yaml.
+Inputs: the readings of ``experts.measure``, the opinion of each expert and agentic/config/prioridades.yaml.
 Created: 2026-12-22
 
-Order (owner decision, 2026-12-22): criticality, points, confirmed before, combined percentile, case_id.
+Order (owner decision, 2026-12-22): "siempre arriba" cases first, then criticality, points, confirmed before,
+combined percentile and case_id. The anomaly score only breaks ties: it already chose the top 5%.
 """
 from __future__ import annotations
+
+from agentic.experts import is_priority
 
 LEVELS = ("critica", "alta", "media", "baja", "abstencion")
 ACTIONS = {"critica": "investigar_prioritario", "alta": "investigar", "media": "monitorear",
            "baja": "descarte_sugerido", "abstencion": "solicitar_informacion"}
-FITS = ("fuerte", "moderado", "debil")
 CONFIRMED = ("previamente_confirmado", "descartado_y_confirmado")
 
 
-def _fit(intensity: float, config: dict) -> str | None:
-    return next((name for name in FITS if intensity >= config["ajuste"][name]["desde"]), None)
+def points(opinions: dict[str, float | None], weights: dict[str, float]) -> float:
+    """Weighted mean of the opinions that exist, from 0 to 10. An expert without data does not vote."""
+    votes = [(weights[name], value) for name, value in opinions.items() if value is not None and weights.get(name, 0) > 0]
+    total = sum(weight for weight, _ in votes)
+    return round(10 * sum(weight * value for weight, value in votes) / total, 2) if total else 0.0
 
 
-def typologies(opinions: dict, config: dict) -> list[dict]:
-    """Strongest weighted opinion of each typology, best first; the ones without a fit are left out.
-
-    The maximum, not the mean: one clear signal must not be diluted by another expert that sees nothing.
-    """
-    groups: dict = {}
-    for name, setting in config["expertos"].items():
-        if setting["activo"] and opinions[name]["intensity"] is not None and setting["peso"] > 0:
-            groups.setdefault(setting["tipologia"], []).append((setting["peso"], opinions[name]))
-    found = []
-    for code, members in groups.items():
-        intensity = min(1.0, max(w * o["intensity"] for w, o in members))
-        fit = _fit(intensity, config)
-        if fit:
-            evidence = [p for _, o in members if o["intensity"] > 0 for p in o["evidence"]]
-            found.append({"code": code, "fit": fit, "intensity": round(intensity, 4), "evidence": list(dict.fromkeys(evidence)),
-                          "points": config["severidad"][code] * config["ajuste"][fit]["factor"]})
-    return sorted(found, key=lambda t: (-t["points"], -t["intensity"], t["code"]))
+def _blind(readings: list[dict], variables: list[dict]) -> bool:
+    """No variable of high importance has data: the case cannot be ranked by what the owner looks at."""
+    return all(r["nivel"] is None for v, r in zip(variables, readings) if v["importancia"] == "alta")
 
 
-def aggravating(case: dict, found: list) -> list[str]:
-    review, detectors = case["review"], case["detectors"]
-    checks = {"AG-01": review["state"] in CONFIRMED, "AG-02": len(case["flagged_periods"]) >= 2,
-              "AG-03": detectors["in_if_top"] and detectors["in_vae_top"],
-              "AG-04": sum(t["fit"] != "debil" for t in found) >= 2,
-              "AG-05": any(c["id"] == "CR-02" and c["status"] == "met" for c in case["criteria"]),
-              "AG-07": bool(review.get("material_change"))}
-    return [code for code, holds in checks.items() if holds]
-
-
-def mitigating(case: dict, seasonal: set) -> list[str]:
-    detectors = case["detectors"]
-    month = case["representative_period"]
-    checks = {"AT-01": case["review"]["state"] == "previamente_descartado" and not case["review"].get("material_change"),
-              "AT-02": int(month[4:]) in seasonal,
-              "AT-03": any(month in note for note in case["data_quality"]),
-              "AT-04": detectors["in_if_top"] != detectors["in_vae_top"] and len(case["flagged_periods"]) == 1}
-    return [code for code, holds in checks.items() if holds]
-
-
-def _level(points: float, config: dict) -> str:
-    return next((name for name in LEVELS[:3] if points >= config["criticidad"][name]), "baja")
-
-
-def judge(case: dict, opinions: dict, config: dict, seasonal: set) -> dict:
-    """Points and criticality of one case. It abstains when the focus has no data and no other typology fits."""
-    found = typologies(opinions, config)
-    plus, minus = aggravating(case, found), mitigating(case, seasonal)
-    extra = {name: round(top * opinions[name]["intensity"], 4) for name, top in config["puntos_extra"].items()
-             if top and opinions[name]["intensity"] is not None}
-    if "modelo_lenguaje" in opinions:
-        extra["modelo_lenguaje"] = round(config["modelo_lenguaje"]["puntos"] * opinions["modelo_lenguaje"]["intensity"], 4)
-    points = (found[0]["points"] if found else 0.0) + sum(extra.values())
-    points += sum(config["agravantes"].get(c, 0) for c in plus) - sum(config["atenuantes"].get(c, 0) for c in minus)
-    blind = not found and any(opinions[name]["intensity"] is None for name in config["puntos_extra"])
-    level = "abstencion" if blind else _level(max(points, 0.0), config)
-    return {"case_id": case["case_id"], "criticality": level, "points": round(max(points, 0.0), 4), "extra": extra,
-            "typologies": found, "aggravating": plus, "mitigating": minus, "recommended_action": ACTIONS[level],
-            "confirmed": case["review"]["state"] in CONFIRMED,
-            "combined_percentile": case["scores"]["combined"]["percentile"]}
+def level(readings: list[dict], variables: list[dict], total: float, cuts: dict) -> str:
+    """Points choose between "alta" and "media"; without an important variable out of the ordinary they cannot raise a case."""
+    if any(r["siempre_arriba"] for r in readings):
+        return "critica"
+    if _blind(readings, variables):
+        return "abstencion"
+    if not is_priority(readings, variables):
+        return "baja"
+    return "alta" if total >= cuts["alta"] else "media"
 
 
 def order(judged: list[dict]) -> list[dict]:
-    """The queue, with its position from 1; abstentions go last."""
+    """The queue, with its position from 1; cases without data go last."""
     ranked = sorted(judged, key=lambda j: (LEVELS.index(j["criticality"]), -j["points"], not j["confirmed"],
                                            -j["combined_percentile"], j["case_id"]))
     return [{**j, "position": i} for i, j in enumerate(ranked, 1)]

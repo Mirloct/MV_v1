@@ -1,12 +1,12 @@
-"""The mixture of experts orders the top 5% by business priorities, locally and with editable weights.
+"""The agent orders the top 5% by the owner's list of variables, on this machine and with editable weights.
 
 Inputs: synthetic v3 cases whose right order is known by construction.
 Created: 2026-12-22
 """
 from __future__ import annotations
 
-import copy
 import csv
+import hashlib
 import json
 import socket
 import subprocess
@@ -16,35 +16,39 @@ from pathlib import Path
 import pytest
 import yaml
 
-from agentic.experts import consult
+from agentic.indicators import summarize
 from agentic.local_guard import EgressBlocked, LocalOnly
-from agentic.run import PRIORITIES, load_priorities, prioritize
+from agentic.priorities import PRIORITIES, columns_for, load_priorities
+from agentic.run import prioritize
 from src.evaluation.pattern_registry import PatternRegistryError
 
 ROOT = Path(__file__).resolve().parents[1]
 MONTHS = [f"2025{m:02d}" for m in range(1, 13)] + [f"2026{m:02d}" for m in range(1, 11)]  # ends in October, not seasonal
-COLUMNS = {"abonos_mes": "abonos", "haber_mensual": "haber", "cargos_mes": "cargos", "saldo_medio": "saldo",
-           "n_depositantes_lista_negativa": "listas"}
 SEASONAL = {3, 4, 5, 7, 11, 12}
-SHARED = yaml.safe_load((ROOT / "configs/investigation_criteria.yaml").read_text(encoding="utf-8"))
+LISTED = {"nombre": "Listas negativas", "columna": "listas", "importancia": "alta", "siempre_arriba_desde": 1}
+WEALTH = {"nombre": "Desbalance patrimonial", "columna": "abonos", "entre": "haber", "importancia": "alta"}
+DEBT = {"nombre": "Endeudamiento", "columna": "deuda", "importancia": "baja"}
 
 
 def _history(**changes):
-    """Salary 1000, inflow 1000, spends most of it. Each change is ``f(month index) -> value``."""
-    plain = {"abonos": lambda i: 1000.0, "haber": lambda i: 1000.0, "cargos": lambda i: 950.0, "saldo": lambda i: 500.0,
-             "listas": lambda i: 0}
+    """Salary 1000 and inflow 1000, no lists, small debt. Each change is ``f(month index) -> value``."""
+    plain = {"abonos": lambda i: 1000.0, "haber": lambda i: 1000.0, "deuda": lambda i: 500.0, "listas": lambda i: 0}
     return [{"period": m, **{k: f(i) for k, f in {**plain, **changes}.items()}} for i, m in enumerate(MONTHS)]
 
 
-def _case(name, percentile=96.0, state="nuevo", flagged=("202610",), history=None, **changes):
+def _case(name, percentile=96.0, state="nuevo", **changes):
     score = {"raw": 1.0, "percentile": percentile, "p_value": None}
-    return {"case_id": "CASO_" + "".join(filter(str.isalnum, name)), "entity_ref": name, "rank": 1, "flagged_periods": list(flagged),
-            "representative_period": flagged[-1], "scores": {k: score for k in ("iforest", "vae", "combined")},
+    return {"case_id": "CASO_" + "".join(filter(str.isalnum, name)), "entity_ref": name, "rank": 1, "flagged_periods": [MONTHS[-1]],
+            "representative_period": MONTHS[-1], "scores": {k: score for k in ("iforest", "vae", "combined")},
             "detectors": {"in_if_top": True, "in_vae_top": True, "selected_by": "combined"}, "drivers": [],
-            "history": history or _history(**changes), "criteria": [],
+            "history": _history(**changes), "criteria": [],
             "review": {"state": state, "discarded_periods": [], "confirmed_periods": [], "last_review_date": None,
                        "in_grace": False, "material_change": None, "hidden_in_dashboard": False, "label": "Caso nuevo"},
             "data_quality": []}
+
+
+def _plain(count=12):
+    return [_case(f"normal{i}", 95.0 + i / 100) for i in range(count)]
 
 
 def _late(value, start=16, plain=1000.0):
@@ -53,20 +57,20 @@ def _late(value, start=16, plain=1000.0):
 
 @pytest.fixture
 def run(tmp_path):
-    def _go(cases, **settings):
+    def _go(cases, origin="synthetic", variables=(LISTED, WEALTH, DEBT), real=(), **settings):
         document = {"schema_version": "3.0.0", "cases": cases, "criteria_catalog": [],
-                    "run": {"run_id": "r1", "created_at": "2026-12-01T00:00:00+00:00", "data_origin": "synthetic",
+                    "run": {"run_id": "r1", "created_at": "2026-12-01T00:00:00+00:00", "data_origin": origin,
                             "entity_ref_method": "plain", "models": {"combiner": "stacked"}, "config_sha256": None, "code_version": None,
                             "periods": {"panel_start": MONTHS[0], "panel_end": MONTHS[-1], "scored_periods": [MONTHS[-1]]}},
                     "selection": {"percentile": 95, "unit": "entity", "entity_aggregation": "max", "population_entities": 100,
                                   "selected_entities": len(cases), "tie_rule": "include_ties"},
                     "review_memory": {"applied": False, "grace_months": 0, "discarded_action": "flag", "files": []}}
-        config = {**yaml.safe_load(PRIORITIES.read_text(encoding="utf-8")), **settings}
+        config = {**yaml.safe_load(PRIORITIES.read_text(encoding="utf-8")), "modelos_lenguaje": [], **settings}
+        config["variables"] = {"sintetica": list(variables), "real": list(real)}
         (tmp_path / "top5.json").write_text(json.dumps(document), encoding="utf-8")
         (tmp_path / "prioridades.yaml").write_text(yaml.safe_dump(config), encoding="utf-8")
-        (tmp_path / "criteria.yaml").write_text(yaml.safe_dump({**SHARED, "columns": COLUMNS}), encoding="utf-8")
         return prioritize(top5_path=tmp_path / "top5.json", priorities_path=tmp_path / "prioridades.yaml",
-                          criteria_path=tmp_path / "criteria.yaml", out_root=tmp_path / "out", log_path=tmp_path / "log.jsonl")
+                          out_root=tmp_path / "out", log_path=tmp_path / "log.jsonl")
     return _go
 
 
@@ -74,87 +78,93 @@ def _names(result):
     return [item["case_id"][5:] for item in result["queue"]]
 
 
-def _opinion(expert, **changes):
-    return consult(_case("x", **changes), COLUMNS, SEASONAL, [expert])[expert]["intensity"]
+def _rows(result):
+    with open(result["queue_csv"], encoding="utf-8-sig") as stream:
+        return {row["persona"]: row for row in csv.DictReader(stream)}
 
 
-# ---- experts: suspicious stories against innocent look-alikes
+# ---- what the owner asked for
 
-def test_sustained_inflow_over_salary_is_an_imbalance_and_a_single_sale_or_bonus_is_not():
-    assert _opinion("patrimonial", abonos=_late(10000.0)) == 1.0
-    assert _opinion("patrimonial", abonos=lambda i: 30000.0 if i == len(MONTHS) - 1 else 1000.0) == 0.0
-    assert _opinion("patrimonial", abonos=lambda i: 9000.0 if int(MONTHS[i][4:]) in SEASONAL else 1000.0) == 0.0
-
-
-def test_one_misloaded_salary_month_does_not_create_an_imbalance():
-    assert _opinion("patrimonial", haber=lambda i: 10.0 if i == len(MONTHS) - 1 else 1000.0) == 0.0
+def test_dealings_with_listed_people_open_the_queue_whatever_the_score(run):
+    listed = _case("listado", 95.0, listas=lambda i: 1 if i == len(MONTHS) - 6 else 0)
+    result = run([_case("patrimonio", 100.0, abonos=_late(20000.0)), listed, *_plain()], tamano_cola=1)
+    assert _names(result)[:2] == ["listado", "patrimonio"]
+    assert _rows(result)["listado"]["criticidad"] == "critica"
 
 
-def test_promotion_is_not_a_change_but_new_unexplained_money_is():
-    assert _opinion("cambio", abonos=_late(2500.0, 19), haber=_late(2500.0, 19)) == 0.0
-    assert _opinion("cambio", abonos=_late(2500.0, 19)) == 1.0
+def test_every_listed_case_is_for_this_month_even_beyond_the_queue_size(run):
+    cases = [_case(f"listado{i}", listas=_late(2, plain=0)) for i in range(3)]
+    marks = _rows(run([*cases, *_plain()], tamano_cola=1))
+    assert [marks[f"listado{i}"]["marca"] for i in range(3)] == ["investigar este mes"] * 3
+    assert marks["normal0"]["marca"] == "en reserva"
 
 
-def test_balance_growth_is_measured_against_the_salary_received():
-    assert _opinion("acumulacion", saldo=lambda i: 1000.0 * i) == pytest.approx(9 / 12, abs=0.01)
-    assert _opinion("acumulacion", saldo=lambda i: 5000.0) == 0.0
+def test_debt_alone_does_not_take_the_top_but_does_not_hide_an_important_case(run):
+    debt = _late(60000.0, plain=500.0)
+    result = run([_case("deuda", 100.0, deuda=debt), _case("ambos", 95.0, abonos=_late(6000.0), deuda=debt), *_plain()])
+    assert _names(result)[0] == "ambos"
+    rows = _rows(result)
+    assert rows["deuda"]["criticidad"] == "baja" and "importancia baja" in rows["deuda"]["motivo"]
 
 
-def test_missing_salary_or_inflow_is_unknown_not_zero():
-    assert _opinion("patrimonial", haber=lambda i: None) is None
-    assert _opinion("patrimonial", abonos=lambda i: None) is None
+def test_changing_the_importance_in_the_list_changes_the_order(run):
+    cases = [_case("deuda", deuda=_late(60000.0, plain=500.0)), _case("patrimonio", abonos=_late(6000.0)), *_plain()]
+    assert _names(run(cases))[0] == "patrimonio"
+    swapped = (LISTED, {**WEALTH, "importancia": "baja"}, {**DEBT, "importancia": "alta"})
+    assert _names(run(cases, variables=swapped))[0] == "deuda"
+
+    def first(wealth, debt):
+        return _names(run(cases, variables=(LISTED, {**WEALTH, "importancia": wealth}, {**DEBT, "importancia": debt})))[0]
+    assert (first("alta", "media"), first("media", "alta")) == ("patrimonio", "deuda")
 
 
-# ---- queue
+def test_a_variable_that_worries_when_it_falls(run):
+    cases = [_case("cae", saldo=_late(100.0, plain=5000.0)), _case("sube", saldo=_late(90000.0, plain=5000.0))]
+    cases += [_case(f"normal{i}", saldo=lambda i: 5000.0 + i) for i in range(12)]
+    falls = {"nombre": "Saldo", "columna": "saldo", "importancia": "alta", "sentido": "baja"}
+    assert _names(run(cases, variables=[falls]))[0] == "cae"
+    assert _names(run(cases, variables=[{**falls, "sentido": "sube"}]))[0] == "sube"
 
-def test_business_priority_beats_the_most_anomalous_percentile(run):
-    result = run([_case("raro", percentile=100.0), _case("patrimonio", percentile=95.1, abonos=_late(8000.0))])
-    assert _names(result) == ["patrimonio", "raro"]
+
+def test_one_sale_a_bonus_or_a_misloaded_salary_is_not_a_sustained_imbalance(run):
+    last = len(MONTHS) - 1
+    cases = [_case("sostenido", 95.0, abonos=_late(6000.0)), _case("venta", 99.0, abonos=lambda i: 30000.0 if i == last else 1000.0),
+             _case("bono", 99.0, abonos=lambda i: 9000.0 if int(MONTHS[i][4:]) in SEASONAL else 1000.0),
+             _case("haber", 99.0, haber=lambda i: 10.0 if i == last else 1000.0), *_plain()]
+    rows = _rows(run(cases))
+    assert rows["sostenido"]["posicion"] == "1"
+    assert [rows[name]["puntos"] for name in ("venta", "bono", "haber")] == ["0.0"] * 3
+
+
+def test_real_run_uses_only_the_real_list(run):
+    cases = [_case("deuda", deuda=_late(60000.0, plain=500.0)), _case("listado", listas=_late(3, plain=0)), *_plain()]
+    assert _names(run(cases, origin="real", real=[{**DEBT, "importancia": "alta"}]))[0] == "deuda"
+    with pytest.raises(ValueError, match="variables.real is empty"):
+        run(cases, origin="real")
+
+
+def test_missing_data_is_not_zero_and_a_missing_column_is_named(run):
+    result = run([_case("ciego", 100.0, abonos=lambda i: None, listas=lambda i: None), *_plain()])
+    assert _names(result)[-1] == "ciego" and _rows(result)["ciego"]["criticidad"] == "abstencion"
+    absent = {"nombre": "Otra", "columna": "no_existe", "importancia": "alta"}
+    page = Path(run(_plain(), variables=[WEALTH, absent])["page"]).read_text(encoding="utf-8")
+    assert "Columnas de tu lista que no están en la base: no_existe" in page
+    with pytest.raises(ValueError, match="no_existe"):
+        run(_plain(), variables=[absent])
 
 
 def test_ties_follow_confirmed_before_then_percentile(run):
-    settings = {"agravantes": {}}
-    result = run([_case("bajo", 95.5), _case("alto", 99.0), _case("confirmado", 95.1, state="previamente_confirmado")], **settings)
+    result = run([_case("bajo", 95.5), _case("alto", 99.0), _case("confirmado", 95.1, state="previamente_confirmado")])
     assert _names(result) == ["confirmado", "alto", "bajo"]
-
-
-def test_owner_weights_change_the_order(run):
-    cases = [_case("patrimonio", abonos=lambda i: 3500.0), _case("listas", listas=_late(3, plain=0))]
-    config = yaml.safe_load(PRIORITIES.read_text(encoding="utf-8"))
-    lists_off = copy.deepcopy(config["expertos"])
-    lists_off["listas"]["activo"] = False
-    lists_first = {**config["puntos_extra"], "patrimonial": 0}
-    assert _names(run(cases, puntos_extra=lists_first)) == ["listas", "patrimonio"]
-    assert _names(run(cases, expertos=lists_off)) == ["patrimonio", "listas"]
-
-
-def test_case_without_data_for_the_focus_abstains_and_goes_last(run):
-    result = run([_case("ciego", 100.0, abonos=lambda i: None), _case("normal")])
-    assert _names(result) == ["normal", "ciego"]
-    decision = json.loads(Path(result["decisions"]).read_text(encoding="utf-8"))["decisions"][-1]
-    assert decision["criticality"] == "abstencion" and decision["recommended_action"] == "solicitar_informacion"
-    assert any("Desbalance patrimonial" in text for text in decision["missing_information"])
-
-
-def test_queue_size_marks_rows_without_cutting_them(run):
-    result = run([_case(f"p{i}", 95 + i) for i in range(3)], tamano_cola=1)
-    with open(result["queue_csv"], encoding="utf-8-sig") as stream:
-        assert [row["marca"] for row in csv.DictReader(stream)] == ["investigar este mes", "en reserva", "en reserva"]
-
-
-def test_points_shown_on_the_page_add_up_to_the_total(run, tmp_path):
-    result = run([_case("p", state="previamente_confirmado", abonos=lambda i: 10000.0)])
-    page = Path(result["page"]).read_text(encoding="utf-8")
-    assert "3 por FI-01 con ajuste fuerte; 2 por desbalance patrimonial; +1 por confirmado antes" in page
-    with open(result["queue_csv"], encoding="utf-8-sig") as stream:
-        assert float(next(csv.DictReader(stream))["puntos"]) == 6.0
 
 
 @pytest.mark.parametrize("change, message", [
     ({"tamano_cola": 0}, "tamano_cola"),
-    ({"criticidad": {"critica": 1, "alta": 3, "media": 2}}, "highest level"),
-    ({"puntos_extra": {"inventado": 1}}, "unknown experts"),
-    ({"severidad": {"FI-01": 3}}, "severidad has no value"),
+    ({"variables": [{**DEBT, "importancia": "enorme"}]}, "importancia must be one of"),
+    ({"variables": [{**DEBT, "sentdo": "baja"}]}, "unknown fields"),
+    ({"variables": [{"nombre": "Sin columna", "importancia": "alta"}]}, "needs nombre and columna"),
+    ({"criticidad": {"alta": 50}}, "criticidad"),
+    ({"importancia": {"alta": -1, "media": 1, "baja": 0}}, "negative"),
 ])
 def test_mistake_in_the_priorities_stops_with_its_reason_on_the_page(run, tmp_path, change, message):
     with pytest.raises(ValueError, match=message):
@@ -164,51 +174,105 @@ def test_mistake_in_the_priorities_stops_with_its_reason_on_the_page(run, tmp_pa
     assert not (folder / "decisiones.json").exists()
 
 
-def test_shipped_priorities_are_valid():
-    assert load_priorities(PRIORITIES)["expertos"]["patrimonial"]["activo"]
+def test_shipped_file_has_the_synthetic_list_and_waits_for_the_real_one():
+    pinned = [v["columna"] for v in load_priorities()["variables"]["sintetica"] if "siempre_arriba_desde" in v]
+    assert pinned == ["depositantes_lista"]
+    assert {"depositantes_lista", "income", "deuda_total"} <= columns_for(PRIORITIES, "synthetic")
 
 
-# ---- optional language model
+# ---- language models
 
 class _Stub:
-    """Finds urgent whoever has the highest ratio in the last row; keeps what it was shown."""
+    """Finds urgent whoever has no debt data, which the other experts ignore; keeps what it was shown."""
     seen: list = []
 
     def __init__(self, path):
-        assert path == "modelo.gguf"
+        if path.name == "falta.gguf":
+            raise ValueError(f"the file {path.name} does not exist")
 
     def intensity(self, instructions, table):
-        self.seen.append(table)
-        return float(table.splitlines()[-1].split(" | ")[1]) / 100, 1.0
+        self.seen.append(instructions + table)
+        return float("sin dato" in table.splitlines()[-1]), 1.0
 
 
-def test_language_model_adds_points_by_relative_urgency_and_never_sees_the_person(run, monkeypatch):
+def test_language_model_votes_with_its_weight_and_never_sees_the_person(run, monkeypatch):
     monkeypatch.setattr("agentic.llm_expert.LocalModel", _Stub)
-    cases = [_case("PERSONA1", 99.0, abonos=lambda i: 1000.0), _case("PERSONA2", 95.5, abonos=lambda i: 1010.0 if i < 21 else 1300.0)]
-    setting = {"activo": True, "archivo": "modelo.gguf", "puntos": 1.0}
-    assert _names(run(cases, puntos_extra={"patrimonial": 0})) == ["PERSONA1", "PERSONA2"]
-    result = run(cases, puntos_extra={"patrimonial": 0}, modelo_lenguaje=setting)
-    assert _names(result) == ["PERSONA2", "PERSONA1"]
-    assert _Stub.seen and not any("PERSONA" in table for table in _Stub.seen)
-    assert json.loads(Path(result["decisions"]).read_text(encoding="utf-8"))["model"].endswith("modelo.gguf")
+    cases = [_case("PERSONA1", 99.0), _case("PERSONA2", 95.5, deuda=lambda i: None)]
+    model = {"nombre": "uno", "archivo": "uno.gguf", "peso": 0}
+    silent = run(cases, modelos_lenguaje=[model])
+    assert _names(silent) == ["PERSONA1", "PERSONA2"] and _rows(silent)["PERSONA2"]["uno"] == "0.5"
+    assert _names(run(cases, modelos_lenguaje=[{**model, "peso": 1}])) == ["PERSONA2", "PERSONA1"]
+    assert "Endeudamiento (importancia baja)" in _Stub.seen[0] and not any("PERSONA" in text for text in _Stub.seen)
 
 
-def test_active_language_model_without_its_file_stops_with_the_path(run):
-    with pytest.raises(ValueError, match="no_existe.gguf"):
-        run([_case("p")], modelo_lenguaje={"activo": True, "archivo": "no_existe.gguf", "puntos": 1.0})
+def test_a_model_alone_cannot_raise_a_case_in_which_no_important_variable_moved(run, monkeypatch):
+    monkeypatch.setattr("agentic.llm_expert.LocalModel", _Stub)
+    cases = [_case("ruido", 99.9, deuda=lambda i: None), _case("abonos", 95.1, abonos=lambda i: 4000.0 if i >= 20 else 1000.0)]
+    result = run(cases, modelos_lenguaje=[{"nombre": "uno", "archivo": "uno.gguf", "peso": 9}])
+    assert _names(result) == ["abonos", "ruido"]
+    assert float(_rows(result)["ruido"]["puntos"]) > 2 and _rows(result)["ruido"]["criticidad"] == "baja"
 
 
-# ---- evidence
+def test_language_model_reads_the_unusual_months_in_words():
+    from agentic.llm_expert import case_tables
 
-def test_pruning_drops_an_expert_that_hurts_and_keeps_the_one_that_orders_the_queue():
-    from agentic.evaluacion.evaluate import CONFIG, everything_on, prune
+    variables = [{**WEALTH, "nombre": "Abonos entre haber"}, DEBT, {**DEBT, "nombre": "Saldo", "columna": "saldo"}]
+    table = case_tables([_case("a", abonos=lambda i: 9000.0 if i >= 20 else 1000.0), _case("b")], variables)["CASO_a"]
+    assert table.splitlines() == [
+        "- Abonos entre haber (importancia alta): FUERA DE LO NORMAL 2 de 5 meses (sep 9, oct 9); antes 1",
+        "- Endeudamiento (importancia baja): normal", "- Saldo (importancia baja): sin dato"]
 
-    bank = [{**_case(f"imp{i}", 95.5, abonos=_late(3000.0 + 400 * i)), "relevance": 3} for i in range(3)]
-    bank += [{**_case(f"raro{i}", 99.9, flagged=("202608", "202610")), "relevance": 0} for i in range(30)]
-    reduced, rounds = prune([bank], everything_on(yaml.safe_load(CONFIG.read_text(encoding="utf-8"))))
-    assert rounds[-1]["removed"] is None and reduced["expertos"]["listas"]["activo"]
-    assert reduced["puntos_extra"]["atipicidad"] == 0
-    assert reduced["expertos"]["patrimonial"]["activo"] or reduced["expertos"]["cambio"]["activo"]
+
+def test_a_model_that_is_not_installed_is_reported_and_the_rest_still_order(run, monkeypatch):
+    monkeypatch.setattr("agentic.llm_expert.LocalModel", _Stub)
+    models = [{"nombre": "falta", "archivo": "falta.gguf", "peso": 1}, {"nombre": "uno", "archivo": "uno.gguf", "peso": 1}]
+    result = run([_case("a"), _case("b", deuda=lambda i: None)], modelos_lenguaje=models)
+    assert _names(result) == ["b", "a"] and "falta.gguf" in result["missing_models"][0]
+    assert "falta.gguf" in Path(result["page"]).read_text(encoding="utf-8")
+
+
+# ---- how each expert behaves
+
+def _judged(key, opinions, strong=None, state="nuevo", percentile=96.0):
+    readings = [{"nivel": float(name == strong), "cambio": 0.0, "siempre_arriba": False} for name in ("alta", "baja")]
+    return {"case_id": key, "opinions": opinions, "readings": readings, "review_state": state, "detectors": {"combined": percentile}}
+
+
+def test_indicators_tell_who_repeats_who_adds_and_who_agrees_with_past_reviews():
+    variables = [{"importancia": "alta"}, {"importancia": "baja"}]
+    queue = [_judged("a", {"x": 0.9, "copia": 0.9, "otro": 0.1}, "alta", "previamente_confirmado"),
+             _judged("b", {"x": 0.8, "copia": 0.8, "otro": 0.2}, "alta"),
+             _judged("c", {"x": 0.1, "copia": 0.1, "otro": 0.9}, "baja", "previamente_descartado"),
+             *[_judged(f"z{i}", {"x": 0.0, "copia": 0.0, "otro": 0.3 * (i == 0)}, percentile=99.0) for i in range(3)]]
+    data = summarize(queue, variables, {"x": 1.0, "copia": 1.0, "otro": 1.0}, 20, {"x": 1.5})
+    rows = {row["expert"]: row for row in data["experts"]}
+    assert data["top_size"] == 2 and data["repeated_pairs"] == [["copia", "x"]]
+    assert (rows["x"]["priority_in_top"], rows["x"]["only_this_expert"], rows["x"]["auc_reviewed"]) == (2, 0, 1.0)
+    assert (rows["otro"]["only_low_in_top"], rows["otro"]["only_this_expert"], rows["otro"]["auc_reviewed"]) == (1, 2, 0.0)
+    assert rows["x"]["seconds_per_case"] == 1.5 and rows["combined"]["changes_the_queue"] is None
+
+
+def test_selection_rejects_an_expert_that_repeats_and_keeps_one_that_adds():
+    from agentic.evaluacion.evaluate import select
+
+    def bank(seed):
+        importance = [3, 3, 3, 0, 0, 0, 0, 0]
+        half, rest = [1, 1, 0, 0.5, 0.5, 0, 0, 0], [0, 0, 1, 0.4, 0, 0.4, 0, 0]
+        return {"seed": seed, "importance": importance, "pinned": [False] * 8,
+                "views": {"a": half, "copia_de_a": half, "distinto": rest, "score IF + VAE": [96.0] * 8}}
+
+    steps = select([bank(i) for i in range(4)], ["a", "copia_de_a", "distinto"], ("a",))
+    assert [step["entra"] for step in steps] == ["a", "distinto"] and steps[1]["aporte"] > 0
+
+
+def test_report_chapter_shows_the_indicators_in_both_formats_and_says_when_the_agent_failed(run):
+    from src.reporting.agent_section import agent_html, agent_markdown
+
+    result = run([_case("patrimonio", abonos=_late(6000.0)), *_plain()])
+    context = {"agent_indicators": {"status": "executed", **json.loads(Path(result["indicators"]).read_text(encoding="utf-8"))}}
+    for text in (agent_markdown(context), agent_html(context)):
+        assert "Isolation Forest (score)" in text and "Cambio frente a su historia" in text and "1 de 4" in text
+    assert "orden estadístico" in agent_html({"agent_indicators": {"status": "failed"}}) and agent_html({}) == ""
 
 
 # ---- audit, page and network
@@ -256,3 +320,27 @@ def test_guard_blocks_addresses_names_and_child_processes_but_allows_loopback():
 def test_analyst_dashboard_template_loads_no_external_resource():
     text = (ROOT / "src/reporting/analyst_dashboard.py").read_text(encoding="utf-8")
     assert "fonts.googleapis.com" not in text.split('"""', 2)[2]
+
+
+def test_installer_joins_the_parts_and_rejects_a_file_that_is_not_the_evaluated_one(tmp_path):
+    from agentic.instalar import fetch
+
+    source, target = tmp_path / "release", tmp_path / "modelos"
+    source.mkdir(), target.mkdir()
+    (source / "m.parte0").write_bytes(b"primera ")
+    (source / "m.parte1").write_bytes(b"segunda")
+    item = {"archivo": "m.gguf", "partes": ["m.parte0", "m.parte1"],
+            "sha256": hashlib.sha256(b"primera segunda").hexdigest()}
+    assert fetch(source.as_uri(), item, target).read_bytes() == b"primera segunda"
+
+    (target / "m.gguf").unlink()
+    (source / "m.parte1").write_bytes(b"cortada")
+    with pytest.raises(SystemExit):
+        fetch(source.as_uri(), item, target)
+    assert list(target.iterdir()) == []
+
+
+def test_every_model_that_votes_can_be_installed_from_the_repository():
+    catalogue = json.loads((ROOT / "agentic" / "config" / "descargas.json").read_text(encoding="utf-8"))
+    settings = yaml.safe_load((ROOT / "agentic" / "config" / "prioridades.yaml").read_text(encoding="utf-8"))
+    assert {m["archivo"] for m in settings["modelos_lenguaje"]} <= {m["archivo"] for m in catalogue["modelos"]}

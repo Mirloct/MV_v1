@@ -50,3 +50,7 @@ agentic/salidas/*
 # Past alerts hold real person IDs: only the README is tracked.
 alertas_pasadas/*
 !alertas_pasadas/README.md
+
+# Language model weights stay on each machine.
+agentic/modelos/*
+!agentic/modelos/README.md

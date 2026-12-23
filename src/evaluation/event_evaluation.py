@@ -138,8 +138,9 @@ def calibration_summary(prob: np.ndarray, y: np.ndarray, min_positives: int = 20
     ``min_positives`` they are ``None`` (a calibrator on a handful of events only
     overfits).
     """
-    from sklearn.linear_model import LogisticRegression
     from sklearn.metrics import brier_score_loss, log_loss
+
+    from src.utils.sklearn_compat import logistic_regression
 
     p = np.clip(np.asarray(prob, dtype=float), 1e-6, 1 - 1e-6)
     yy = np.asarray(y, dtype=float)
@@ -150,7 +151,7 @@ def calibration_summary(prob: np.ndarray, y: np.ndarray, min_positives: int = 20
     }
     if yy.sum() >= min_positives and (yy == 0).sum() >= min_positives:
         logit = np.log(p / (1 - p)).reshape(-1, 1)
-        fit = LogisticRegression(C=1e6, max_iter=1000).fit(logit, yy)
+        fit = logistic_regression(1e6, max_iter=1000).fit(logit, yy)
         out["calibration_intercept"] = float(fit.intercept_[0])
         out["calibration_slope"] = float(fit.coef_[0][0])
     return out

@@ -49,6 +49,7 @@ from typing import Iterable, Optional, Sequence
 from src.utils import paths
 from src.reporting.percentile_cards import percentile_cards_html, percentile_cards_markdown
 from src.utils.logging_config import log_phase, setup_logging
+from src.reporting.agent_section import agent_html, agent_markdown
 from src.reporting.event_supervision_section import (
     event_supervision_html,
     event_supervision_markdown,
@@ -716,6 +717,7 @@ def _build_markdown(context: dict, out_dir: str) -> str:
     parts.append(_interpretation_section_md(context))
     parts.append(_sensitivity_section_md(context, out_dir))
     parts.append(_iforest_splits_section_md(context))
+    parts.append(agent_markdown(context))
     parts.append(event_supervision_markdown(context, out_dir))
 
     # -- figures gallery ----------------------------------------------------- #
@@ -2070,6 +2072,7 @@ def _build_html(context: dict, log, out_dir: str = paths.REPORTS_DIR) -> str:
     parts.append(_diagnostic_suite_section_html(context))
     parts.append(_interpretation_section_html(context))
     parts.append(_sensitivity_section_html(context, out_dir))
+    parts.append(agent_html(context))
     parts.append(event_supervision_html(context, out_dir))
 
     # -- models ---------------------------------------------------------------- #

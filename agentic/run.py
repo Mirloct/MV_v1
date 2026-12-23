@@ -1,7 +1,7 @@
 """Prioritize the top 5% with the mixture of experts, on this machine only.
 
 Inputs: top5_investigation.json (contract v3), agentic/config/prioridades.yaml and
-configs/investigation_criteria.yaml (concept-to-column map).
+configs/investigation_criteria.yaml (months with a legal bonus).
 Created: 2026-12-22
 
 Writes decisiones.json, cola_priorizada.csv and decisiones.html to a new attempt folder and adds one line
@@ -25,21 +25,21 @@ import numpy as np
 import yaml
 
 from agentic import audit
-from agentic.experts import EXPERTS, consult
-from agentic.gate import FITS, LEVELS, judge, order
+from agentic.experts import STRONG, measure, opinion, strength
+from agentic.gate import ACTIONS, CONFIRMED, LEVELS, level, order, points
+from agentic.indicators import summarize
 from agentic.local_guard import LocalOnly
+from agentic.priorities import PRIORITIES, ROOT, load_priorities, missing_columns, variables_for
 from agentic.trace_view import LABELS, render
 from src.evaluation.triage_results import read_strict_json
 from src.utils.atomic_io import atomic_replace
 
-ROOT = Path(__file__).resolve().parents[1]
-PRIORITIES = ROOT / "agentic" / "config" / "prioridades.yaml"
 CRITERIA = ROOT / "configs" / "investigation_criteria.yaml"
 OUT = ROOT / "artifacts" / "reports" / "agent_decisions"
 LOG = ROOT / "artifacts" / "agent_audit.jsonl"
-STAGES = ("Verificar el top 5%", "Consultar a los expertos", "Ordenar la cola", "Validar y guardar", "Registrar la corrida")
-QUEUE_COLUMNS = ("posicion", "marca", "case_id", "persona", "criticidad", "puntos", "accion", "tipologias", "agravantes",
-                 "atenuantes", "revision_previa", "motivo")
+STAGES = ("Verificar el top 5%", "Leer tus variables y consultar a los expertos", "Ordenar la cola", "Validar y guardar", "Registrar la corrida")
+QUEUE_COLUMNS = ("posicion", "marca", "case_id", "persona", "criticidad", "puntos", "accion", "revision_previa",
+                 "motivo")
 
 
 def _write(path: Path, text: str) -> None:
@@ -57,88 +57,93 @@ def _attempt_dir(out_root: Path, run_id: str) -> Path:
     return target
 
 
-def _check_experts(config: dict) -> None:
-    named = set(config["expertos"]) | set(config["puntos_extra"])
-    if named - set(EXPERTS):
-        raise ValueError(f"unknown experts {sorted(named - set(EXPERTS))}; available: {sorted(EXPERTS)}")
-    missing = {s["tipologia"] for s in config["expertos"].values()} - set(config["severidad"])
-    if missing:
-        raise ValueError(f"severidad has no value for {sorted(missing)}")
+def _amount(value: float) -> str:
+    return f"{value:,.0f}" if abs(value) >= 100 or value == int(value) else f"{value:.1f}" if abs(value) >= 1 else f"{value:.2g}"
 
 
-def _check_numbers(config: dict) -> None:
-    cuts = [config["criticidad"][name] for name in LEVELS[:3]]
-    fits = [config["ajuste"][name]["desde"] for name in FITS]
-    if cuts != sorted(cuts, reverse=True) or fits != sorted(fits, reverse=True):
-        raise ValueError("criticidad and ajuste cuts must go from the highest level to the lowest")
-    weights = [s["peso"] for s in config["expertos"].values()] + list(config["puntos_extra"].values()) + [config["modelo_lenguaje"]["puntos"]]
-    if type(config["tamano_cola"]) is not int or config["tamano_cola"] < 1 or min(weights) < 0:
-        raise ValueError("tamano_cola must be a whole number from 1, and no weight may be negative")
+def _fact(variable: dict, reading: dict) -> str:
+    if reading["siempre_arriba"]:
+        return f"{variable['nombre']}: siempre arriba"
+    before = "" if reading["antes"] is None else f", antes {_amount(reading['antes'])}"
+    return f"{variable['nombre']}: {_amount(reading['ahora'])}{before}"
 
 
-def load_priorities(path: str | Path) -> dict:
-    """The owner's priorities; a mistake stops the agent with the reason instead of changing the order silently."""
-    config = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
-    try:
-        _check_experts(config)
-        _check_numbers(config)
-    except (KeyError, TypeError) as error:
-        raise ValueError(f"{Path(path).name}: missing or malformed setting ({error})") from error
-    return config
+def _narrative(readings: list[dict], variables: list[dict], level: str) -> str:
+    """The owner's variables that moved, most important first, in one line."""
+    if level == "abstencion":
+        return "Faltan datos en tus variables de importancia alta; no se interpreta como cero."
+    moved = [(v, r) for v, r in zip(variables, readings) if r["siempre_arriba"] or strength(r) >= STRONG]
+    strong = [_fact(v, r) for v, r in moved if v["importancia"] != "baja" or r["siempre_arriba"]]
+    low = [_fact(v, r) for v, r in moved if v["importancia"] == "baja" and not r["siempre_arriba"]]
+    if strong:
+        return ("; ".join(strong) + ".")[:850]
+    if low:
+        return ("Solo se mueven variables de importancia baja. " + "; ".join(low) + ".")[:850]
+    return "Atípico para el modelo, pero ninguna de tus variables se sale de lo normal."
 
 
-def _narrative(judged: dict, opinions: dict, config: dict) -> str:
-    """Facts of the experts that support the case, strongest first, in one line."""
-    active = [n for n, s in config["expertos"].items() if s["activo"] and (opinions[n]["intensity"] or 0) >= config["ajuste"]["debil"]["desde"]]
-    facts = [f"{LABELS[n]}: {opinions[n]['detail']}" for n in sorted(active, key=lambda n: -opinions[n]["intensity"])]
-    if judged["criticality"] == "abstencion":
-        return "Faltan abonos o haber en la ventana; no se interpreta como cero."
-    return "; ".join(facts)[:850] + "." if facts else "Atípico para el modelo, sin señal de negocio."
+def _decision(case_id: str, level: str, narrative: str, unknown: list) -> dict:
+    return {"case_id": case_id, "typologies": [], "aggravating": [], "mitigating": [], "criticality": level,
+            "recommended_action": ACTIONS[level], "missing_information": unknown, "narrative": narrative}
 
 
-def _decision(judged: dict, narrative: str, unknown: list) -> dict:
-    kinds = [{"code": t["code"], "fit": t["fit"], "evidence": t["evidence"], "counter_evidence": []} for t in judged["typologies"][:3]]
-    return {"case_id": judged["case_id"], "typologies": kinds, "aggravating": judged["aggravating"],
-            "mitigating": judged["mitigating"], "criticality": judged["criticality"],
-            "recommended_action": judged["recommended_action"], "missing_information": unknown, "narrative": narrative}
+def _ask_models(cases: list[dict], variables: list[dict], config: dict) -> tuple[dict, dict, list]:
+    """Urgency per case from each language model on this machine; one that cannot load is reported, not fatal."""
+    if not config["modelos_lenguaje"] or not cases:
+        return {}, {}, []
+    from agentic.llm_expert import PROMPT, LocalModel, case_tables, instructions, urgency
+
+    tables, text = case_tables(cases, variables), instructions(PROMPT.read_text(encoding="utf-8"), variables)
+    answers, seconds, absent = {}, {}, []
+    for setting in config["modelos_lenguaje"]:
+        try:
+            model = LocalModel(ROOT / "agentic" / "modelos" / setting["archivo"])
+        except (ValueError, ImportError) as error:
+            absent.append(f"{setting['nombre']}: {error}")
+            continue
+        answers[setting["nombre"]], seconds[setting["nombre"]] = urgency(tables, model, text)
+        del model
+    return answers, seconds, absent
 
 
-def _language_opinions(document: dict, config: dict, criteria: dict) -> dict:
-    setting = config["modelo_lenguaje"]
-    if not setting["activo"]:
-        return {}
-    from agentic.llm_expert import PROMPT, LocalModel, opinions
-
-    return opinions(document, criteria["columns"], LocalModel(setting["archivo"]), PROMPT.read_text(encoding="utf-8"))
-
-
-def decide(document: dict, config: dict, criteria: dict) -> list[dict]:
-    """Every case in queue order with its opinions, points and contract-valid decision."""
-    seasonal, by_id = set(criteria.get("seasonal_months", [])), {c["case_id"]: c for c in document["cases"]}
-    opinions = {key: consult(case, criteria["columns"], seasonal, EXPERTS) for key, case in by_id.items()}
-    for key, opinion in _language_opinions(document, config, criteria).items():
-        opinions[key]["modelo_lenguaje"] = opinion
-    queue = order([judge(case, opinions[key], config, seasonal) for key, case in by_id.items()])
-    active = [name for name, setting in config["expertos"].items() if setting["activo"]]
-    out = []
-    for judged in queue:
-        case, opinion = by_id[judged["case_id"]], opinions[judged["case_id"]]
-        unknown = [f"{LABELS[n]}: {opinion[n]['detail']}" for n in active if opinion[n]["intensity"] is None]
-        mark = "investigar este mes" if judged["position"] <= config["tamano_cola"] else "en reserva"
-        out.append({**judged, "mark": mark, "entity_ref": case["entity_ref"], "review": case["review"]["label"],
-                    "opinions": opinion, "decision": _decision(judged, _narrative(judged, opinion, config), unknown)})
-    return out
+def _judge(case: dict, readings: list, variables: list, weights: dict, config: dict, answers: dict) -> dict:
+    opinions = {name: opinion(readings, variables, config["importancia"], name) for name in config["expertos"]}
+    opinions.update({name: values[case["case_id"]] for name, values in answers.items()})
+    total = points(opinions, weights)
+    grade = level(readings, variables, total, config["criticidad"])
+    unknown = [f"{v['nombre']}: sin dato" for v, r in zip(variables, readings) if r["nivel"] is None]
+    return {"case_id": case["case_id"], "entity_ref": case["entity_ref"], "criticality": grade, "points": total, "opinions": opinions,
+            "readings": readings, "confirmed": case["review"]["state"] in CONFIRMED, "review_state": case["review"]["state"],
+            "review": case["review"]["label"], "detectors": {k: s["percentile"] for k, s in case["scores"].items() if s},
+            "combined_percentile": case["scores"]["combined"]["percentile"],
+            "decision": _decision(case["case_id"], grade, _narrative(readings, variables, grade), unknown)}
 
 
-def _queue_csv(queue: list[dict]) -> str:
+def _mark(item: dict, size: int) -> str:
+    return "investigar este mes" if item["position"] <= size or item["criticality"] == "critica" else "en reserva"
+
+
+def decide(document: dict, config: dict, seasonal: set) -> dict:
+    """The ordered queue with every opinion, and how each expert behaved."""
+    cases, variables = document["cases"], variables_for(config, document["run"]["data_origin"])
+    absent_columns = missing_columns(cases, variables)
+    readings = measure(cases, variables, seasonal)
+    answers, seconds, absent_models = _ask_models(cases, variables, config)
+    weights = {**config["expertos"], **{m["nombre"]: m["peso"] for m in config["modelos_lenguaje"] if m["nombre"] in answers}}
+    queue = order([_judge(case, readings[case["case_id"]], variables, weights, config, answers) for case in cases])
+    queue = [{**item, "mark": _mark(item, config["tamano_cola"])} for item in queue]
+    return {"queue": queue, "variables": variables, "weights": weights, "missing_columns": absent_columns, "missing_models": absent_models,
+            "indicators": summarize(queue, variables, weights, config["tamano_cola"], seconds)}
+
+
+def _queue_csv(queue: list[dict], names: list[str]) -> str:
     stream = io.StringIO()
     writer = csv.writer(stream)
-    writer.writerow(QUEUE_COLUMNS)
+    writer.writerow([*QUEUE_COLUMNS, *names])
     for item in queue:
-        kinds = ", ".join(f"{t['code']} {t['fit']}" for t in item["typologies"])
-        writer.writerow([item["position"], item["mark"], item["case_id"], item["entity_ref"], item["criticality"],
-                         item["points"], item["recommended_action"], kinds, ", ".join(item["aggravating"]),
-                         ", ".join(item["mitigating"]), item["review"], item["decision"]["narrative"]])
+        opinions = ["" if item["opinions"][n] is None else round(item["opinions"][n], 3) for n in names]
+        writer.writerow([item["position"], item["mark"], item["case_id"], item["entity_ref"], item["criticality"], item["points"],
+                         item["decision"]["recommended_action"], item["review"], item["decision"]["narrative"], *opinions])
     return "\ufeff" + stream.getvalue()
 
 
@@ -174,36 +179,33 @@ def _verified(top5: Path) -> dict:
     return document
 
 
-def _prompt_version(config: dict) -> str:
-    if not config["modelo_lenguaje"]["activo"]:
-        return "sin modelo de lenguaje"
-    return f"experto_llm {audit.file_digest(ROOT / 'agentic/prompts/experto_llm.md')[:12]}"
-
-
-def _store(folder: Path, document: dict, queue: list, config: dict) -> dict:
-    response = {"run_id": document["run"]["run_id"], "batch_id": folder.name, "prompt_version": _prompt_version(config),
-                "patterns_version": "patrones-0.1.0", "model": " + ".join([f"mezcla de expertos {config['version']}"]
-                                     + [Path(config["modelo_lenguaje"]["archivo"]).name] * config["modelo_lenguaje"]["activo"]),
-                "decisions": [item["decision"] for item in queue]}
+def _store(folder: Path, document: dict, result: dict, config: dict) -> dict:
+    models = [name for name in result["weights"] if name not in config["expertos"]]
+    prompt = f"experto_llm {audit.file_digest(ROOT / 'agentic/prompts/experto_llm.md')[:12]}" if models else "sin modelo de lenguaje"
+    response = {"run_id": document["run"]["run_id"], "batch_id": folder.name, "prompt_version": prompt,
+                "patterns_version": f"prioridades {config['version']}", "model": " + ".join(result["weights"]),
+                "decisions": [item["decision"] for item in result["queue"]]}
     jsonschema.validate(response, read_strict_json(ROOT / "schemas" / "agent_decision.schema.json"))
-    _write(folder / "decisiones.json", json.dumps(response, ensure_ascii=False, allow_nan=False, indent=1))
-    _write(folder / "cola_priorizada.csv", _queue_csv(queue))
-    return {name: audit.file_digest(folder / name) for name in ("decisiones.json", "cola_priorizada.csv")}
+    texts = {"decisiones.json": response, "indicadores.json": {**result["indicators"], "missing_models": result["missing_models"]}}
+    for name, content in texts.items():
+        _write(folder / name, json.dumps(content, ensure_ascii=False, allow_nan=False, indent=1))
+    _write(folder / "cola_priorizada.csv", _queue_csv(result["queue"], list(result["weights"])))
+    return {name: audit.file_digest(folder / name) for name in (*texts, "cola_priorizada.csv")}
 
 
-def _work(paths: dict, trace: dict, progress: _Progress, guard: LocalOnly) -> list[dict]:
+def _work(paths: dict, trace: dict, progress: _Progress, guard: LocalOnly) -> dict:
     document = _verified(paths["top5"])
     config = load_priorities(paths["priorities"])
-    criteria = yaml.safe_load(paths["criteria"].read_text(encoding="utf-8"))
+    seasonal = set(yaml.safe_load(paths["criteria"].read_text(encoding="utf-8")).get("seasonal_months", []))
     trace.update(run_id=document["run"]["run_id"], origin=document["run"]["data_origin"], config=config,
                  already_alerted=document["selection"].get("already_alerted_entities", 0))
     progress.done(0, f"{len(document['cases'])} casos")
-    queue = decide(document, config, criteria)
-    progress.done(1, f"{sum(s['activo'] for s in config['expertos'].values())} expertos activos")
-    trace["queue"] = queue
-    counts = {level: sum(item["criticality"] == level for item in queue) for level in LEVELS}
-    progress.done(2, f"{counts['critica']} críticos, {counts['alta']} altos")
-    digests = _store(paths["folder"], document, queue, config)
+    result = decide(document, config, seasonal)
+    trace.update(result)
+    progress.done(1, f"{len(result['variables'])} variables, {len(result['weights'])} expertos")
+    counts = {name: sum(item["criticality"] == name for item in result["queue"]) for name in LEVELS}
+    progress.done(2, f"{counts['critica']} siempre arriba, {counts['alta']} de criticidad alta")
+    digests = _store(paths["folder"], document, result, config)
     progress.done(3, "Contrato válido")
     guard.assert_clean()
     trace["network"] = guard.summary()
@@ -214,7 +216,7 @@ def _work(paths: dict, trace: dict, progress: _Progress, guard: LocalOnly) -> li
         "versions": {"python": platform.python_version(), "numpy": np.__version__}})
     trace["status"] = "done"
     progress.done(4, f"Registro n.º {trace['record']['seq']}")
-    return queue
+    return result
 
 
 def prioritize(*, top5_path: str, priorities_path: str | Path = PRIORITIES, criteria_path: str | Path = CRITERIA,
@@ -229,13 +231,15 @@ def prioritize(*, top5_path: str, priorities_path: str | Path = PRIORITIES, crit
              "log": Path(log_path)}
     with LocalOnly() as guard:
         try:
-            queue = _work(paths, trace, progress, guard)
+            result = _work(paths, trace, progress, guard)
         except Exception as error:
             progress.fail(error)
             raise
+    queue = result["queue"]
     return {"decisions": str(folder / "decisiones.json"), "queue_csv": str(folder / "cola_priorizada.csv"),
-            "page": str(folder / "decisiones.html"), "cases": len(queue),
-            "this_month": min(len(queue), trace["config"]["tamano_cola"]), "audit_seq": trace["record"]["seq"],
+            "page": str(folder / "decisiones.html"), "indicators": str(folder / "indicadores.json"), "cases": len(queue),
+            "this_month": sum(i["mark"] == "investigar este mes" for i in queue), "audit_seq": trace["record"]["seq"],
+            "missing_models": result["missing_models"],
             "queue": [{"case_id": i["case_id"], "note": {"criticality": i["criticality"], "why": i["decision"]["narrative"],
                                                           "label": f"{LABELS[i['criticality']]}, {i['mark']}"}} for i in queue]}
 

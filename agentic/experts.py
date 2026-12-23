@@ -1,21 +1,21 @@
-"""Experts of the mixture: each reads one case and returns an intensity from 0 to 1 with its evidence.
+"""Experts that read the owner's variables. They know nothing about the business: the list says what matters.
 
-Inputs: a case of top5_investigation.json (contract v3) and the concept-to-column map of
-configs/investigation_criteria.yaml.
+Inputs: the cases of top5_investigation.json (contract v3) and one list of agentic/config/prioridades.yaml.
 Created: 2026-12-22
 
-``None`` means the expert has no data: it is left out of the mixture, never read as zero.
+For each listed variable every case gets how rare its recent level is among the months of the whole queue
+(``nivel``) and how far it moved from the person's own past (``cambio``), both from 0 to 1.
+``None`` means there is no data: it is never read as zero.
 """
 from __future__ import annotations
 
+import bisect
 import math
 import statistics
 
-LABELS = {"patrimonial": "Desbalance patrimonial", "acumulacion": "Acumulación de saldo",
-          "listas": "Listas negativas", "paso": "Cuenta de paso", "cambio": "Cambio frente a su historia",
-          "atipicidad": "Atipicidad IF + VAE", "modelo_lenguaje": "Modelo de lenguaje"}
 RECENT = 3        # months that describe the present
-LONG = 12         # months over which a balance is compared with the salary received
+LONG = 12         # months used for the usual denominator and for "siempre_arriba_desde"
+STRONG = 0.5       # reading from which a variable counts as clearly out of the ordinary
 
 
 def _clip(value: float) -> float:
@@ -23,124 +23,83 @@ def _clip(value: float) -> float:
 
 
 def _number(value):
-    return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else None
+    return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) else None
 
 
-class CaseView:
-    """Months of one case up to its representative month, addressed by business concept."""
-
-    def __init__(self, case: dict, columns: dict, seasonal: set):
-        self.case, self.columns, self.seasonal = case, columns, seasonal
-        self.rows = [(i, row) for i, row in enumerate(case["history"]) if row["period"] <= case["representative_period"]]
-
-    def series(self, concept: str, rows=None) -> list[tuple[int, float]]:
-        """``(history index, value)`` of the months that have the value."""
-        column = self.columns.get(concept)
-        found = [(i, _number(row.get(column))) for i, row in (self.rows if rows is None else rows)]
-        return [(i, value) for i, value in found if value is not None]
-
-    def regular_months(self) -> list:
-        """Latest months without a legal bonus; when all are seasonal, the latest months as they are."""
-        plain = [(i, row) for i, row in self.rows if int(row["period"][4:]) not in self.seasonal]
-        return (plain or self.rows)[-RECENT:]
-
-    def pointer(self, index: int, concept: str) -> str:
-        return f"/history/{index}/{self.columns[concept]}"
+def _months(case: dict) -> list[tuple[int, dict]]:
+    return [(i, row) for i, row in enumerate(case["history"]) if row["period"] <= case["representative_period"]]
 
 
-def _signal(intensity, detail: str, evidence: list) -> dict:
-    return {"intensity": None if intensity is None else round(_clip(intensity), 4), "detail": detail, "evidence": evidence}
+def series(case: dict, variable: dict) -> list[tuple[int, str, float]]:
+    """``(history index, month, value)``. A denominator is its yearly median, so one mis-loaded month does not distort it."""
+    rows = _months(case)
+    found = [(i, row["period"], _number(row.get(variable["columna"]))) for i, row in rows]
+    found = [(i, month, value) for i, month, value in found if value is not None]
+    if not variable.get("entre"):
+        return found
+    below = [v for v in (_number(row.get(variable["entre"])) for _, row in rows[-LONG:]) if v is not None]
+    usual = statistics.median(below) if below else 0.0
+    return [(i, month, value / usual) for i, month, value in found] if usual > 0 else []
 
 
-_UNKNOWN = _signal(None, "sin dato en la ventana", [])
+def _present(values: list, seasonal: set) -> list:
+    """Latest months without a legal bonus; when there are fewer than two, the latest months as they are."""
+    last = values[-2 * RECENT:]
+    plain = [v for v in last if int(v[1][4:]) not in seasonal][-RECENT:]
+    return plain if len(plain) >= 2 else values[-RECENT:]
 
 
-def _salary(view: CaseView) -> float | None:
-    """Median salary of the last year: one mis-loaded month does not create an imbalance."""
-    values = [v for _, v in view.series("haber_mensual", view.rows[-LONG:])]
-    median = statistics.median(values) if values else 0.0
-    return median if median > 0 else None
+def _rarity(value: float, pool: list) -> float:
+    """0 when one month in ten or more reaches the value, 1 when fewer than one in three hundred does."""
+    share = (len(pool) - bisect.bisect_left(pool, value) + 1) / (len(pool) + 1)
+    return _clip((-math.log10(share) - 1) / 1.5)
 
 
-def patrimonial(view: CaseView) -> dict:
-    """Typical recent inflow against the salary: 1x gives 0, about 3x gives 0.5, 10x gives 1."""
-    inflow, salary = view.series("abonos_mes", view.regular_months()), _salary(view)
-    if len(inflow) < 2 or salary is None:
-        return _UNKNOWN
-    ratio = statistics.median(v for _, v in inflow) / salary
-    return _signal(math.log10(max(ratio, 1.0)), f"abonos {ratio:.1f} veces el haber",
-                   [view.pointer(i, "abonos_mes") for i, _ in inflow]
-                   + [view.pointer(view.series("haber_mensual")[-1][0], "haber_mensual")])
-
-
-def acumulacion(view: CaseView) -> dict:
-    """Balance gained in the year as a share of all salary received in it."""
-    balance, salary = view.series("saldo_medio", view.rows[-LONG:]), _salary(view)
-    if len(balance) < 6 or salary is None:
-        return _UNKNOWN
-    start, end = (statistics.median(v for _, v in part) for part in (balance[:3], balance[-3:]))
-    share = (end - start) / (salary * len(balance))
-    return _signal(share, f"el saldo creció {max(share, 0):.0%} de los haberes del periodo",
-                   [view.pointer(balance[0][0], "saldo_medio"), view.pointer(balance[-1][0], "saldo_medio")])
-
-
-def listas(view: CaseView) -> dict:
-    """Listed depositors: one month with one person gives 0.4; more months and more people raise it."""
-    seen = view.series("n_depositantes_lista_negativa", view.rows[-LONG:])
-    if not seen:
-        return _UNKNOWN
-    hits = [(i, v) for i, v in seen if v >= 1]
-    if not hits:
-        return _signal(0.0, "sin depositantes en listas", [])
-    peak = max(v for _, v in hits)
-    return _signal(0.4 + 0.15 * (len(hits) - 1) + 0.1 * (peak - 1), f"{peak:.0f} depositantes en listas, {len(hits)} meses",
-                   [view.pointer(i, "n_depositantes_lista_negativa") for i, _ in hits[-RECENT:]])
-
-
-def _pass_through(inflow: float, outflow: float, balance: float, salary: float) -> float:
-    leaves = _clip((outflow / inflow - 0.8) / 0.15) * _clip(1.5 - balance / inflow)
-    return leaves * _clip(math.log10(max(inflow / salary, 1.0)) / 0.6)
-
-
-def paso(view: CaseView) -> dict:
-    """Money that leaves almost whole in the same month, scaled by how far it exceeds the salary."""
-    rows, salary = view.regular_months(), _salary(view)
-    parts = [dict(view.series(c, rows)) for c in ("abonos_mes", "cargos_mes", "saldo_medio")]
-    months = [i for i, _ in rows if all(i in p for p in parts) and parts[0][i] > 0]
-    if len(months) < 2 or salary is None:
-        return _UNKNOWN
-    value = statistics.median(_pass_through(*(p[i] for p in parts), salary) for i in months)
-    out = statistics.median(parts[1][i] / parts[0][i] for i in months)
-    return _signal(value, f"sale el {out:.0%} de lo que entra",
-                   [view.pointer(i, c) for i in months for c in ("abonos_mes", "cargos_mes")])
-
-
-def cambio(view: CaseView) -> dict:
-    """Recent inflow per unit of salary against earlier months, in robust deviations: 2 gives 0, 10 gives 1.
-
-    Dividing by the salary keeps a promotion from looking like a change.
-    """
-    salary = dict(view.series("haber_mensual"))
-    series = [(i, v / salary[i]) for i, v in view.series("abonos_mes") if salary.get(i)]
-    recent, past = series[-RECENT:], [v for _, v in series[:-RECENT]]
+def _shift(now: float, past: list) -> float | None:
+    """Robust deviations from the own past: 2 gives 0, 10 gives 1."""
     if len(past) < 4:
-        return _UNKNOWN
-    median = statistics.median(past)
-    spread = max(1.4826 * statistics.median(abs(v - median) for v in past), 0.05 * abs(median), 1e-9)
-    z = (statistics.median(v for _, v in recent) - median) / spread
-    return _signal((z - 2) / 8, f"abonos sobre haber a {z:.1f} desviaciones de su historia",
-                   [view.pointer(i, c) for i, _ in recent for c in ("abonos_mes", "haber_mensual")])
+        return None
+    middle = statistics.median(past)
+    spread = max(1.4826 * statistics.median(abs(v - middle) for v in past), 0.2 * abs(middle), 1e-9)
+    return _clip(((now - middle) / spread - 2) / 8)
 
 
-def atipicidad(view: CaseView) -> dict:
-    percentile = view.case["scores"]["combined"]["percentile"]
-    return _signal((percentile - 95) / 5, f"percentil {percentile:.1f}", ["/scores/combined/percentile"])
+def _pinned(values: list, variable: dict) -> bool:
+    floor = variable.get("siempre_arriba_desde")
+    return floor is not None and any(v >= floor for _, _, v in values[-LONG:])
 
 
-EXPERTS = {f.__name__: f for f in (patrimonial, acumulacion, listas, paso, cambio, atipicidad)}
+def _read(case: dict, variable: dict, pool: list, seasonal: set) -> dict:
+    values, sign = series(case, variable), -1 if variable.get("sentido") == "baja" else 1
+    if not values:
+        return {"nivel": None, "cambio": None, "ahora": None, "antes": None, "siempre_arriba": False, "evidence": []}
+    present = _present(values, seasonal)
+    past = [v for i, _, v in values if i < present[0][0]]
+    now = statistics.median(v for _, _, v in present)
+    return {"nivel": round(_rarity(sign * now, pool), 4), "cambio": _shift(sign * now, [sign * v for v in past]), "ahora": now,
+            "antes": statistics.median(past) if past else None, "siempre_arriba": _pinned(values, variable),
+            "evidence": [f"/history/{i}/{variable['columna']}" for i, _, _ in present]}
 
 
-def consult(case: dict, columns: dict, seasonal: set, names) -> dict:
-    """Every named expert's opinion on the case."""
-    view = CaseView(case, columns, seasonal)
-    return {name: EXPERTS[name](view) for name in names}
+def measure(cases: list[dict], variables: list[dict], seasonal: set) -> dict[str, list[dict]]:
+    """Per case, one reading for each listed variable, in the order of the list."""
+    pools = []
+    for variable in variables:
+        sign = -1 if variable.get("sentido") == "baja" else 1
+        pools.append(sorted(sign * v for case in cases for _, _, v in series(case, variable)))
+    return {case["case_id"]: [_read(case, v, pool, seasonal) for v, pool in zip(variables, pools)] for case in cases}
+
+
+def strength(reading: dict) -> float:
+    return max(reading["nivel"] or 0.0, reading["cambio"] or 0.0)
+
+
+def is_priority(readings: list[dict], variables: list[dict]) -> bool:
+    """The case has an important variable clearly out of the ordinary, or a "siempre arriba" one."""
+    return any(r["siempre_arriba"] or (v["importancia"] != "baja" and strength(r) >= STRONG) for v, r in zip(variables, readings))
+
+
+def opinion(readings: list[dict], variables: list[dict], weights: dict, expert: str) -> float | None:
+    """Weighted sum of one expert's readings, from 0 to 1. Two important variables together count more than one."""
+    known = [(weights[v["importancia"]], r[expert]) for v, r in zip(variables, readings) if r[expert] is not None]
+    return min(1.0, sum(w * value for w, value in known) / max(weights.values())) if known else None

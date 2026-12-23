@@ -1,20 +1,22 @@
-"""Leave-one-out rounds that decide which experts stay in the mixture.
+"""Which experts help to put the owner's important cases first, and which only repeat another one.
 
-Inputs: synthetic banks of ``world`` (one per iteration) and agentic/config/prioridades.yaml.
-Created: 2026-12-22
+Inputs: synthetic banks of ``world`` (five distributions, five iterations each) and the digits the language
+models gave to those same cases (respuestas_llm.json, written by ``ask``). Created: 2026-12-22
 
-Rule: an expert is removed when taking it out lowers NDCG@20 by MIN_GAIN or less on average over ten
-iterations. The weakest goes first and the rest are measured again. Untouched banks then compare the
-full and the reduced mixture. A trial on banks 1201 to 1215 also asked for a gain in four of five
-iterations; that dropped experts with a clear average gain, so the rule was relaxed and every bank renewed.
+Hit: NDCG@5 of a queue of 16 cases, with the "siempre arriba" cases first, as in a real run. 1 means the most
+important cases open the queue. Contribution: how much the hit of the group grows when the expert joins it. An
+expert that repeats what the group already says contributes zero, however good it is alone. The group starts
+with the two experts that read the owner's list, which cost nothing and need no download, and takes the language
+model that contributes most while that is above MIN_GAIN. Untouched banks then repeat each step, and who adds nothing there leaves.
 
     python -m agentic.evaluacion.evaluate --out agentic/evaluacion/resultados.json
+    python -m agentic.evaluacion.evaluate --ask gemma4-e2b=C:/modelos/gemma.gguf     (one model, minutes to an hour)
 """
 from __future__ import annotations
 
 import argparse
-import copy
 import json
+import time
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
@@ -22,120 +24,186 @@ import numpy as np
 import yaml
 
 from agentic.evaluacion import world
-from agentic.experts import EXPERTS, consult
-from agentic.gate import judge, order
+from agentic.experts import measure, opinion
+from agentic.priorities import PRIORITIES
 
-CONFIG = Path(__file__).parents[1] / "config" / "prioridades.yaml"
-ITERATIONS, CONFIRMATION = range(1221, 1231), range(1241, 1251)
-# Detector signals also compete. The other catalogue rules (review memory, data quality, season) stay: they are
-# owner decisions, and these banks hold no past reviews or nulls to measure them with.
-# Negative lists stay whatever the synthetic gain: another rule (AG-05) also counts them, so the banks see the
-# expert as redundant, but without it a person with many listed depositors and no excess inflow would rank low.
-PROTECTED = ("listas",)
-CONTEXT = ("atipicidad", "AG-02", "AG-03")
-MIN_GAIN, TOP = 0.005, 20
+HERE = Path(__file__).parent
+ANSWERS = HERE / "respuestas_llm.json"
+ITERATIONS, CONFIRMATION = range(5), range(5, 10)
+SHOWN, TOP, MIN_GAIN = 16, 5, 0.005
+BASE = ("nivel", "cambio")
+LOW_STORIES = ("deuda", "sobregiros")
 
 
-def ndcg(relevance: list, k: int = TOP) -> float:
-    """1 when the most relevant cases are first; 0 when none of the first ``k`` matters."""
+def ndcg(importance: list, k: int = TOP) -> float:
+    """1 when the most important cases are first; 0 when none of the first ``k`` matters."""
     gain = lambda values: sum((2 ** r - 1) / np.log2(i + 2) for i, r in enumerate(values[:k]))  # noqa: E731
-    best = gain(sorted(relevance, reverse=True))
-    return float(gain(relevance) / best) if best else 0.0
+    best = gain(sorted(importance, reverse=True))
+    return float(gain(importance) / best) if best else 0.0
 
 
-def everything_on(config: dict) -> dict:
-    """The mixture before any removal, whatever the shipped priorities have switched off."""
-    out = copy.deepcopy(config)
-    for setting in out["expertos"].values():
-        setting["activo"] = True
-    out["puntos_extra"]["atipicidad"] = 0.5
-    out["agravantes"].update({"AG-02": 1, "AG-03": 1})
-    return out
+def seed_of(iteration: int, distribution: str) -> int:
+    return 1301 + 10 * iteration + list(world.DISTRIBUTIONS).index(distribution)
 
 
-def without(config: dict, expert: str) -> dict:
-    """The same mixture with one expert switched off everywhere it counts."""
-    out = copy.deepcopy(config)
-    if expert in out["expertos"]:
-        out["expertos"][expert]["activo"] = False
-    if expert in out["puntos_extra"]:
-        out["puntos_extra"][expert] = 0
-    if expert in out["agravantes"]:
-        out["agravantes"][expert] = 0
-    return out
-
-
-def _opinions(case: dict, language: dict) -> dict:
-    found = consult(case, world.COLUMNS, world.SEASONAL, EXPERTS)
-    return {**found, "modelo_lenguaje": language[case["case_id"]]} if language else found
-
-
-def queue(cases: list, config: dict, language: dict | None = None) -> list[dict]:
-    """Cases in queue order. ``language`` holds the opinion of a language model per case_id."""
-    by_id = {c["case_id"]: c for c in cases}
-    judged = [judge(c, _opinions(c, language or {}), config, world.SEASONAL) for c in cases]
-    return [by_id[j["case_id"]] for j in order(judged)]
-
-
-def quality(cases: list, config: dict, language: dict | None = None, k: int = TOP) -> float:
-    return ndcg([c["relevance"] for c in queue(cases, config, language)], k)
-
-
-def baseline(cases: list) -> float:
-    """The statistical order: combined percentile only."""
-    return ndcg([c["relevance"] for c in sorted(cases, key=lambda c: (-c["scores"]["combined"]["percentile"], c["case_id"]))])
-
-
-def stays(gains: list) -> bool:
-    return float(np.mean(gains)) > MIN_GAIN
-
-
-def prune(banks: list, config: dict) -> tuple[dict, list[dict]]:
-    """Remove the weakest failing expert, measure again, until every one left earns its place."""
-    current, history = config, []
-    left = [e for e, s in config["expertos"].items() if s["activo"]] + list(CONTEXT)
+def shown_cases(cases: list[dict], seed: int) -> list[dict]:
+    """A random part of the top 5% with 3 to 8 important cases and at least one that is only about debt."""
+    rng = np.random.default_rng(seed)
     while True:
-        full = [quality(b, current) for b in banks]
-        gains = {e: [round(f - quality(b, without(current, e)), 4) for f, b in zip(full, banks)] for e in left}
-        failing = sorted((float(np.mean(g)), e) for e, g in gains.items() if e not in PROTECTED and not stays(g))
-        history.append({"ndcg": [round(f, 4) for f in full], "gains": gains, "removed": failing[0][1] if failing else None})
-        if not failing:
-            return current, history
-        current = without(current, failing[0][1])
-        left.remove(failing[0][1])
+        chosen = [cases[i] for i in sorted(rng.choice(len(cases), SHOWN, replace=False))]
+        important = sum(c["importance"] >= 2 for c in chosen)
+        if 3 <= important <= 8 and any(c["story"] in LOW_STORIES for c in chosen):
+            return chosen
 
 
-def paired(first: list, second: list) -> dict:
-    """Mean difference with a 95% bootstrap interval over banks."""
-    gap = np.array(first) - np.array(second)
-    draws = np.random.default_rng(0).choice(gap, size=(5000, len(gap))).mean(axis=1)
-    return {"mean": round(float(gap.mean()), 4), "low": round(float(np.quantile(draws, 0.025)), 4),
-            "high": round(float(np.quantile(draws, 0.975)), 4)}
+def _bank(key: tuple[int, str]) -> dict:
+    iteration, distribution = key
+    seed = seed_of(iteration, distribution)
+    config = yaml.safe_load(PRIORITIES.read_text(encoding="utf-8"))
+    cases = world.cases(seed, distribution=distribution)
+    readings = measure(cases, world.PRIORITIES, world.SEASONAL)
+    chosen = shown_cases(cases, seed)
+    ids = [c["case_id"] for c in chosen]
+    views = {name: [opinion(readings[i], world.PRIORITIES, config["importancia"], name) or 0.0 for i in ids] for name in ("nivel", "cambio")}
+    return {"seed": seed, "distribution": distribution, "ids": ids, "importance": [c["importance"] for c in chosen],
+            "stories": [c["story"] for c in chosen], "pinned": [any(r["siempre_arriba"] for r in readings[i]) for i in ids],
+            "views": {**views, "score IF + VAE": [c["scores"]["combined"]["percentile"] for c in chosen]}}
 
 
-def run(config: dict, people: int = 1000) -> dict:
-    with ProcessPoolExecutor(2) as pool:
-        banks = list(pool.map(world.cases, [*ITERATIONS, *CONFIRMATION], [people] * (len(ITERATIONS) + len(CONFIRMATION))))
-    config = everything_on(config)
-    tuning, fresh = banks[:len(ITERATIONS)], banks[len(ITERATIONS):]
-    reduced, history = prune(tuning, config)
-    scores = {"mezcla_completa": [quality(b, config) for b in fresh], "mezcla_reducida": [quality(b, reduced) for b in fresh],
-              "solo_percentil": [baseline(b) for b in fresh]}
-    return {"iterations": list(ITERATIONS), "confirmation": list(CONFIRMATION), "rounds": history,
-            "removed": [h["removed"] for h in history if h["removed"]],
-            "fresh_ndcg": {k: round(float(np.mean(v)), 4) for k, v in scores.items()},
-            "reduced_vs_full": paired(scores["mezcla_reducida"], scores["mezcla_completa"]),
-            "reduced_vs_percentile": paired(scores["mezcla_reducida"], scores["solo_percentil"])}
+def banks(iterations) -> list[dict]:
+    keys = [(i, d) for i in iterations for d in world.DISTRIBUTIONS]
+    with ProcessPoolExecutor(4) as pool:
+        return list(pool.map(_bank, keys))
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--out", default="agentic/evaluacion/resultados.json")
-    args = parser.parse_args()
-    result = run(yaml.safe_load(CONFIG.read_text(encoding="utf-8")))
+def add_answers(found: list[dict], answers: dict) -> None:
+    """Each model's digits as the share of the shown cases it finds less urgent, as agentic/run.py does."""
+    for bank in found:
+        for name, by_seed in answers.items():
+            digits = by_seed.get(str(bank["seed"]))
+            if digits:
+                values = np.array([digits["digits"][i] for i in bank["ids"]])
+                bank["views"][name] = [float((values < v).mean()) for v in values]
+
+
+def ranking(bank: dict, group: tuple) -> list[int]:
+    """Positions of the bank's cases in the queue of this group; the anomaly score breaks ties."""
+    total = np.mean([bank["views"][name] for name in group], axis=0)
+    return sorted(range(len(total)), key=lambda i: (not bank["pinned"][i], -total[i], -bank["views"]["score IF + VAE"][i], i))
+
+
+def hits(found: list[dict], group: tuple) -> np.ndarray:
+    return np.array([ndcg([bank["importance"][i] for i in ranking(bank, group)]) for bank in found])
+
+
+def paired(new: np.ndarray, old: np.ndarray) -> dict:
+    """Mean difference per bank with its 95% bootstrap interval."""
+    change, rng = new - old, np.random.default_rng(0)
+    means = change[rng.integers(0, len(change), (5000, len(change)))].mean(axis=1)
+    return {"mean": round(float(change.mean()), 4), "low": round(float(np.quantile(means, 0.025)), 4), "high": round(float(np.quantile(means, 0.975)), 4)}
+
+
+def select(found: list[dict], names: list[str], start: tuple = BASE) -> list[dict]:
+    """The steps of the group: who joined, the hit after it and what it contributed."""
+    steps, group = [{"entra": " + ".join(start), "acierto": round(float(hits(found, start).mean()), 4), "aporte": None}], start
+    while len(group) < len(names):
+        gains = {n: hits(found, (*group, n)).mean() - hits(found, group).mean() for n in names if n not in group}
+        best = max(gains, key=gains.get)
+        if gains[best] <= MIN_GAIN:
+            return steps
+        steps.append({"entra": best, "acierto": round(float(hits(found, (*group, best)).mean()), 4), "aporte": round(float(gains[best]), 4),
+                      "intervalo": paired(hits(found, (*group, best)), hits(found, group))})
+        group = (*group, best)
+    return steps
+
+
+def _first(bank: dict, name: str) -> set:
+    """The expert's own first cases, without the ones that go first for everybody."""
+    free = [i for i in ranking(bank, (name,)) if not bank["pinned"][i]]
+    return set(free[:TOP])
+
+
+def repeats(found: list[dict], names: list[str]) -> dict:
+    """Share of the first cases two experts have in common, averaged over the banks."""
+    return {a: {b: round(float(np.mean([len(_first(k, a) & _first(k, b)) / TOP for k in found])), 3) for b in names} for a in names}
+
+
+def _behaviour(found: list[dict], name: str, group: tuple, seconds: float | None) -> dict:
+    alone = hits(found, (name,))
+    where = np.array([bank["distribution"] for bank in found])
+    inside = name in group
+    rest = tuple(n for n in group if n != name)
+    contribution = paired(hits(found, (*rest, name)), hits(found, rest)) if rest else None
+    debt = np.mean([sum(bank["stories"][i] in LOW_STORIES for i in _first(bank, name)) for bank in found])
+    return {"nombre": name, "promedio": round(float(alone.mean()), 4), "por_distribucion": {d: round(float(alone[where == d].mean()), 4) for d in world.DISTRIBUTIONS},
+            "aporte_al_grupo": contribution, "deuda_en_primeros": round(float(debt), 2), "segundos_por_caso": seconds,
+            "decision": "Se queda" if inside else "Referencia" if name == "score IF + VAE" else "Sale"}
+
+
+def evaluate(answers: dict) -> dict:
+    found = banks(ITERATIONS)
+    add_answers(found, answers)
+    names = [*BASE, *answers]
+    steps = select(found, names)
+    chosen = tuple(step["entra"] for step in steps[1:])
+    check = confirm(answers, chosen) if chosen else None
+    group = tuple(check["grupo"]) if check else BASE
+    seconds = {n: round(float(np.mean([b["seconds"] for b in answers[n].values()])), 2) for n in answers}
+    return {"metrica": "Acierto de 0 a 1 (NDCG@5): vale 1 cuando los casos más importantes abren la cola.",
+            "distribuciones": list(world.DISTRIBUTIONS), "bancos": len(found), "casos_por_banco": SHOWN, "pasos": steps, "grupo": list(group),
+            "confirmacion": check, "acierto_grupo": round(float(hits(found, group).mean()), 4),
+            "acierto_todos": round(float(hits(found, tuple(names)).mean()), 4),
+            "modelos": sorted((_behaviour(found, n, group, seconds.get(n)) for n in [*names, "score IF + VAE"]), key=lambda m: -m["promedio"]),
+            "repeticion": repeats(found, names)}
+
+
+def confirm(answers: dict, chosen: tuple) -> dict | None:
+    """Every step of the group again, on banks nobody used to choose. A model that adds MIN_GAIN or less here leaves."""
+    found = banks(CONFIRMATION)
+    add_answers(found, answers)
+    if not all(name in bank["views"] for bank in found for name in chosen):
+        return None
+    group, steps = BASE, []
+    for name in chosen:
+        gain = paired(hits(found, (*group, name)), hits(found, group))
+        steps.append({"entra": name, "aporte": gain, "queda": gain["mean"] > MIN_GAIN})
+        group = (*group, name) if steps[-1]["queda"] else group
+    return {"bancos": len(found), "pasos": steps, "grupo": list(group), "acierto_grupo": round(float(hits(found, group).mean()), 4),
+            "acierto_variables": round(float(hits(found, BASE).mean()), 4),
+            "acierto_score": round(float(hits(found, ("score IF + VAE",)).mean()), 4), "contra_variables": paired(hits(found, group), hits(found, BASE))}
+
+
+def ask(name: str, path: str, iterations) -> dict:
+    """The model's digit for every shown case of every bank."""
+    from agentic.llm_expert import PROMPT, LocalModel, case_tables, instructions
+
+    model, text = LocalModel(path), instructions(PROMPT.read_text(encoding="utf-8"), world.PRIORITIES)
+    out = {}
+    for iteration in iterations:
+        for distribution in world.DISTRIBUTIONS:
+            seed = seed_of(iteration, distribution)
+            cases = world.cases(seed, distribution=distribution)
+            chosen, tables, start = shown_cases(cases, seed), case_tables(cases, world.PRIORITIES), time.perf_counter()
+            digits = {c["case_id"]: round(model.intensity(text, tables[c["case_id"]])[0], 4) for c in chosen}
+            out[str(seed)] = {"digits": digits, "seconds": round((time.perf_counter() - start) / len(chosen), 3)}
+    return out
+
+
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--out", default=str(HERE / "resultados.json"))
+    parser.add_argument("--ask", help="nombre=ruta.gguf: ask one model first and store its answers")
+    args = parser.parse_args(argv)
+    answers = json.loads(ANSWERS.read_text(encoding="utf-8")) if ANSWERS.exists() else {}
+    if args.ask:
+        name, path = args.ask.split("=", 1)
+        answers[name] = ask(name, path, [*ITERATIONS, *CONFIRMATION])
+        ANSWERS.write_text(json.dumps(answers, indent=0), encoding="utf-8")
+    result = evaluate(answers)
     Path(args.out).write_text(json.dumps(result, ensure_ascii=False, indent=1), encoding="utf-8")
-    print(json.dumps({k: v for k, v in result.items() if k != "rounds"}, ensure_ascii=False, indent=1))
+    print(json.dumps({k: result[k] for k in ("grupo", "pasos", "acierto_grupo", "acierto_todos", "confirmacion")}, ensure_ascii=False, indent=1))
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

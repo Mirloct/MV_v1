@@ -1,70 +1,121 @@
 # Agente local de priorización
 
-Fecha: 2026-12-22. Estado: funcionando dentro de `main.py`; pesos provisionales, sin validar con datos reales.
+Fecha: 2026-12-22. Estado: funciona dentro de `main.py`; falta validarlo con datos reales.
 
-El agente toma el top 5% de IF + VAE y lo reordena según lo que le importa al negocio, con foco en
-desbalance patrimonial. Después salen los dashboards, en ese orden. Todo corre en tu equipo.
+El agente toma el top 5% de IF + VAE y lo reordena con **tu lista de variables**. El score de anomalía elige quién entra
+al top 5%; tu lista decide a quién miras primero. Después salen los dashboards. Todo corre en tu equipo.
 
 ```mermaid
 flowchart LR
     A[Ingesta] --> B[Estandarización] --> C[IF + VAE] --> D[Top 5%]
     P[(alertas_pasadas)] -->|quita lo ya alertado| D
     D --> E[Mezcla de expertos]
-    F[config/prioridades.yaml] --> E
-    E --> G[Dashboards]
+    F[Tu lista en config/prioridades.yaml] --> E
+    E --> G[Dashboards e informe]
     G -->|guarda persona y mes| P
 ```
 
-## Qué puedes cambiar
+## Tu lista de variables
 
-| Quiero cambiar | Archivo |
+Está en `config/prioridades.yaml`, sección `variables`. Tiene dos partes y el programa elige sola la que toca:
+
+- `sintetica`: se usa en corridas sintéticas. Ya viene llena.
+- `real`: se usa con tu base. **Llénala con los nombres de tus columnas.** Mientras esté vacía, la corrida real sale con el
+  orden estadístico y el log lo avisa.
+
+```yaml
+  real:
+    - nombre: Interacciones con listas negativas
+      columna: nombre_de_tu_columna
+      importancia: alta
+      siempre_arriba_desde: 1
+    - nombre: Desbalance patrimonial
+      columna: columna_de_abonos
+      entre: columna_de_haber
+      importancia: alta
+      nota: Lo que tú mirarías en este caso.
+    - nombre: Endeudamiento
+      columna: columna_de_deuda
+      importancia: baja
+```
+
+- `importancia` es alta, media o baja. Una variable baja casi no sube a nadie, aunque su valor sea extremo.
+- `siempre_arriba_desde` pone el caso arriba sí o sí si la variable llega a ese valor en algún mes de los últimos 12.
+- `entre` divide una columna por otra. `sentido: baja` sirve para lo que preocupa cuando cae, como un saldo.
+- `nota` la leen los modelos de lenguaje.
+
+Una columna que no existe en la base se avisa en la página del agente. Un dato faltante nunca se lee como cero.
+
+## Quién opina
+
+| Experto | Qué mira |
 |---|---|
-| Foco, pesos, expertos encendidos, puntos, cortes y tamaño de la cola | `agentic/config/prioridades.yaml` |
-| Qué columna del mart es cada concepto (abonos, haber, saldo, listas) | `configs/investigation_criteria.yaml`, sección `columns` |
-| Instrucciones del modelo de lenguaje opcional | `agentic/prompts/experto_llm.md` |
-| Catálogo de tipologías, de referencia | `agentic/prompts/patrones_investigacion.md` |
+| Nivel frente a la cola | Qué tan raro es el valor reciente de cada variable frente a los demás casos |
+| Cambio frente a su historia | Cuánto se movió frente a los meses anteriores de la misma persona |
+| Modelos de lenguaje | Leen tu lista, tus notas y `prompts/experto_llm.md`, y dan una urgencia de 0 a 9 |
 
-**Antes de usarlo con datos reales** cambia `columns`: hoy tiene los nombres del panel sintético. Una columna que no
-existe deja a su experto "sin dato"; si faltan abonos o haber, el caso queda "Sin datos suficientes" al final.
+Ninguno conoce el negocio por su cuenta: si cambias la lista, cambia el orden. Los meses con utilidades, CTS o gratificación
+(`seasonal_months` en `configs/investigation_criteria.yaml`) no cuentan como valor reciente cuando hay otros meses.
 
-Para probar otros pesos sin volver a entrenar:
+## Cómo se ordena
+
+1. Casos con una variable `siempre_arriba_desde`. Son críticos y entran al mes aunque pasen de `tamano_cola`.
+2. Casos con alguna variable de importancia alta o media fuera de lo normal: criticidad alta o media.
+3. El resto, en criticidad baja. Dentro de cada grupo mandan los puntos: el promedio de lo que vota cada experto, de 0 a 10.
+4. En empate: confirmados antes, percentil de IF + VAE y `case_id`.
+
+Los primeros `tamano_cola` casos (20) se marcan "investigar este mes" y el resto queda "en reserva". Nada se corta.
+
+Para probar otra lista sin volver a entrenar:
 
 ```powershell
 py -m agentic.run --top5 artifacts/reports/top5_investigation/RUN_ID/top5_investigation.json
 ```
 
-Eso genera una cola nueva; el dashboard del analista se actualiza en la siguiente corrida de `main.py`.
+Si agregas una columna nueva a la lista, corre `main.py`: el archivo del top 5% solo lleva las columnas que estaban listadas.
 
-## Expertos
+## Modelos de lenguaje
 
-| Experto | Qué mira | Estado |
-|---|---|---|
-| Desbalance patrimonial | Abonos recientes frente al haber, sin contar meses de gratificación, CTS o utilidades | Encendido, es el foco |
-| Acumulación de saldo | Cuánto creció el saldo frente a los haberes del año | Encendido |
-| Cambio frente a su historia | Abonos por unidad de haber frente a sus meses anteriores; un ascenso no cuenta | Encendido |
-| Listas negativas | Meses y número de depositantes en listas | Encendido por cautela |
-| Cuenta de paso | Dinero que entra y sale en el mismo mes | Apagado: no mejoró la cola |
-| Atipicidad IF + VAE | Percentil del modelo | Apagado como puntos; desempata |
-| Modelo de lenguaje | Un modelo libre lee la tabla del caso | Opcional |
+De siete modelos libres se quedó uno, **Qwen3.5 4B** (licencia Apache 2.0, 2.6 GB). La comparación completa está en
+[evaluacion/README.md](evaluacion/README.md). Para usarlo:
 
-La evidencia está en [evaluacion/README.md](evaluacion/README.md).
+1. Corre `py -m agentic.instalar` una sola vez. Baja el modelo y su motor de los
+   [Releases de este repositorio](https://github.com/Mirloct/MV_v1/releases/tag/modelos-v1), comprueba que llegaron completos y los
+   deja listos. No necesitas otra página, una cuenta ni un compilador. Es el único paso que usa internet, y no envía datos tuyos.
+2. Corre `main.py`. Si el modelo no está, la cola sale solo con tus variables, y la página y el informe lo avisan.
 
-## Cómo se ordena
+En Mac o Linux el modelo sale del mismo lugar y el motor, de `agentic/requirements.txt`.
 
-Los puntos suman la severidad de la tipología principal por su ajuste, los puntos extra del foco y los agravantes,
-menos los atenuantes. La cola sale por criticidad, puntos, confirmados antes, percentil combinado y `case_id`.
-Los primeros `tamano_cola` casos (20) se marcan "investigar este mes" y el resto queda "en reserva"; nada se corta.
+El archivo es la versión `Q4_K_M` que preparó [Unsloth](https://huggingface.co/unsloth/Qwen3.5-4B-GGUF) a partir de
+[Qwen/Qwen3.5-4B](https://huggingface.co/Qwen/Qwen3.5-4B). `config/descargas.json` guarda la huella SHA-256 del que se evaluó.
+
+Lee cada caso en unos 2 segundos con 4 hilos de CPU y sin GPU, así que una cola de 1,000 casos toma cerca de media hora.
+
+Para probar otro, agrégalo a `modelos_lenguaje` con `peso: 0`: el informe te muestra cómo se comporta sin mover la cola.
+
+El modelo recibe una línea por variable, con proporciones o valores y sus meses. No recibe el identificador de la persona. No
+escribe texto en el resultado: solo da una urgencia de 0 a 9.
+
+## Cómo se comporta cada modelo con tus datos
+
+El informe de cada corrida trae el capítulo "Priorización: cómo se comportó cada modelo". También queda en `indicadores.json`:
+
+- Cuántos de sus primeros casos tienen tus variables prioritarias fuera de lo normal, y cuántos solo variables de baja importancia.
+- Cuánto se repite con los demás y qué casos sube solo él.
+- Cuántos casos del mes cambian si deja de votar.
+- Su acierto frente a los confirmados y descartados de `review_memory/` que vuelven a salir. Sin revisiones sale "n/d".
 
 ## Salidas
 
 En `artifacts/reports/agent_decisions/<run_id>/attempt_NNNN/`:
 
-- `decisiones.html`: avance, cola, opinión de cada experto y suma de puntos de cada caso.
-- `cola_priorizada.csv`: la misma cola para Excel.
+- `decisiones.html`: avance, cola y el valor de cada una de tus variables por caso.
+- `cola_priorizada.csv`: la misma cola para Excel, con lo que votó cada experto.
+- `indicadores.json`: cómo se comportó cada modelo.
 - `decisiones.json`: contrato `schemas/agent_decision.schema.json`.
 
 Tienen identificadores de personas, salvo que uses seudónimos con `MV_PSEUDONYM_KEY`. `artifacts/agent_audit.jsonl`
-guarda una línea por corrida con los hashes de entradas, pesos, código y salidas. Si alguien edita una línea, el
+guarda una línea por corrida con los hashes de entradas, prioridades, código y salidas. Si alguien edita una línea, el
 agente se detiene en la siguiente corrida y el dashboard sale con el orden estadístico.
 
 ## Nada sale del equipo
@@ -72,45 +123,15 @@ agente se detiene en la siguiente corrida y el dashboard sale con el orden estad
 Mientras decide, el agente bloquea conexiones externas, consultas DNS y programas hijos; un intento detiene al agente.
 El bloqueo cubre solo esa etapa del proceso, no el resto de `main.py`. No hay API key ni servicio en la nube.
 
-## Modelo de lenguaje opcional
-
-Viene apagado. Se probaron siete modelos libres y ninguno demostró que mejora la mezcla de reglas; el detalle está
-en [evaluacion/README.md](evaluacion/README.md#modelos-de-lenguaje). La mezcla funciona sin él.
-
-Si quieres probar uno:
-
-1. Instala el motor, que corre dentro del mismo proceso: `py -m pip install -r agentic/requirements.txt`.
-2. Descarga de Hugging Face un modelo en formato `.gguf` y guárdalo en tu equipo. Es el único paso que usa internet.
-3. En `config/prioridades.yaml` pon `activo: true` y la ruta en `archivo`.
-4. Edita `prompts/experto_llm.md` si quieres cambiar en qué se fija.
-
-El modelo recibe una tabla con meses y proporciones frente al haber, sin identificadores ni montos. Solo puede sumar hasta
-`puntos` al caso: no inventa hechos, no cambia puntajes y no escribe texto en el resultado.
-
 ## Reentrenamiento
 
-La mezcla no se entrena sola. Cada mes compara las primeras 20 filas con lo que el equipo confirmó o descartó en
-`review_memory/`, e incluye 5 casos al azar de la reserva. Cambia los pesos solo si la mejora se repite en meses que no usaste
-para ajustarlos, y anota el cambio subiendo `version`. Con 30 casos confirmados o más se puede probar una compuerta entrenada.
+La mezcla no se entrena sola. Cada mes revisa en el informe el acierto de cada modelo con lo que el equipo confirmó o
+descartó, y baja a 0 el peso del que no aporte. Con peso 0 deja de mover la cola, pero se sigue midiendo. Cambia la lista o los
+pesos solo si la mejora se repite en meses que no usaste para ajustarlos, y sube `version`.
 
 ## Memoria de revisión y fuga de datos
 
 Las carpetas `review_memory/descartados` y `review_memory/confirmados` se cruzan con el top 5% **después** de puntuar y
-seleccionar (`src/evaluation/review_memory.py`). `alertas_pasadas/` se aplica en ese mismo punto. Por eso:
-- ningún caso revisado se saca del entrenamiento ni se usa para ajustar el modelo o fijar el corte;
-- la selección estadística y el Excel de control son los mismos con o sin esas carpetas;
-- un confirmado que vuelve a salir en un mes nuevo suma el agravante AG-01.
-
-## Comprobar que sirve con tus datos
-
-Las pruebas actuales usan historias sintéticas. Durante el primer mes real, mide:
-- Confirmados entre las primeras 20 y 50 filas, con el orden del agente y con el orden por percentil.
-- Confirmados que quedaron en criticidad baja o descarte sugerido, que son los que se perderían.
-- Casos "Sin datos suficientes". Si son muchos, revisa `columns`.
-- Lo que confirme el equipo en los 5 casos al azar de la reserva.
-
-## Referencias
-- Torres, Cheng y Hu, *Explainable AML Triage with LLMs: Evidence Retrieval and Counterfactual Checks*: https://arxiv.org/pdf/2604.19755
-- Wei et al., *CORTEX: Collaborative LLM Agents for High-Stakes Alert Triage* (2025): https://arxiv.org/html/2510.00311v1
-- FinCEN, *Continuing Activity SARs*: https://www.fincen.gov/resources/sar/continuing-activity-sars/
-- Palantir, *AML Transaction Monitoring* (2022): https://www.palantir.com/assets/xrfr7uokpv1b/63826h3ZWtc98u5jy5DZTm/9897a4d80894eeccde0a2e74b624efaa/2022_06_AML_Transaction_Monitoring_WP_Final.pdf
+seleccionar (`src/evaluation/review_memory.py`). `alertas_pasadas/` se aplica en ese mismo punto. Por eso ningún caso
+revisado se saca del entrenamiento ni se usa para ajustar el modelo o fijar el corte, y la selección estadística y el
+Excel de control son los mismos con o sin esas carpetas.

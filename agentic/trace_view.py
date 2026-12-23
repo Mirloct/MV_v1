@@ -9,15 +9,12 @@ from __future__ import annotations
 
 import html
 
-from agentic.experts import LABELS as EXPERT_LABELS
+from agentic.indicators import LABELS as EXPERT_LABELS
 
 REFRESH_SECONDS = 3
 LABELS = {**EXPERT_LABELS, "critica": "Crítica", "alta": "Alta", "media": "Media", "baja": "Baja", "abstencion": "Sin datos suficientes"}
 ACTION_LABELS = {"investigar_prioritario": "Investigar primero", "investigar": "Investigar", "monitorear": "Monitorear",
                  "descarte_sugerido": "Descarte sugerido", "solicitar_informacion": "Pedir información"}
-RULES = {"AG-01": "confirmado antes", "AG-02": "varios meses marcados", "AG-03": "IF y VAE coinciden", "AG-04": "varias tipologías",
-         "AG-05": "criterio de listas cumplido", "AG-07": "cambio material", "AT-01": "descartado antes", "AT-02": "mes estacional",
-         "AT-03": "dato faltante en el mes", "AT-04": "un solo detector y un solo mes"}
 STATES = {"pending": ("○", "Pendiente"), "running": ("◐", "En curso"), "done": ("✓", "Listo"), "failed": ("✕", "Falló")}
 _CSP = "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"
 _STYLE = """
@@ -53,47 +50,64 @@ def _share_cell(value) -> str:
     return (f'<div class="cell"><span>{value:.0%}</span><div class="bar"><i style="left:0;width:{100 * value:.1f}%"></i></div></div>')
 
 
-def _opinion_line(name: str, opinion: dict) -> str:
-    paths = "".join(f" <code>{_text(p)}</code>" for p in opinion["evidence"][:6])
-    return f"<li>{_text(LABELS[name])}: {_text(opinion['detail'])}.{paths}</li>"
+def _amount(value) -> str:
+    if value is None:
+        return "sin dato"
+    return f"{value:,.0f}" if abs(value) >= 100 or value == int(value) else f"{value:.1f}" if abs(value) >= 1 else f"{value:.2g}"
 
 
-def _sums(item: dict) -> str:
-    """The points, term by term, so the position can be checked by hand."""
-    config = item["config"]
-    parts = [f"{t['points']:g} por {t['code']} con ajuste {t['fit']}" for t in item["typologies"][:1]]
-    parts += [f"{value:g} por {LABELS[name].lower()}" for name, value in item["extra"].items() if value]
-    for sign, codes, table in (("+", item["aggravating"], "agravantes"), ("−", item["mitigating"], "atenuantes")):
-        parts += [f"{sign}{config[table][c]:g} por {RULES[c]}" for c in codes if config[table].get(c)]
-    return "; ".join(parts) or "ningún punto"
+def _reading_line(variable: dict, reading: dict) -> str:
+    name = f"{_text(variable['nombre'])}, importancia {_text(variable['importancia'])}"
+    if reading["ahora"] is None:
+        return f"<li>{name}: sin dato.</li>"
+    paths = "".join(f" <code>{_text(p)}</code>" for p in reading["evidence"])
+    change = "sin historia" if reading["cambio"] is None else f"{reading['cambio']:.0%}"
+    pinned = " Va arriba sí o sí." if reading["siempre_arriba"] else ""
+    return (f"<li>{name}: ahora {_amount(reading['ahora'])}, antes {_amount(reading['antes'])}. Nivel {reading['nivel']:.0%}, "
+            f"cambio {change}.{pinned}{paths}</li>")
 
 
-def _why(item: dict, axes: list) -> str:
-    opinions = "".join(_opinion_line(name, item["opinions"][name]) for name in axes + ["modelo_lenguaje"] * ("modelo_lenguaje" in item["opinions"]))
-    return (f"<details><summary>{_text(item['decision']['narrative'])}</summary><p>Puntos: {_text(_sums(item))}.</p><ul>{opinions}</ul>"
-            f"<p>{_text(item['review'])}. Acción propuesta: {ACTION_LABELS[item['recommended_action']]}.</p></details>")
+def _why(item: dict, variables: list) -> str:
+    lines = "".join(_reading_line(v, r) for v, r in zip(variables, item["readings"]))
+    action = ACTION_LABELS[item["decision"]["recommended_action"]]
+    return (f"<details><summary>{_text(item['decision']['narrative'])}</summary><ul>{lines}</ul>"
+            f"<p>{_text(item['review'])}. Percentil IF + VAE: {item['combined_percentile']:.1f}. Acción propuesta: {action}.</p></details>")
 
 
-def _row(item: dict, axes: list) -> str:
-    experts = "".join(f'<td class="n">{_share_cell(item["opinions"][name]["intensity"])}</td>' for name in axes)
+def _row(item: dict, experts: list, variables: list) -> str:
+    cells = "".join(f'<td class="n">{_share_cell(item["opinions"][name])}</td>' for name in experts)
     return (f'<tbody><tr><td class="n">{item["position"]}</td><td>{_text(item["entity_ref"])}</td><td>{LABELS[item["criticality"]]}</td>'
-            f'<td class="n">{item["points"]:.1f}</td>{experts}</tr><tr class="why"><td></td>'
-            f'<td colspan="{3 + len(axes)}">{_why(item, axes)}</td></tr></tbody>')
+            f'<td class="n">{item["points"]:.1f}</td>{cells}</tr><tr class="why"><td></td>'
+            f'<td colspan="{3 + len(experts)}">{_why(item, variables)}</td></tr></tbody>')
 
 
 def _table(trace: dict) -> str:
     if not trace["queue"]:
         return ""
-    config = trace["config"]
-    axes = [name for name, setting in config["expertos"].items() if setting["activo"]]
-    heads = "".join(f"<th>{_text(LABELS[name])}</th>" for name in axes)
-    rows, size = [_row({**item, "config": config}, axes) for item in trace["queue"]], config["tamano_cola"]
-    if len(rows) > size:
-        rows.insert(size, f'<tbody class="cut"><tr><td colspan="{4 + len(axes)}">En reserva: fuera de los {size} casos del mes</td></tr></tbody>')
-    return ('<h2>Cola priorizada</h2><p class="soft">Cada experto opina de 0% a 100%. El orden es criticidad, puntos, confirmados '
-            'antes y percentil del modelo. Abre un motivo para ver la suma y los datos.</p>'
+    experts = list(trace["weights"])
+    heads = "".join(f"<th>{_text(EXPERT_LABELS.get(name, name))}</th>" for name in experts)
+    rows = [_row(item, experts, trace["variables"]) for item in trace["queue"]]
+    month = sum(item["mark"] == "investigar este mes" for item in trace["queue"])
+    if len(rows) > month:
+        rows.insert(month, f'<tbody class="cut"><tr><td colspan="{4 + len(experts)}">En reserva: fuera de los {month} casos del mes</td></tr></tbody>')
+    return ('<h2>Cola priorizada</h2><p class="soft">Primero van los casos con una variable marcada como "siempre arriba". El resto sigue '
+            'por criticidad, puntos, confirmados antes y percentil del modelo. Los puntos promedian lo que vota cada experto, de 0 a 10. '
+            'Abre un motivo para ver tus variables una por una.</p>'
             '<p><label for="find">Buscar</label><br><input id="find" type="search"></p><div class="wide"><table><thead><tr>'
             f"<th>Puesto</th><th>Persona</th><th>Criticidad</th><th>Puntos</th>{heads}</tr></thead>{''.join(rows)}</table></div>")
+
+
+def _indicators(trace: dict) -> str:
+    """What each expert puts on top; the full comparison is in the run's report."""
+    if not trace["queue"]:
+        return ""
+    data = trace["indicators"]
+    rows = "".join(f"<tr><td>{_text(r['label'])}</td><td>{'Sí' if r['votes'] else 'No'}</td><td class=\"n\">{r['priority_in_top']} de {data['top_size']}</td>"
+                   f"<td class=\"n\">{r['only_low_in_top']} de {data['top_size']}</td><td class=\"n\">{r['only_this_expert']}</td></tr>" for r in data["experts"])
+    return ('<h2>Cómo se comportó cada modelo</h2><p class="soft">Se comparan los primeros casos de cada uno. La tabla completa, con cuánto se '
+            'repiten entre ellos, está en el informe de la corrida.</p><div class="wide"><table><thead><tr><th>Modelo</th><th>Vota</th>'
+            '<th>Con tus variables prioritarias</th><th>Solo variables de baja importancia</th><th>Casos que solo él sube</th></tr></thead>'
+            f"<tbody>{rows}</tbody></table></div>")
 
 
 def _stages(trace: dict) -> str:
@@ -109,6 +123,10 @@ def _notice(trace: dict) -> str:
         lines.append("Datos sintéticos: ninguna persona de esta página es real.")
     if trace.get("already_alerted"):
         lines.append(f"{trace['already_alerted']} personas del top 5% no aparecen porque ya se alertaron en corridas anteriores.")
+    if trace.get("missing_columns"):
+        lines.append(f"Columnas de tu lista que no están en la base: {_text(', '.join(trace['missing_columns']))}.")
+    if trace.get("missing_models"):
+        lines.append(f"Modelos de lenguaje que no se pudieron cargar: {_text('; '.join(trace['missing_models']))}. La cola salió sin ellos.")
     return '<div class="notice">' + "".join(f"<p>{line}</p>" for line in lines) + "</div>"
 
 
@@ -126,4 +144,4 @@ def render(trace: dict) -> str:
             f'<meta name="viewport" content="width=device-width,initial-scale=1">{refresh}<title>Casos priorizados</title>'
             f"<style>{_STYLE}</style></head><body><main><h1>Casos priorizados</h1>"
             f'<p class="soft">Corrida {_text(trace["run_id"])}, {_text(trace["attempt"])}.</p>'
-            f"{_notice(trace)}{_stages(trace)}{_table(trace)}{_seal(trace)}</main><script>{_SCRIPT}</script></body></html>")
+            f"{_notice(trace)}{_stages(trace)}{_table(trace)}{_indicators(trace)}{_seal(trace)}</main><script>{_SCRIPT}</script></body></html>")

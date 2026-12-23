@@ -306,7 +306,7 @@ def _v3_case(case: dict, rank: int, ctx: dict) -> dict:
                           "in_vae_top": bool(case["detectors"]["vae"].get("selected")),
                           "selected_by": "combined"},
             "drivers": drivers,
-            "history": _history_block(rows, set(mapped) | {d["feature"] for d in drivers}),
+            "history": _history_block(rows, set(mapped) | ctx["agent_columns"] | {d["feature"] for d in drivers}),
             "criteria": evaluate_criteria(case, rows, period, ctx["config"]),
             "review": _review_block(ctx["marks"].get(str(case["entity_id"]))),
             "data_quality": _data_quality(rows, mapped)}
@@ -365,9 +365,9 @@ def _catalog(config: dict) -> list[dict]:
 
 
 def _context(cases: dict, manifest: dict, config: dict, review: dict | None, key: bytes | None,
-             alerted: dict) -> dict:
+             alerted: dict, agent_columns: set) -> dict:
     return {"time_col": manifest["panel_schema"]["time_col"], "config": config, "key": key,
-            "alerted": alerted,
+            "alerted": alerted, "agent_columns": agent_columns,
             "scored": sorted({_period(p) for p in cases["oot_periods"]}),
             "marks": {str(m["entity_id"]): m for m in (review or {}).get("cases", [])}}
 
@@ -385,11 +385,12 @@ def _panel_periods(v3_cases: list[dict]) -> list[str]:
 
 def build_top5_export(*, cases_path: str, review_path: str | None, out_dir: str, synthetic: bool,
                       config_sha256: str | None = None, criteria_path: str | Path = CRITERIA_PATH,
-                      alerted: dict | None = None) -> dict:
+                      alerted: dict | None = None, agent_columns: set | None = None) -> dict:
     """Write ``top5_investigation.json`` (contract v3) beside the run's other reports.
 
     Reads the package only; scores, selection and the package files are never changed.
     ``alerted`` holds the months earlier runs already alerted per person; they do not come out again.
+    ``agent_columns`` are the columns the local agent ranks by; each case carries their history.
     ``MV_PSEUDONYM_KEY`` set: entity references are HMAC-SHA256 pseudonyms; unset: real IDs.
     """
     cases = verified_package(cases_path)
@@ -397,7 +398,7 @@ def build_top5_export(*, cases_path: str, review_path: str | None, out_dir: str,
     config = yaml.safe_load(Path(criteria_path).read_text(encoding="utf-8"))
     review = _read_review(review_path)
     key = pseudonym_key()
-    v3_cases = _v3_cases(cases, _context(cases, manifest, config, review, key, alerted or {}))
+    v3_cases = _v3_cases(cases, _context(cases, manifest, config, review, key, alerted or {}, agent_columns or set()))
     meta = {"synthetic": synthetic, "pseudonymized": key is not None, "config_sha256": config_sha256,
             "fusion": any("fusion" in c["detectors"] for c in cases["cases"])}
     document = {"schema_version": "3.0.0", "run": _run_block(cases, manifest, _panel_periods(v3_cases), meta),

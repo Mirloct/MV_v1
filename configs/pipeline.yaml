@@ -200,6 +200,7 @@ past_alerts:
   folder: alertas_pasadas
 
 agent:
-  # Agente local: reordena el top 5% antes de generar los dashboards. Pesos y prompts en agentic/.
+  # Agente local: reordena el top 5% con tu lista de variables antes de generar los dashboards.
+  # La lista, los pesos y los prompts están en agentic/.
   enabled: true
   priorities: agentic/config/prioridades.yaml

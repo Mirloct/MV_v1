@@ -1097,6 +1097,26 @@ def _write_synthetic_marker(out_path: str, logger: logging.Logger, **facts) -> O
         return None
 
 
+def _add_business_columns(df: pd.DataFrame, seed: int, n_periods: int) -> None:
+    """Listed depositors and total debt, from their own random stream: every other column stays byte-identical.
+
+    About 1.5% of people deal with a listed person in the last months and 4% take on heavy debt. Debt makes a
+    person stand out for the detectors without being what the local agent's synthetic list looks for.
+    """
+    rng = np.random.default_rng([seed, 20261222])
+    entities, person = np.unique(df["entity_id"].to_numpy(), return_inverse=True)
+    month = df.groupby("entity_id").cumcount().to_numpy()
+    kind = rng.choice(3, size=len(entities), p=[0.945, 0.015, 0.04])
+    start = rng.integers(max(n_periods - 5, 1), max(n_periods - 1, 2), size=len(entities))
+    late = month >= start[person]
+    listed = late & (kind[person] == 1)
+    df["depositantes_lista"] = np.where(listed, 1 + rng.poisson(0.6, len(df)), 0)
+    salary = df.groupby("entity_id")["income"].transform("median").fillna(df["income"].median()).to_numpy()
+    usual = rng.uniform(0, 4, size=len(entities))[person]
+    heavy = np.where(late & (kind[person] == 2), rng.uniform(15, 50, size=len(entities))[person], 0)
+    df["deuda_total"] = np.round(salary * (usual + heavy) * rng.lognormal(0, 0.04, len(df)), 2)
+
+
 def generate_synthetic_panel(
     n_individuals: int = 100_000,
     n_periods: int = 10,
@@ -1110,6 +1130,7 @@ def generate_synthetic_panel(
     frac_flat_spike: float = 0.0,
     frac_early_jump: float = 0.0,
     frac_late_entry: float = 0.0,
+    business_columns: bool = False,
 ) -> PanelGenerationResult:
     """Generate a synthetic monthly banking panel and write it to disk.
 
@@ -1197,6 +1218,9 @@ def generate_synthetic_panel(
         frac_flat_spike, frac_early_jump, frac_late_entry: Fractions of
             entities for the optional history shapes (default 0: off, panel
             unchanged). See "Optional history shapes" in the module docstring.
+        business_columns: Add ``depositantes_lista`` and ``deuda_total`` (the
+            local agent's synthetic priorities). Off by default; main.py turns
+            it on. The other columns do not change.
 
     Returns:
         A `PanelGenerationResult` with the real `out_path` and
@@ -1258,6 +1282,9 @@ def generate_synthetic_panel(
                 df, rng, logger,
                 protect_mask=ground_truth["is_anomaly"].to_numpy(dtype=bool),
             )
+
+        if business_columns:
+            _add_business_columns(df, seed, n_periods)
 
         # Drop generation-only bookkeeping before writing to disk.
         df.attrs.clear()

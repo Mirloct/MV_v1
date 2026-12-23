@@ -37,7 +37,8 @@ periods and available explanation rows; it cannot recover previously removed row
 Excel stays P95. Main publishes the analyst page with the top 5% in the local agent's order, with
 criticality, reason and review marks (ADR-003); if the agent fails it uses the statistical order, and if
 the page fails the pending data-free page stays.
-Phase 9a4 (`agentic/run.py`) is a rule-based mixture of experts with owner-edited weights in
+Phase 9a4 (`agentic/run.py`) is a mixture of experts that ranks by the owner's list of variables (one list
+for synthetic runs, one for real runs; no business rule in code) in
 `agentic/config/prioridades.yaml`; it runs under a no-network guard and never changes scores or selection.
 Phase 9b2 stores the alerted person-months in `alertas_pasadas/` and Phase 9a3 leaves them out of later
 runs (`src/evaluation/past_alerts.py`); synthetic runs use a separate file.

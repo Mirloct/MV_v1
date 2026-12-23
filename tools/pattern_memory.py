@@ -124,7 +124,8 @@ def merge(existing: pd.DataFrame, new: pd.DataFrame, supersede: bool) -> tuple:
                           "(queda en intake_log.jsonl); si no es una corrección, revise el archivo.")
     drop = pd.MultiIndex.from_frame(new[key])
     kept = existing[~pd.MultiIndex.from_frame(existing[key]).isin(drop)]
-    return pd.concat([kept, new], ignore_index=True)[OUT_COLUMNS], int(len(changed))
+    filled = [frame for frame in (kept, new) if len(frame)] or [new]  # pandas 2 warns when one side is empty
+    return pd.concat(filled, ignore_index=True)[OUT_COLUMNS], int(len(changed))
 
 
 def _read_labels(path: Path) -> pd.DataFrame:

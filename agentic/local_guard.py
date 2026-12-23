@@ -3,7 +3,7 @@
 Inputs: Python audit events (PEP 578) raised by this process.
 Created: 2026-12-22
 Limits: covers this Python process only. A separate program (for example a local model server) needs an
-outbound firewall rule; see docs/local_triage_agent.md.
+outbound firewall rule; see agentic/README.md.
 """
 from __future__ import annotations
 

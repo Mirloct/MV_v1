@@ -1,44 +1,65 @@
-# Qué debe priorizar el agente. Este archivo es tuyo: edítalo y vuelve a correr.
-# Ningún valor está aprobado por el equipo; son un punto de partida.
-version: "0.1"
+# Qué te importa a ti cuando revisas el top 5%. Este archivo es tuyo: edítalo y vuelve a correr.
+version: "1.0"
 
 # Casos al mes que el equipo puede revisar. Es una marca, no un corte: la cola sale completa.
 tamano_cola: 20
 
-# Expertos. activo: true/false. peso: multiplica su opinión (0.5 la reduce a la mitad).
-# Si varios expertos comparten tipología, cuenta la opinión más fuerte.
-# tipologia: código del catálogo prompts/patrones_investigacion.md.
+# Cuánto pesa cada nivel de importancia. Una variable "baja" casi no sube a nadie, aunque su valor sea extremo.
+importancia: {alta: 3.0, media: 2.0, baja: 0.2}
+
+# Cuánto vota cada experto sobre tus variables. 0 lo apaga, y su comportamiento se sigue midiendo en el informe.
 expertos:
-  patrimonial: {activo: true, peso: 1.0, tipologia: FI-01}   # abonos muy por encima del haber
-  acumulacion: {activo: true, peso: 1.0, tipologia: FI-01}   # saldo que crece más de lo que el haber explica
-  listas:      {activo: true, peso: 1.0, tipologia: AML-04}  # depositantes en listas negativas
-  paso:        {activo: false, peso: 1.0, tipologia: AML-03}  # entra y sale en el mismo mes; apagado: no mejoró la cola
-  cambio:      {activo: true, peso: 1.0, tipologia: AML-06}  # salto frente a su propia historia
+  nivel: 1.0           # qué tan raro es el valor frente a los demás casos de la cola
+  cambio: 1.0          # cuánto se movió frente a la historia de la misma persona
 
-# Puntos extra, de 0 a este valor según la intensidad (0 a 1) de cada experto.
-# Aquí se decide el foco: subir patrimonial pone el desbalance patrimonial más arriba.
-puntos_extra:
-  patrimonial: 2.0
-  atipicidad: 0        # percentil IF + VAE; apagado: no mejoró la cola. Solo desempata
+# Crítica: tiene una variable "siempre arriba". Alta o media: alguna variable de importancia alta o media está fuera de lo
+# normal, y es alta desde estos puntos (de 0 a 10). Baja: ninguna lo está, aunque un modelo le dé puntos.
+criticidad: {alta: 5.0}
 
-# Experto opcional: un modelo de lenguaje libre que corre dentro de este equipo y lee la tabla del caso.
-# Sus instrucciones están en prompts/experto_llm.md. Cómo instalarlo: agentic/README.md.
-modelo_lenguaje:
-  activo: false
-  archivo: ""          # ruta del archivo .gguf en este equipo
-  puntos: 1.0          # puntos extra, de 0 a este valor
+# Hay dos listas y el programa elige sola: `sintetica` cuando la corrida es sintética y `real` con tu base.
+#
+# Cada variable lleva:
+#   nombre:       como quieres leerla en el dashboard
+#   columna:      nombre exacto de la columna en la base
+#   importancia:  alta, media o baja
+#   entre:        (opcional) columna por la que se divide; abonos entre haber mide el desbalance
+#   sentido:      (opcional) sube o baja: hacia dónde preocupa. Si no lo pones, es sube
+#   siempre_arriba_desde: (opcional) con este valor o más en cualquier mes de los últimos 12, el caso va arriba sí o sí
+#   nota:         (opcional) lo que tú mirarías; la leen los modelos de lenguaje
+variables:
+  sintetica:
+    - nombre: Interacciones con listas negativas
+      columna: depositantes_lista
+      importancia: alta
+      siempre_arriba_desde: 1
+      nota: Personas en listas negativas que le depositan o reciben de él.
+    - nombre: Desbalance patrimonial
+      columna: monthly_transactions_amount
+      entre: income
+      importancia: alta
+      nota: Recibe mucho más de lo que gana, sostenido por varios meses. Un solo mes suele ser una venta o una gratificación.
+    - nombre: Saldo frente al haber
+      columna: account_balance
+      entre: income
+      importancia: media
+      nota: Acumula más de lo que su haber explica.
+    - nombre: Endeudamiento
+      columna: deuda_total
+      entre: income
+      importancia: baja
+      nota: Sale atípico, pero por sí solo no me interesa.
+    - nombre: Sobregiros
+      columna: overdraft_count
+      importancia: baja
+      nota: Saldo negativo; por sí solo no me interesa.
 
-# Severidad base por tipología (1 baja, 2 media, 3 alta) y ajuste según la intensidad del experto.
-severidad: {FI-01: 3, AML-04: 3, AML-03: 3, AML-06: 2}
-ajuste:
-  fuerte:   {desde: 0.60, factor: 1.0}
-  moderado: {desde: 0.35, factor: 0.6}
-  debil:    {desde: 0.15, factor: 0.3}
+  # Marc: llena esta lista con los nombres de tus columnas. Copia el formato de arriba.
+  # Mientras esté vacía, una corrida real sale con el orden estadístico y el log lo avisa.
+  real: []
 
-# Puntos que suma cada agravante y resta cada atenuante del catálogo. 0 lo apaga.
-# AG-02 (varios meses) y AG-03 (IF y VAE coinciden) quedaron en 0: no mejoraron la cola en las pruebas.
-agravantes: {AG-01: 1, AG-02: 0, AG-03: 0, AG-04: 1, AG-05: 1, AG-07: 1}
-atenuantes: {AT-01: 1, AT-02: 1, AT-03: 1, AT-04: 1}
-
-# Puntos mínimos por criticidad.
-criticidad: {critica: 5, alta: 3, media: 1.5}
+# Modelos de lenguaje libres que corren dentro de este equipo. Leen tu lista, tus notas y prompts/experto_llm.md.
+# Cómo instalarlos: agentic/README.md. archivo: nombre del .gguf en agentic/modelos/.
+# peso: cuánto vota. Con 0 no mueve la cola, pero el informe muestra cómo se comporta con tus datos.
+# De los siete que se probaron se quedó uno; el porqué está en evaluacion/README.md.
+modelos_lenguaje:
+  - {nombre: Qwen3.5 4B, archivo: Qwen3.5-4B-Q4_K_M.gguf, peso: 1.0}

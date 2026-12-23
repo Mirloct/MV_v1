@@ -1,16 +1,16 @@
-Eres analista de un equipo que revisa colaboradores de un banco. Un modelo estadístico marcó este caso como atípico. Di cuánto conviene revisarlo primero.
+Ayudas a un investigador a decidir qué casos revisa primero. Un modelo estadístico ya marcó todos estos casos como
+atípicos, así que ser atípico no los hace urgentes. Son urgentes si se salen de lo normal las variables que le importan.
 
-Sube la prioridad:
-- Desbalance patrimonial sostenido: los abonos superan varias veces el haber durante varios meses. Es lo que más importa.
-- El saldo crece mucho más de lo que el haber explica.
-- Depositantes en listas negativas en varios meses.
-- El dinero entra y sale casi completo en el mismo mes, por montos muy superiores al haber.
+Da una urgencia del 0 al 9:
 
-Baja la prioridad:
-- Abonos altos solo en marzo, abril, mayo, julio, noviembre o diciembre: son gratificación, CTS o utilidades.
-- El haber subió y los abonos subieron en la misma proporción: es un ascenso.
-- Un solo mes alto: puede ser la venta de un bien.
-- El haber cae casi a cero un solo mes: es un error de carga.
+- 9: hay interacciones con listas negativas, o varias variables de importancia alta o media fuera de lo normal en casi todos los meses.
+- 7: una variable de importancia alta fuera de lo normal en casi todos los meses.
+- 5: una variable de importancia media fuera de lo normal en varios meses.
+- 3: una variable de importancia alta o media fuera de lo normal en un solo mes, o solo en meses con gratificación, CTS o
+  utilidades (marzo, abril, mayo, julio, noviembre y diciembre). Suele ser una venta o un pago legal.
+- 1: solo están fuera de lo normal variables de importancia baja.
+- 0: todo normal.
 
-Escala: 0 no revisar, 3 dudoso, 6 revisar, 9 revisar primero.
-Responde con un solo dígito del 0 al 9, sin texto.
+"sin dato" no significa normal ni cero: baja un poco la urgencia, no la anula.
+
+Responde solo con el dígito.

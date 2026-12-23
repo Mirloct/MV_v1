@@ -16,16 +16,27 @@ the later one says so, but earlier numbers are not deleted.
 * **Request (Marc):** ingestion, standardisation, IF + VAE, top 5%, then an agent that re-orders it with a focus
   on patrimonial imbalance, and only then the dashboards. Editable folder, at least five test iterations to
   drop experts that add nothing, free light models, and a CSV of past alerts that the next run leaves out.
-* **Agent:** `agentic/` (experts, gate, page, audit log, no-network guard). Order: criticality, points,
-  confirmed before, combined percentile. Weights in `agentic/config/prioridades.yaml`.
-* **Removed by evidence:** pass-through accounts, IF + VAE percentile, repeated months and detector agreement
-  did not improve the queue in ten synthetic iterations. Results in `agentic/evaluacion/README.md`.
-* **Language models:** seven open models were tried in five iterations. The best one added +0.010 NDCG@20 on six
-  fresh banks (95% CI -0.002 to 0.024), so none is in the mixture. One can be switched on from the priorities file.
+* **Owner correction, same day:** a first version ranked with hand-written typologies, severities and points. Marc
+  rejected it: the anomaly score already lifts people with heavy debt, and what is needed is that the owner's own
+  list of variables decides. That version was removed.
+* **Agent:** `agentic/` ranks by the list in `agentic/config/prioridades.yaml`, with one list for synthetic runs and
+  one for real runs. Dealings with listed people always come first. Debt or overdrafts alone stay at the bottom.
+  An empty real list stops only the agent, with its reason in the log.
+* **Language models:** seven open models were compared on 25 synthetic banks (five distributions, five iterations) by
+  NDCG@5 on the owner's important cases and by what each adds to the group. Qwen3.5 4B stays: +0.034 on 25 fresh banks
+  (95% CI +0.003 to +0.070). The other six share 66% to 89% of their top cases and leave. If its file is not
+  installed, the owner's variables rank alone and the page says so. `py -m agentic.instalar` brings the model and its
+  Windows engine from this repository's Releases and checks their SHA-256; main.py never downloads anything.
+* **Report:** every run's report has a chapter on how each model behaved: priority cases it lifts, overlap with the
+  others, what it changes in the queue and hits against reviewed cases.
+* **Synthetic panel:** `business_columns=True` (used by main.py) adds `depositantes_lista` and `deuda_total` from their own
+  random stream; the other columns stay byte-identical and direct callers of the generator see no change.
 * **Dashboard:** opens on "Cola completa", the whole queue in the agent's order.
 * **Past alerts:** `alertas_pasadas/alertas_pasadas.csv`. A person returns only for a month never alerted.
 * **Fallback:** if the agent fails the dashboard keeps the statistical order.
 * The analyst dashboard no longer requests Google Fonts.
+* **scikit-learn 1.10:** it deprecated `C` in `LogisticRegression`, which failed the three event-supervision tests of the
+  `latest-deps` job. `src/utils/sklearn_compat.py` uses `alpha = 1 / C` where it exists; results are the same.
 
 ## 2026-12-14 — Owner decisions applied: person ID, review memory, stage B queue
 

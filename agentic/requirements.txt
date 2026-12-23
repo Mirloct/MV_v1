@@ -1,2 +1,5 @@
-# Solo para el modelo de lenguaje opcional. La mezcla de reglas usa lo que ya instala requirements.txt.
-llama-cpp-python>=0.3.35
+# Motor de los modelos de lenguaje. Corre dentro del mismo proceso, sin servidor. El resto ya está en requirements.txt.
+# El índice extra trae el paquete listo para Windows; el de PyPI pide compilar con Visual Studio.
+--extra-index-url https://abetlen.github.io/llama-cpp-python/whl/cpu
+--prefer-binary
+llama-cpp-python==0.3.38

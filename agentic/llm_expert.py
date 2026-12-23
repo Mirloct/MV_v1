@@ -1,56 +1,83 @@
-"""Optional expert: a small local language model reads the case table and gives a priority from 0 to 9.
+"""Optional experts: small local language models read each case and the owner's list, and give an urgency from 0 to 9.
 
-Inputs: a GGUF file on this machine, prompts/experto_llm.md and one v3 case.
+Inputs: GGUF files on this machine, prompts/experto_llm.md, the owner's list and the v3 cases.
 Created: 2026-12-22
 
-The intensity is the expected digit under the model's own probabilities for the next token, so there is
-no free text to parse and one case costs one prompt evaluation. The model runs inside this process.
+The urgency is the expected digit under the model's own probabilities for the next token, so there is
+no free text to parse and one case costs one prompt evaluation. The models run inside this process.
 """
 from __future__ import annotations
 
 import re
 import statistics
+import time
 from pathlib import Path
 
 import numpy as np
 
+from agentic.experts import series
+
 PROMPT = Path(__file__).parent / "prompts" / "experto_llm.md"
-MONTHS_SHOWN = 9
+MONTHS_SHOWN = 5
+MONTH_NAMES = ("ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic")
 TABLE_MARK = "\n\nCaso:\n"
 
 
-def _ratio(top, bottom) -> str:
-    return "sin dato" if top is None or not bottom else f"{top / bottom:.1f}"
+def instructions(prompt: str, variables: list[dict]) -> str:
+    """The owner's prompt followed by the owner's list."""
+    lines = [f"- {v['nombre']} (importancia {v['importancia']}). {v.get('nota', '')}".rstrip() for v in variables]
+    return prompt.strip() + "\n\nLista de variables:\n" + "\n".join(lines)
 
 
-def case_table(case: dict, columns: dict) -> str:
-    """Last months as ratios to the salary, up to the representative month. No identifier or amount is included."""
-    rows = [r for r in case["history"] if r["period"] <= case["representative_period"]][-MONTHS_SHOWN:]
-    lines = ["mes | abonos en veces el haber mediano | cargos entre abonos | saldo en veces el haber mediano | haber "
-             "frente a su mediana | depositantes en listas"]
-    get = lambda row, concept: row.get(columns.get(concept))  # noqa: E731
-    known = [v for v in (get(r, "haber_mensual") for r in rows) if v]
-    salary = statistics.median(known) if known else None
-    for row in rows:
-        listed = get(row, "n_depositantes_lista_negativa")
-        lines.append(" | ".join([row["period"], _ratio(get(row, "abonos_mes"), salary),
-                                 _ratio(get(row, "cargos_mes"), get(row, "abonos_mes")), _ratio(get(row, "saldo_medio"), salary),
-                                 _ratio(get(row, "haber_mensual"), salary), "sin dato" if listed is None else f"{listed:.0f}"]))
-    return "\n".join(lines)
+def _amount(value: float) -> str:
+    return f"{value:.0f}" if abs(value) >= 10 or value == int(value) else f"{value:.1f}"
 
 
-def opinions(document: dict, columns: dict, model, instructions: str) -> dict[str, dict]:
-    """Per case, the share of the queue the model finds less urgent. Its raw digits sit in a narrow band, so only order counts."""
-    raw = {c["case_id"]: model.intensity(instructions, case_table(c, columns))[0] for c in document["cases"]}
+def _outside(value: float, usual: float, falls: bool) -> bool:
+    """Twice the usual value, or half of it for a variable that worries when it falls."""
+    return value < usual / 2 if falls else value > 2 * usual
+
+
+def _line(case: dict, variable: dict, queue_usual: float) -> str:
+    head, falls = f"- {variable['nombre']} (importancia {variable['importancia']})", variable.get("sentido") == "baja"
+    values = series(case, variable)
+    if not values:
+        return f"{head}: sin dato"
+    past, last = [v for _, _, v in values[:-MONTHS_SHOWN]], values[-MONTHS_SHOWN:]
+    before = statistics.median(past) if past else queue_usual
+    usual = min(before, queue_usual) if falls else max(before, queue_usual)
+    hits = [(month, v) for _, month, v in last if _outside(v, usual, falls)]
+    if not hits:
+        return f"{head}: normal"
+    months = ", ".join(f"{MONTH_NAMES[int(month[4:]) - 1]} {_amount(v)}" for month, v in hits)
+    return f"{head}: FUERA DE LO NORMAL {len(hits)} de {len(last)} meses ({months}); antes {_amount(before)}"
+
+
+def case_tables(cases: list[dict], variables: list[dict]) -> dict[str, str]:
+    """What each model reads of a case: listed variables only, no identifier."""
+    usual = []
+    for variable in variables:
+        known = [v for case in cases for _, _, v in series(case, variable)]
+        usual.append(statistics.median(known) if known else 0.0)
+    return {case["case_id"]: "\n".join(_line(case, v, u) for v, u in zip(variables, usual)) for case in cases}
+
+
+def urgency(tables: dict[str, str], model, text: str) -> tuple[dict[str, float], float]:
+    """Per case, the share of the queue the model finds less urgent, and the seconds spent per case.
+
+    The raw digits sit in a narrow band that changes with the model, so only their order counts.
+    """
+    start = time.perf_counter()
+    raw = {key: model.intensity(text, table)[0] for key, table in tables.items()}
+    seconds = (time.perf_counter() - start) / max(len(raw), 1)
     values = np.array(list(raw.values()))
-    return {key: {"intensity": round(float((values < value).mean()), 4), "detail": f"más urgente que el {(values < value).mean():.0%} de la cola",
-                  "evidence": ["/history"]} for key, value in raw.items()}
+    return {key: round(float((values < value).mean()), 4) for key, value in raw.items()}, seconds
 
 
 class LocalModel:
     def __init__(self, path: str, threads: int | None = None):
         if not Path(path).is_file():
-            raise ValueError(f"modelo_lenguaje.archivo {str(path)!r} does not exist on this machine")
+            raise ValueError(f"modelos_lenguaje: the file {str(path)!r} does not exist on this machine")
         import jinja2.sandbox
         from llama_cpp import Llama
 

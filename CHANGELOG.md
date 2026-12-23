@@ -26,7 +26,7 @@ the later one says so, but earlier numbers are not deleted.
   NDCG@5 on the owner's important cases and by what each adds to the group. Qwen3.5 4B stays: +0.034 on 25 fresh banks
   (95% CI +0.003 to +0.070). The other six share 66% to 89% of their top cases and leave. If its file is not
   installed, the owner's variables rank alone and the page says so. `py -m agentic.instalar` brings the model and its
-  Windows engine from this repository's Releases and checks their SHA-256; main.py never downloads anything.
+  Windows engine from this repository's Releases and checks their SHA-256; main.py never downloads the model. On Windows `requirements.txt` also installs the engine from there.
 * **Report:** every run's report has a chapter on how each model behaved: priority cases it lifts, overlap with the
   others, what it changes in the queue and hits against reviewed cases.
 * **Synthetic panel:** `business_columns=True` (used by main.py) adds `depositantes_lista` and `deuda_total` from their own

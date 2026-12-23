@@ -84,6 +84,7 @@ De siete modelos libres se quedó uno, **Qwen3.5 4B** (licencia Apache 2.0, 2.6 
    deja listos. No necesitas otra página, una cuenta ni un compilador. Es el único paso que usa internet, y no envía datos tuyos.
 2. Corre `main.py`. Si el modelo no está, la cola sale solo con tus variables, y la página y el informe lo avisan.
 
+En Windows, `py -m pip install -r requirements.txt` ya instala el motor desde el mismo lugar; el modelo siempre llega con el paso 1.
 En Mac o Linux el modelo sale del mismo lugar y el motor, de `agentic/requirements.txt`.
 
 El archivo es la versión `Q4_K_M` que preparó [Unsloth](https://huggingface.co/unsloth/Qwen3.5-4B-GGUF) a partir de

@@ -462,6 +462,9 @@ costo:
 
 ### 4.4 Tiempos por fase (corrida de referencia)
 
+> Tabla histórica de agosto, con una corrida `--quick` sintética. La medición a escala del 2026-12-23 (480,000 filas) está en
+> `CHANGELOG.md`: con muchos datos, el tuneo de IF y VAE sí domina.
+
 | Fase | Duración |
 | --- | --- |
 | 2 — carga/generación | 1.76 s |

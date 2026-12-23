@@ -136,7 +136,8 @@ this to populate the OOT deliverable's `top_5_variables` column (see
 
 Encodes `X` to latent means, reduces to 2D (**UMAP** when `umap-learn` is
 importable, else **PCA**; a 2D latent is plotted directly, a 1D latent is padded)
-and scatters. Colored by labels `y` (0/1) when given, otherwise by the
+and scatters. At most 4,000 rows are drawn (`UMAP_MAX_POINTS`): above 4,096 umap-learn compiles its
+approximate neighbour search, which took almost 10 minutes on a laptop. Colored by labels `y` (0/1) when given, otherwise by the
 reconstruction-error anomaly score. Returns the absolute PNG path.
 
 `reconstruction_error_by_feature(detector, X, feature_names=None, out_dir=..., max_samples=2000, top_n=30, ...) -> dict`

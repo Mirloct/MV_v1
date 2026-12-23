@@ -345,6 +345,12 @@ flowchart TD
 default 0.1) from a densified copy of `X`, trains for `epochs`, and reports
 per-epoch train/val loss.
 
+### Threads and batches
+
+`fit` uses at most two threads (`_FIT_THREADS`) and restores the previous number at the end. The networks are small, so more
+threads mostly wait for each other: with one per core, another busy program turned 0.6 s epochs into 27 s. Batches are taken in
+one step, in the same order as before, so losses do not change.
+
 ### Per-epoch `checkpoint.pth`
 
 After **every** epoch, `<checkpoint_dir>/checkpoint.pth` is written atomically

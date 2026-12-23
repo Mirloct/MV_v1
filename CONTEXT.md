@@ -8,9 +8,14 @@ file stays short enough to read in full before touching code.
 
 ## Purpose
 
-State review (2026-11-29): see `docs/state_machine_inventory.md` (32 families),
+**The unsupervised model leads.** Isolation Forest and VAE learn without labels, score everyone and choose the top 5%. The local
+agent only re-orders that group, and labels and memories are read after selection. Current architecture, phase by phase:
+`docs/arquitectura_dos_etapas.md`. The one place where labels could act earlier is `tune_with_labels: auto`, which selects IF
+parameters against reviewed labels once gate 4.5 authorises them; without a labels file it does nothing.
+
+State review (2026-11-29): see `docs/state_machine_inventory.md` (35 families),
 `docs/state_machine_review_2026-11-29.md` (evidence/resume) and
-`docs/execution_ml_agents_copilot.md` (ML commands through external agents;
+`docs/execution_ml_agents_copilot.md` (optional external agent;
 specialized Copilot Studio setup, batching, consolidation and publication).
 Canonical publication requires `agent_triage/active_run.json` ownership:
 main starts preparing and registers awaiting_agent only when the package exists;
@@ -88,6 +93,11 @@ Modelo-v0.1/
 ├── CONTEXT.md              # this file — current architecture/contracts
 ├── CHANGELOG.md            # dated history: fixes, measurements, decisions
 ├── .gitignore              # artifacts/ and caches stay out of version control
+├── configs/                # pipeline.yaml (columns, percentiles, memories, agent)
+├── agentic/                # local agent: owner's list, experts, language model and its installer
+├── alertas_pasadas/        # person-months already alerted (CSV gitignored)
+├── review_memory/          # discarded and confirmed cases (files gitignored)
+├── schemas/                # contracts of the top 5% and of the agent answer
 ├── src/
 │   ├── data/               # panel loader + synthetic generator
 │   ├── preprocessing/      # pipeline (transforms, panel features, ratios) + diagnostics + linear_scaling

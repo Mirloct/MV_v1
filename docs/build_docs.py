@@ -21,8 +21,8 @@ docs/documentation.html. Do not hand-edit the generated HTML.
 
 Data sources / inputs: versioned README, CONTEXT, CHANGELOG and docs Markdown.
 Created: 2026-08-22
-Last modified: 2026-11-29
-Changelog: 2026-11-29 — include investigative architecture, evidence and wiki index.
+Last modified: 2026-12-23
+Changelog: 2026-12-23 — current architecture page; a stray table row no longer hangs the build. 2026-11-29 — include investigative architecture, evidence and wiki index.
 """
 
 from __future__ import annotations
@@ -39,8 +39,9 @@ OUTPUT_PATH = PROJECT_ROOT / "docs" / "documentation.html"
 # here is the order the sections and the table of contents are rendered in.
 DOCS: list[tuple[str, str, str]] = [
     ("README.md", "readme", "README.md"),
+    ("docs/arquitectura_dos_etapas.md", "architecture", "Arquitectura vigente"),
     ("docs/runbook_despliegue_paso_a_paso.md", "runbook-tester", "Runbook de despliegue paso a paso"),
-    ("docs/execution_ml_agents_copilot.md", "execution-agents", "Ejecución ML → agentes y Copilot Studio"),
+    ("docs/execution_ml_agents_copilot.md", "execution-agents", "Agente externo opcional: Copilot Studio"),
     ("agentic/README.md", "agentic", "Agente local de priorización"),
     ("agentic/evaluacion/README.md", "agentic-evidence", "Evidencia de los expertos"),
     ("alertas_pasadas/README.md", "past-alerts", "Alertas pasadas"),
@@ -360,7 +361,7 @@ def render_blocks(lines: list[str], doc_id: str) -> tuple[str, list[tuple[int, s
                     break
                 leading_ws = len(raw) - len(raw.lstrip(" "))
                 mu, mo = _UL_RE.match(ls), _OL_RE.match(ls)
-                if (mu or mo) and leading_ws == 0:
+                if (mu or mo) and (leading_ws == 0 or not current_item):
                     if current_item:
                         items.append(" ".join(current_item))
                     current_item = [mo.group(2) if mo else mu.group(2)]
@@ -386,7 +387,9 @@ def render_blocks(lines: list[str], doc_id: str) -> tuple[str, list[tuple[int, s
             continue
 
         # Paragraph: consume consecutive non-block-start lines.
-        para_lines = []
+        # The first line is always taken: a table row that no branch above accepted would loop forever.
+        para_lines = [stripped]
+        i += 1
         while i < n and not _is_block_start(lines[i]):
             para_lines.append(lines[i].strip())
             i += 1

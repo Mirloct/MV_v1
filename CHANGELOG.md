@@ -11,7 +11,7 @@ the later one says so, but earlier numbers are not deleted.
 
 ---
 
-## 2026-12-23 — Full review: five bugs fixed, bottlenecks removed
+## 2026-12-23 — Full review: bugs fixed, bottlenecks removed, documentation rewritten
 
 * **Request (Marc):** an exhaustive review for bottlenecks, optimisations and bugs, after merging PR 42.
 * **Bug, alerted months:** `write_agent_export` looked only at the fused score to say in which months a case was
@@ -36,6 +36,12 @@ the later one says so, but earlier numbers are not deleted.
 * **UMAP figures:** at most 4,000 points, below the size at which umap-learn compiles its approximate search. That
   compilation took almost 10 of the 19 minutes of the first run on Marc's laptop.
 * **P95 workbook:** checked from the file's own XML instead of parsing every cell again.
+* **Documentation (Marc: update it all, including architecture and execution):** `docs/arquitectura_dos_etapas.md` now describes
+  the current run phase by phase. README, runbook, practical guide, state inventory and wiki follow it: installation of the
+  language model, the owner's list, past alerts, review memory, and the external agent as an option. They open with the
+  owner's principle, "La corrida prioriza el no supervisado": IF and VAE choose the top 5%, the agent only re-orders it.
+  Stale facts corrected: the default fusion rule is Cauchy, not the mean, and the analyst page does not wait for an agent.
+* **Documentation builder:** a table row after a blank line made `docs/build_docs.py` loop forever while its memory grew.
 * **Scale run:** SCALE_PLACEHOLDER
 
 ## 2026-12-22 — Local mixture of experts orders the top 5%; past alerts do not repeat (ADR-003)

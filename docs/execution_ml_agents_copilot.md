@@ -5,6 +5,11 @@ triage/*.md/json, resultados externos y documentación Microsoft enlazada.
 Creado: 2026-11-29. Modificado: 2026-12-01 (sección 6: re-chequeo en datos reales). Estado: ML/exportación/validación/publicación locales;
 integración del tenant Copilot descrita para configurar, no desplegada.
 
+> **Flujo opcional.** Desde el 2026-12-22 la corrida normal usa el [agente local](../agentic/README.md) dentro de
+> `main.py`, y el dashboard se publica sin esperar a nadie. Este manual sirve solo si decides usar un agente externo, como
+> Copilot. En ese caso los datos salen de tu equipo y necesitas autorización. El flujo vigente está en
+> [arquitectura](arquitectura_dos_etapas.md).
+
 ## 1. Responsabilidades y orden completo
 
 El modelo descubre atipicidad; el agente selecciona relevancia investigativa;

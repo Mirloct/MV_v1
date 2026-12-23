@@ -24,30 +24,32 @@ antemano:
 
 Sus puntajes se pasan a una misma escala (p-valores conformales) y se **funden**
 en uno (regla Cauchy). Las personas del 5 % más raro del último tramo de meses
-(P95 del periodo OOT) forman la **cola de candidatos**. Un agente (Copilot) lee
-la evidencia de cada candidato y elige cuáles merecen revisión, con motivos. El
-analista investiga en un dashboard HTML.
+(P95 del periodo OOT) forman la **cola de candidatos**. Ese paso no usa etiquetas:
+el modelo **no supervisado** decide quién entra.
+
+Después, un **agente local** ordena esa cola con tu lista de variables. No agrega ni
+quita personas. El analista investiga en un dashboard HTML. Nada sale del equipo.
 
 Raro **no** es fraude. El modelo prioriza; la persona decide.
 
 ```mermaid
 flowchart LR
     P1[1 Máquina] --> P2[2 Humo sintético] --> P3[3 Panel real] --> P4[4 Configurar]
-    P4 --> P5[5 Corrida real] --> P6[6 Leer resultados] --> P7[7 Agente]
-    P7 --> P8[8 Publicar dashboard] --> P9[9 Auditoría R-07]
+    P4 --> P5[5 Corrida real] --> P6[6 Leer resultados] --> P7[7 Revisar la cola]
+    P7 --> P8[8 Anotar lo revisado] --> P9[9 Auditoría R-07]
     P9 --> P9b[9b Devolver lo revisado]
     P6 --> P10[10 Paquete de evidencia] --> P11[11 Qué reportar]
 ```
 
 | Paso | Tiempo aproximado | Necesitas |
 |---|---|---|
-| 1 Máquina | 10–20 min | Python 3.12+, red a PyPI o un espejo interno |
-| 2 Humo sintético | 10–20 min (más ~8 min si corres los tests) | Nada más |
+| 1 Máquina | 10–20 min | Python 3.12+, red a PyPI y a GitHub, 2.6 GB de disco para el modelo |
+| 2 Humo sintético | 5–20 min (más ~8 min si corres los tests) | Unos 7 GB de memoria libre |
 | 3 Panel real | 5 min | El CSV del mart |
 | 4 Configurar | 15 min | Nombres reales de columnas |
 | 5 Corrida real | Horas, según filas y CPU | Tiempo de máquina |
 | 6 Leer resultados | 30–60 min | El paso 5 terminado |
-| 7–8 Agente y dashboard | Según el tenant | Copilot configurado, política aprobada |
+| 7–8 Cola y revisión | Según el equipo | Un analista |
 | 9 Auditoría R-07 | Lo que tarde el analista en 100 casos | Un analista |
 | 9b Devolver lo revisado | 10 min por tanda | Los casos cerrados con su `resultado` |
 | 10 Paquete de evidencia | 20 min más una revisión | Claude en el entorno aislado |
@@ -56,9 +58,10 @@ flowchart LR
 
 ```powershell
 py -m pip install -r requirements-dev.txt     # 1
+py -m agentic.instalar                        # 1  modelo de lenguaje, una sola vez
 py main.py --quick --no-live-view             # 2  humo sintético
 Copy-Item RUTA\panel.csv artifacts\data\data.csv   # 3  y borra los dos restos sintéticos
-# 4  editar configs/pipeline.yaml
+# 4  editar configs/pipeline.yaml y agentic/config/prioridades.yaml
 py main.py --no-live-view                     # 5  corrida real; leer artifacts/reports (6)
 py tools/pattern_memory.py intake casos.xlsx  # 9b cuando haya casos revisados
 py tools/real_data_evidence_packet.py build --run   # 10
@@ -74,11 +77,15 @@ py tools/real_data_evidence_packet.py build --run   # 10
 py --version                          # 3.12 o superior
 py -m pip install -r requirements-dev.txt
 py setup_validator.py                 # revisa versión y paquetes
+py -m agentic.instalar                # baja el modelo de lenguaje (2.6 GB) y comprueba que llegó completo
 py main.py --help                     # debe imprimir las opciones
 ```
 
 **Por qué.** El proyecto usa versiones mínimas de pandas, scikit-learn, torch y
 otros paquetes. Si falta uno, una fase posterior falla horas después. Mejor saberlo ahora.
+
+El modelo de lenguaje y su motor salen de los Releases de este mismo repositorio. No necesitas
+otra página, una cuenta ni un compilador. La instalación baja archivos y no envía datos tuyos.
 
 **Qué eliges**
 
@@ -122,7 +129,9 @@ va a carpetas `_dev` y nunca pisa los modelos oficiales.
 
 **Sale bien si** la consola termina con `PIPELINE COMPLETE - artifact locations:`
 y el log dice `CORRIDA DE DESARROLLO (datos sintéticos)`. En una máquina de 4 núcleos
-tarda unos 13 minutos; la primera vez, el paso del mapa 2D (UMAP) compila y tarda más.
+tarda unos 13 minutos. En la laptop de Marc (Ryzen 7, 16 GB) la segunda corrida tardó 5 minutos.
+Si repites la prueba con los mismos datos, la cola sale vacía: esos meses ya se alertaron. Para verla otra
+vez, borra `alertas_pasadas/alertas_pasadas_sintetico.csv`.
 
 **Si falla.** Abre `artifacts/logs/execution.log` y busca la primera línea `ERROR`.
 Casi siempre es un paquete o la memoria.
@@ -211,6 +220,13 @@ diagnostic:
 lista las columnas. `fusion.own_history` (detector de historia propia) sigue apagada por la regla
 del proyecto: no se cambia un default hasta la corrida real. El IF ya lee los montos sin transformar.
 
+**Tu lista de variables.** En `agentic/config/prioridades.yaml` llena `variables.real` con los nombres
+exactos de tus columnas. Copia el formato de la lista `sintetica`. A las listas negativas ponles
+`siempre_arriba_desde: 1` para que vayan arriba sí o sí, y a la deuda, `importancia: baja`. Mientras `real`
+esté vacía, la corrida termina bien, pero la cola sale con el orden estadístico.
+
+`entity_column` se lee como texto, así que `000123` conserva sus ceros.
+
 **Sale bien si** la corrida del paso 5 arranca y el log muestra
 `Configuration file: ... | sources: {...}` con tus valores.
 
@@ -247,15 +263,15 @@ entran por `--labels-path` y la compuerta 4.5 decide si se pueden usar.
 **Novedad.** Cada corrida re-chequea los defaults con anomalías plantadas en tu panel (diagnóstico,
 no cambia la cola) y escribe la tarjeta del modelo, la ficha de datos y la hoja de auditoría.
 
-**Sale bien si** termina con `PIPELINE COMPLETE - artifact locations:` y la línea
-`P95 agent evidence:` trae una ruta (no `unavailable`).
+**Sale bien si** termina con `PIPELINE COMPLETE - artifact locations:` y el log dice
+`Agent queue:` con el número de casos ordenados.
 
 **Si falla**
 
 - `chronological_split needs at least ...`: hay pocos meses. Consigue más o baja `--n-oot-periods`.
 - `data.document_type_column ... no existe en el panel`: corrige el nombre en el paso 4.
-- `P95 agent evidence: (unavailable ...)`: la fase 9a falló. El resto del reporte
-  sigue, pero **no** se envía nada al agente hasta repetir la corrida con la causa corregida.
+- `P95 agent evidence: (unavailable ...)`: la fase 9a falló. El reporte sigue, pero sin top 5% no hay
+  cola nueva. Corrige la causa y repite la corrida.
 - Corrida cortada a la mitad: vuelve a correr el mismo comando. Optuna retoma donde quedó.
 
 ---
@@ -292,55 +308,54 @@ archivo dice `switch`, anótalo para el paso 11; decide Pablo, por PR.
 
 ---
 
-## Paso 7. Entregar la cola al agente (Copilot)
+## Paso 7. Revisar la cola ordenada
 
-**Qué haces.** Toma la ruta de `P95 agent evidence` del resumen final. La carpeta
-`artifacts/reports/agent_triage/RUN_ID/` trae `cases.json`, `instructions.json`,
-`manifest.json` y `batches/batch_00001.json`, etc. Cada lote va al agente con
-`instructions.json`, el diccionario y la política. La receta completa del tenant
-está en [Ejecución ML → agentes](execution_ml_agents_copilot.md), secciones 3 y 4.
+**Qué haces.** Abre `artifacts/reports/analyst_dashboard.html`. Los casos ya vienen en
+el orden del agente, con criticidad y motivo. Para ver por qué quedó así cada uno, abre
+`artifacts/reports/agent_decisions/RUN_ID/attempt_0001/decisiones.html`; la misma cola
+está en `cola_priorizada.csv` para Excel.
 
-**Por qué.** El modelo encuentra lo raro; el agente lee la historia de cada
-candidato y dice si merece revisión y por qué. Un lote por vez, para no perder
-casos por límites de tamaño.
+**Por qué.** El modelo no supervisado encuentra lo raro y elige quién entra. El agente
+solo decide a quién miras primero, según `agentic/config/prioridades.yaml`.
 
 **Qué eliges**
 
-- Política `draft/shadow` hasta que los criterios estén aprobados: el agente solo
-  se abstiene y no publica nada. `approved/review` permite publicar.
-- Lotes pequeños (25 personas como máximo) si el tenant corta por tamaño.
+- Cuántos casos revisas al mes: `tamano_cola` (20). Es una marca, no un corte.
+- Otra lista de variables, sin volver a entrenar:
+  `py -m agentic.run --top5 artifacts/reports/top5_investigation/RUN_ID/top5_investigation.json`.
+- Cuántos casos lee el modelo de lenguaje: `casos_por_modelo` (100). Tarda cerca de 2 segundos por caso.
 
-**Novedad.** Junto al paquete queda `RUN_ID_case_stability.json` (cuántos reajustes devuelven cada caso a la cola); el dashboard lo lee en el paso 8.
+**Sale bien si** los casos con listas negativas están arriba y los que solo tienen deuda, abajo.
 
-**Sale bien si** tienes un único JSON consolidado con una decisión por cada `case_id`.
+**Si falla**
 
-**Si falla.** Un lote que no respondió no es un "no seleccionado": reintenta ese lote.
+- La cola sale con el orden estadístico: busca `agent_priorities` en `execution.log`. Lo más común es que
+  `variables.real` esté vacía o que un nombre de columna no exista.
+- Dice que el modelo de lenguaje no está: corre `py -m agentic.instalar`.
+- El equipo se queda sin memoria: cierra programas, o apaga el modelo de lenguaje con `modelos_lenguaje: []`.
+- La cola sale vacía: ya habías corrido esos mismos meses. Mira `alertas_pasadas/` en el paso 8.
 
 ---
 
-## Paso 8. Validar y publicar el dashboard
+## Paso 8. Anotar lo revisado para que no se repita
 
-**Qué haces**
+**Qué haces.** Cuando cierres un caso, agrega una fila por persona y mes en
+`review_memory/descartados/` o `review_memory/confirmados/`. Las columnas están en su
+[README](../review_memory/README.md). Sirve Excel o CSV, con `,` o con `;`.
 
-```powershell
-py scripts/validate_triage_results.py --cases artifacts/reports/agent_triage/RUN_ID/cases.json --response RUTA_LOCAL/decisiones.json --policy RUTA_LOCAL/policy.json
-py scripts/build_triaged_dashboard.py --cases artifacts/reports/agent_triage/RUN_ID/cases.json --response RUTA_LOCAL/decisiones.json --policy RUTA_LOCAL/policy.json
-```
+**Por qué.** La siguiente corrida marca esos casos. Además, `main.py` guarda solo en
+`alertas_pasadas/alertas_pasadas.csv` a cada persona y mes que ya salió, y no la repite
+salvo que el modelo la marque en un mes nuevo. Las dos memorias se leen después de
+puntuar: no cambian el modelo ni sus puntajes.
 
-**Por qué.** El primer comando revisa que la respuesta sea de esta corrida, que no
-falte ni sobre ningún caso y que la política sea válida. El segundo publica **solo**
-los seleccionados, con sus motivos.
+**Qué eliges.** Para volver a ver a alguien, borra su fila de `alertas_pasadas.csv`. Para
+repetir una corrida entera, borra las filas de su `run_id`.
 
-**Qué eliges.** Para revisar una corrida vieja sin tocar la actual, agrega
-`--out artifacts/reports/replay_historico.html` al segundo comando.
+**Sale bien si** el log de la siguiente corrida cuenta los casos que dejó fuera y el dashboard
+marca los descartados y confirmados.
 
-**Novedad.** La columna **Estabilidad**: "IF 3/3" = tres reajustes con otra semilla lo volvieron a poner en la cola. *Inestable* pide leer el caso con más cuidado, no lo descarta. *No medida* = sin reajustes, o el caso vino solo por la fusión.
-
-**Sale bien si** el dashboard abre, las pestañas muestran casos y el perfil
-descarga la historia completa.
-
-**Si falla.** El validador dice qué falta. Una corrida vieja se rechaza y **no**
-reemplaza la página actual: es intencional. No edites `active_run.json` a mano.
+**Agente externo.** El flujo con Copilot sigue disponible y es opcional. Saca datos de este
+equipo, así que no lo uses sin autorización. Está en [su manual](execution_ml_agents_copilot.md).
 
 ---
 
@@ -365,8 +380,9 @@ ciego, para que el analista no sepa cuál es cuál. Es la única forma honesta d
 **Novedad.** La hoja se escribe en cada corrida. `audit_worksheet_key.csv` (la clave del orden ciego) no se le da al analista. Se leen `.xlsx` y CSV con `;`.
 
 **Sale bien si** la siguiente corrida registra la compuerta 4.5 en el log
-(`Event-label gate 4.5:` en el resumen). Las etiquetas no ajustan nada hasta tener
-30 personas auditadas por debajo del corte.
+(`Event-label gate 4.5:` en el resumen). Las etiquetas no se usan hasta tener
+30 personas auditadas por debajo del corte. IF y VAE siempre se ajustan sin etiquetas; una vez
+autorizadas, solo ayudan a elegir los parámetros del IF. Para que ni eso ocurra: `--tune-with-labels off`.
 
 ---
 

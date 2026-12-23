@@ -1,7 +1,7 @@
 # Inventario de máquinas de estado y límites operativos
 
 Fuentes: main.py, src/, scripts/, configs/pipeline.yaml, integración vendorizada
-ifvae_diag, tests y GitHub API. Creado/modificado: 2026-11-29.
+ifvae_diag, tests y GitHub API. Creado: 2026-11-29. Modificado: 2026-12-23 (agente local y alertas pasadas).
 Este inventario cubre las familias de estados implementadas encontradas en el
 recorrido del código; no afirma haber probado todas sus combinaciones posibles.
 Los estados de la aplicación, del modelo, del transporte y del expediente son
@@ -18,7 +18,9 @@ dimensiones distintas. Un único enum global mezclaría estados válidos e incom
 | Tuning | artifacts/tuning; src/models/_optuna_storage.py | SQLite de Optuna; NullPool, no servidor multiusuario |
 | Artefactos/exportación | artifacts/reports | Archivos locales; paquetes versionados por run_id |
 | Propiedad de publicación | artifacts/reports/agent_triage/active_run.json | Registro requerido separado de logs; actualiza main bajo lock |
-| Dashboard analista | artifacts/reports/analyst_dashboard.html | HTML estático; sólo seleccionados validados |
+| Dashboard analista | artifacts/reports/analyst_dashboard.html | HTML estático; top 5% en el orden del agente local, o en el orden estadístico si el agente falla |
+| Agente local | agentic/; artifacts/reports/agent_decisions | Dentro del proceso de main.py; una carpeta por intento; agent_audit.jsonl encadenado por hash |
+| Alertas y revisiones | alertas_pasadas/; review_memory/ | CSV/Excel locales fuera de Git; se leen después de puntuar |
 | Casos y filtros | navegador | localStorage para estado del caso; memoria DOM para tab/búsqueda/modal |
 | Vista viva de ML | src/reporting/flow_visualization.py | HTTP sólo 127.0.0.1, daemon del proceso, lectura de JSONL |
 | Documentación | docs/, CONTEXT.md, CHANGELOG.md, triage/ | Markdown versionado + docs/documentation.html generado |
@@ -68,6 +70,10 @@ código/docs es el redeploy disponible; no se inventa un sitio productivo.
 | M31 | Recursos/observadores — console_ui/resource_monitor | disabled → started → sampling → stopped; callback fallido → desconectado | Instrumentación no modifica cálculos; un observador no tumba trabajo |
 | M32 | Release — git/CI | modificación → tests/revisión → PR → CI → merge/publicación | Fallo histórico de rama no equivale a main fallando; no merge sin checks exigidos |
 | M33 | Modo de ensamble — main._check_ensemble_mode, src/models/fusion.py | score_fusion None → resuelto (fusión si no hay stacking); stacking ∧ fusión → rechazo; fusión → calibrar en val → fusionar → alarma de deriva OOT → cola `fusion` | Calibración sólo con val; ningún p=1 empata (sorpresa); todo individuo del Excel fusionado es candidato del agente; detalle en score_fusion.md |
+| M34 | Agente local — agentic/run.py | deshabilitado o sin top 5% → no corre; lista leída → expertos → cola validada; error → orden estadístico con causa | No cambia puntajes ni selección; sin red ni programas hijos mientras decide; un registro de auditoría editado lo detiene |
+| M35 | Alertas pasadas — past_alerts.py | mes nuevo → sale y se guarda; mes ya alertado → no sale; archivo ilegible → no se exporta top 5% y el dashboard muestra la lista completa | Se guarda sólo si se publicó el dashboard; sintético y real usan archivos distintos |
+
+Las familias M18 a M22 describen el paquete y la publicación del agente **externo**, que es opcional.
 
 Detalle y pruebas: [entrenamiento](state_machines_training.md),
 [dashboard](state_machines_dashboard.md), [monitor](state_machines_monitor.md),
@@ -80,8 +86,13 @@ flowchart TD
     A[Lock de artifacts] --> B[Corrida activa]
     B --> C[Registro preparing y página pendiente]
     B --> D[ML y aceptación in-time]
+    D --> T5[Top 5% sin lo ya alertado]
+    T5 --> AL[Agente local ordena]
+    AL --> DB[Dashboard publicado]
+    AL -->|fallo| OE[Orden estadístico] --> DB
+    DB --> AP[Guardar alertas pasadas]
     D --> E{Paquete P95 e instrucciones}
-    E -->|disponible| G[Registro awaiting_agent]
+    E -->|disponible, agente externo opcional| G[Registro awaiting_agent]
     E -->|no disponible| P[Registro package_unavailable]
     D --> F[Suite, interpretabilidad y reportes]
     E --> F

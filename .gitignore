@@ -34,3 +34,23 @@ tools/if_vae_diagnostic_suite/build/
 # OS noise
 Thumbs.db
 .DS_Store
+
+# Review memory (descartados/confirmados) holds real case IDs: never versioned.
+# Only the README and the plantilla_*.csv templates are tracked.
+review_memory/**
+!review_memory/
+!review_memory/README.md
+!review_memory/*/
+!review_memory/*/plantilla_*.csv
+
+# Stage B (agentic) outputs: decisions, queues and logs from real cases.
+agentic/salidas/*
+!agentic/salidas/.gitkeep
+
+# Past alerts hold real person IDs: only the README is tracked.
+alertas_pasadas/*
+!alertas_pasadas/README.md
+
+# Language model weights stay on each machine.
+agentic/modelos/*
+!agentic/modelos/README.md

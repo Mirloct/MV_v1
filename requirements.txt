@@ -25,3 +25,6 @@ rich>=13
 # peak_python_memory_mb() stays stdlib-only (tracemalloc), this is a separate,
 # explicitly-requested, dashboard-only concern.
 psutil>=5.9
+# Engine of the local language model (agentic/), prebuilt for Windows and served from this repository's Releases, so it
+# needs no compiler. The model file itself comes with `py -m agentic.instalar`. Other systems: agentic/requirements.txt.
+llama-cpp-python @ https://github.com/Mirloct/MV_v1/releases/download/modelos-v1/llama_cpp_python-0.3.38-py3-none-win_amd64.whl#sha256=8c6a06b7128cd9dff06e9c3d918e6a7a7f95b39554a1bec12e84537df9a4bdf4 ; sys_platform == "win32" and platform_machine == "AMD64"

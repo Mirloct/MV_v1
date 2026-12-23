@@ -83,6 +83,20 @@ class KeyInferenceUnderDrift(DriftCase):
         self.assertIn("data.time_column is 'codmes'", str(caught.exception))
 
 
+    def test_declared_entity_absent_from_synthetic_panel_falls_back_to_inference(self):
+        from src.data.loader import _infer_schema
+        schema = _infer_schema(valid_panel(), logging.getLogger("test"), is_synthetic=True,
+                               entity_column="codclavepartycli")
+        self.assertEqual(schema.entity_col, "entity_id")
+
+    def test_project_config_declares_the_confirmed_person_id(self):
+        import main
+        from src.utils.config_file import apply_config_file
+        cfg = main.PipelineConfig()
+        apply_config_file(cfg, str(Path(__file__).resolve().parents[1] / "configs" / "pipeline.yaml"), frozenset())
+        self.assertEqual(cfg.entity_column, "codclavepartycli")
+
+
 class KeyPlausibilityGate(DriftCase):
     def test_day_count_taken_as_time_key_stops(self):
         # The real period column was renamed to a name no hint knows, so the only

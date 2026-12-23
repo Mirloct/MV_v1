@@ -16,7 +16,9 @@ data:
   # codclavepartycli/entity/id). Si dos columnas califican igual, la corrida se
   # detiene y pide declararla aquí. Declarada y ausente del panel: se detiene.
   # time_column: codmes
-  # entity_column: codclavepartycli
+  # entity_column: el dueño confirmó codclavepartycli como identificador de persona
+  # (2026-12-14). En el panel sintético de respaldo no existe: ahí solo avisa y se infiere.
+  entity_column: codclavepartycli
   # Columna del tipo de documento del titular. Se lee como código de texto
   # (nunca número). 1 DNI, 2 carnet de identidad, 3 carnet de extranjería,
   # 4 pasaporte, 5 libreta tributaria, 6 RUC, 7 y L identificadores ficticios,
@@ -178,3 +180,27 @@ fusion:
   # Cada corrida informa en pattern_memory.md cuántas entidades entraron solo por el carril.
   # pattern_lane_share: 0.1
   # Las columnas son features.panel_columns.
+
+review_memory:
+  # Memoria de revisión (ADR-002, review_memory/README.md). Se aplica DESPUÉS de puntuar y
+  # seleccionar: solo marca los casos del P95 que el equipo ya revisó. Nunca entra al modelo.
+  # Salida por corrida: artifacts/reports/review_memory/<run_id>/review_memory.{csv,json}.
+  folder: review_memory
+  # Meses de gracia de un descartado, contados desde el mes de su fecha_revision.
+  grace_months: 1
+  # Descartado dentro de la gracia: flag = se muestra marcado; hide = no se muestra en el
+  # dashboard (sigue en el JSON). Confirmados siempre se muestran.
+  discarded_in_grace: flag
+
+past_alerts:
+  # Alertas pasadas (ADR-003). Al final de cada corrida se guarda codclavepartycli y codmes de
+  # todos los casos que salieron. En la siguiente, esas personas no vuelven a salir por esos meses.
+  # Para que un caso vuelva a salir, borra su fila. false = no excluye ni guarda.
+  enabled: true
+  folder: alertas_pasadas
+
+agent:
+  # Agente local: reordena el top 5% con tu lista de variables antes de generar los dashboards.
+  # La lista, los pesos y los prompts están en agentic/.
+  enabled: true
+  priorities: agentic/config/prioridades.yaml

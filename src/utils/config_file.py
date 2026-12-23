@@ -20,7 +20,7 @@ turn into an ignored setting.
 Data sources / inputs: ``configs/pipeline.yaml`` or the path supplied by
 ``--config``; values are applied to ``main.PipelineConfig``.
 Created: 2026-09-25
-Last modified: 2026-11-22
+Last modified: 2026-12-14
 Changelog:
 - 2026-09-25: Made YAML validation reject duplicate/unknown empty keys,
   non-finite or out-of-range grids, and inconsistent backtest origin counts.
@@ -34,6 +34,7 @@ Changelog:
   contextual residual); see docs/panel_features.md.
 - 2026-12-07: Added ``data.document_type_column`` (codebook in
   src/data/document_type.py).
+- 2026-12-14: Added the ``review_memory:`` block (folder, grace months, flag/hide).
 """
 
 from __future__ import annotations
@@ -293,6 +294,15 @@ CONFIG_KEYS: dict[str, tuple[str, Callable[[Any], Any]]] = {
     "fusion.own_history_context": ("own_history_context", _choice("none", "period")),
     "fusion.own_history_lane_share": ("own_history_lane_share", _lane_share),
     "fusion.pattern_lane_share": ("pattern_lane_share", _lane_share),
+    # -- Review memory, applied after selection (src/evaluation/review_memory.py, ADR-002) --
+    "review_memory.folder": ("review_memory_dir", _text),
+    "review_memory.grace_months": ("review_grace_months", _at_least(0)),
+    "review_memory.discarded_in_grace": ("review_in_grace_action", _choice("flag", "hide")),
+    # -- Past alerts and local agent, both after selection (ADR-003) --
+    "past_alerts.enabled": ("past_alerts_enabled", _bool),
+    "past_alerts.folder": ("past_alerts_dir", _text),
+    "agent.enabled": ("agent_enabled", _bool),
+    "agent.priorities": ("agent_priorities", _text),
 }
 
 

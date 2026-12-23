@@ -1,0 +1,20 @@
+{
+  "origen": "https://github.com/Mirloct/MV_v1/releases/download/modelos-v1",
+  "modelos": [
+    {
+      "archivo": "Qwen3.5-4B-Q4_K_M.gguf",
+      "sha256": "00fe7986ff5f6b463e62455821146049db6f9313603938a70800d1fb69ef11a4",
+      "partes": ["Qwen3.5-4B-Q4_K_M.gguf.parte0", "Qwen3.5-4B-Q4_K_M.gguf.parte1"]
+    }
+  ],
+  "motor_windows": [
+    {
+      "archivo": "diskcache-5.6.4-py3-none-any.whl",
+      "sha256": "b7e1a5b62f7a3846abce2e809251c681af45e53f6b1f2ef30d354026cdafb622"
+    },
+    {
+      "archivo": "llama_cpp_python-0.3.38-py3-none-win_amd64.whl",
+      "sha256": "8c6a06b7128cd9dff06e9c3d918e6a7a7f95b39554a1bec12e84537df9a4bdf4"
+    }
+  ]
+}

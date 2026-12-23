@@ -11,6 +11,115 @@ the later one says so, but earlier numbers are not deleted.
 
 ---
 
+## 2026-12-22 — Local mixture of experts orders the top 5%; past alerts do not repeat (ADR-003)
+
+* **Request (Marc):** ingestion, standardisation, IF + VAE, top 5%, then an agent that re-orders it with a focus
+  on patrimonial imbalance, and only then the dashboards. Editable folder, at least five test iterations to
+  drop experts that add nothing, free light models, and a CSV of past alerts that the next run leaves out.
+* **Owner correction, same day:** a first version ranked with hand-written typologies, severities and points. Marc
+  rejected it: the anomaly score already lifts people with heavy debt, and what is needed is that the owner's own
+  list of variables decides. That version was removed.
+* **Agent:** `agentic/` ranks by the list in `agentic/config/prioridades.yaml`, with one list for synthetic runs and
+  one for real runs. Dealings with listed people always come first. Debt or overdrafts alone stay at the bottom.
+  An empty real list stops only the agent, with its reason in the log.
+* **Language models:** seven open models were compared on 25 synthetic banks (five distributions, five iterations) by
+  NDCG@5 on the owner's important cases and by what each adds to the group. Qwen3.5 4B stays: +0.034 on 25 fresh banks
+  (95% CI +0.003 to +0.070). The other six share 66% to 89% of their top cases and leave. If its file is not
+  installed, the owner's variables rank alone and the page says so. `py -m agentic.instalar` brings the model and its
+  Windows engine from this repository's Releases and checks their SHA-256; main.py never downloads the model. On Windows `requirements.txt` also installs the engine from there.
+* **Report:** every run's report has a chapter on how each model behaved: priority cases it lifts, overlap with the
+  others, what it changes in the queue and hits against reviewed cases.
+* **Synthetic panel:** `business_columns=True` (used by main.py) adds `depositantes_lista` and `deuda_total` from their own
+  random stream; the other columns stay byte-identical and direct callers of the generator see no change.
+* **Dashboard:** opens on "Cola completa", the whole queue in the agent's order.
+* **Past alerts:** `alertas_pasadas/alertas_pasadas.csv`. A person returns only for a month never alerted.
+* **Fallback:** if the agent fails the dashboard keeps the statistical order.
+* The analyst dashboard no longer requests Google Fonts.
+* **scikit-learn 1.10:** it deprecated `C` in `LogisticRegression`, which failed the three event-supervision tests of the
+  `latest-deps` job. `src/utils/sklearn_compat.py` uses `alpha = 1 / C` where it exists; results are the same.
+
+## 2026-12-14 — Owner decisions applied: person ID, review memory, stage B queue
+
+* **Person ID:** the owner confirmed `codclavepartycli`; `configs/pipeline.yaml` now declares
+  `data.entity_column: codclavepartycli`. A declared key absent from the **synthetic** fallback panel
+  now warns and falls back to inference (`src/data/loader.py::_declared_key`), so the synthetic run
+  the owner wants when the CSV is missing keeps working; a real panel without it still stops.
+  Tests: `tests/test_source_drift_contracts.py` (2 new). Mutant: dropping the synthetic branch
+  fails the fallback test.
+* **Review memory:** 1 month from the review date, discarded cases flagged (not hidden), and a
+  discarded case always shows again when alerted, keeping its mark. Confirmed by the owner; the code
+  already did this, only the wording changed.
+* **Combiner unchanged:** IF runs first, then IF + VAE (score fusion), as before. No PR touched it.
+* **Stage B (runs outside this repo):** `agentic/README.md` states the queue order (criticality,
+  points, confirmed before, combined percentile, `case_id`), `tamano_cola` (default 20) as a
+  reference that marks rows "para investigar este mes" without cutting the queue, and the checks
+  that the top of the queue holds the cases of most interest (precision at k against confirmed
+  cases versus stage A's order, planted patterns inside the first `tamano_cola`, blind sample of
+  the reserve). Stale path to the review memory module fixed.
+* **Not done:** the real column names for the criteria (`configs/investigation_criteria.yaml`)
+  stay on the synthetic map until the owner's folder has them; `time_column` stays inferred
+  (`codmes` per the datasheet, not yet confirmed as declared).
+
+---
+
+## 2026-12-14 — Top 5% export v3 with investigation criteria (Phase 9a3)
+
+* **New phase 9a3** (`src/evaluation/investigation_export.py`): after the review memory, the P95
+  package becomes `top5_investigation.json` (contract v3), validated against
+  `schemas/top5_investigation.schema.json` before it is written. Per case: rank, IF / VAE / combined
+  scores, the variables each detector named with their value against the entity's own median and
+  robust z, the history columns the criteria use, the criteria results and the review mark.
+* **Criteria** (`configs/investigation_criteria.yaml`, provisional, no threshold approved): seven
+  deterministic rules evaluated after selection; a null or an unmapped column gives `not_evaluable`,
+  never `not_met`. The column map ships with the synthetic panel's names. CR-04 (segment p99) needs
+  the segment population and stays `not_evaluable` here.
+* **Pseudonyms:** with `MV_PSEUDONYM_KEY` set, `entity_ref` is HMAC-SHA256 and `case_id` is stable
+  across runs; without it the real ID is written and `run.entity_ref_method` says `plain`.
+* **Schema v3 adjusted to what stage A can fill today:** model artifact hashes and selection lanes are
+  optional, `config_sha256` / `code_version` may be null, `standalone` added as combiner,
+  `entity_ref_method` added. Driver `contribution` is null (the explanation tables carry names only).
+* **Not done:** `material_change` stays null (needs the previous run's percentiles); the v2 package
+  is still written for the current stage B scripts.
+
+## 2026-12-14 — Analyst dashboard without agent gate (Phase 9b, stage A)
+
+* **Phase 9b** now builds the analyst dashboard from this run's P95 package
+  (`src/reporting/statistical_dashboard.py`): the whole IF / IF+VAE union, highest percentile first,
+  with a "Revisión previa" column from Phase 9a2. Cases in their grace period are left out only when
+  `review_memory.discarded_in_grace: hide`; with the default `flag` they stay, marked.
+* **Fallback:** if the package or the page fails, the pending data-free page written at run start stays;
+  never a P99 queue. Report status `statistical_p95`; the report hero now leads with the queue size.
+* **Stage B unchanged:** `scripts/build_triaged_dashboard.py` can still replace the page with the
+  agent's validated selection.
+* **Known gap:** the queue-stability sidecar is written after Phase 9b, so this page shows stability as
+  unavailable for now.
+
+## 2026-12-14 — Review memory (Phase 9a2)
+
+* **New phase 9a2** (`src/evaluation/review_memory.py`): after the P95 package is written, each candidate
+  gets its review state from `review_memory/descartados/` and `review_memory/confirmados/` (nuevo,
+  previamente_descartado, previamente_confirmado, descartado_y_confirmado), the months reviewed and a label
+  such as "Caso revisado y descartado en 202602, 202603, 202604". Output per run:
+  `artifacts/reports/review_memory/<run_id>/review_memory.{csv,json}`.
+* **Defaults** (`review_memory:` in `configs/pipeline.yaml`): 1 month of grace counted from the review month,
+  discarded cases inside the grace are flagged, not hidden. Confirmed by the owner on 2026-12-14.
+* **No leakage:** the phase reads only the candidate IDs and the last OOT month; it never sees the panel,
+  scores or models. Review files are git-ignored.
+* **Not done:** re-alerting a discarded case inside the grace when it changes materially (no previous-run
+  percentile is stored yet); showing the marks on the dashboards and in the JSON (next PRs).
+
+## 2026-12-14 — Two-stage project: statistical (A) and agentic (B) — docs and contracts
+
+* **Owner decision (Marc), ADR-002:** the modelling flow ends without any agent or LLM; the agent
+  runs afterwards as stage B, outside modelling, with its own credential. The analyst dashboard will
+  stop waiting for the agent (behaviour change lands in a later PR of `docs/plan_actualizacion_2026-12.md`).
+* **Contracts added:** `schemas/top5_investigation.schema.json` (v3, the JSON of the top 5%) and
+  `schemas/agent_decision.schema.json` (replaces `triage/decision.schema.json` once stage B moves);
+  example at `docs/examples/`. Checked by `tests/test_two_stage_contracts.py`.
+* **Stage B material:** `agentic/README.md`, generic patterns catalogue and test prompt in
+  `agentic/prompts/` (public sources only; provisional until the investigators review it).
+* **Review memory folders** (`review_memory/`) and stage B outputs are git-ignored: they hold real case IDs.
+
 ## 2026-12-07 — Real-mart datasheet (202612) and what it showed
 
 * **Datasheet filed** at `docs/datasheets/datasheet_real_mart_202612.md` (ledger 10.4). Marc's answers: about 20k

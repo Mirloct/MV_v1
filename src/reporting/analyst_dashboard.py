@@ -25,8 +25,9 @@ Data sources / inputs: explicit agent selections and justifications, detector OO
 scores/percentiles, exported explanation tables, retained entity history, and the
 legacy technical review percentile.
 Created: 2026-08-30
-Last modified: 2026-11-30
+Last modified: 2026-12-22
 Changelog:
+- 2026-12-22: Dropped the Google Fonts links; opening the page makes no external request.
 - 2026-11-22: Made the review universe, labels, recurrence, and logs use the
   configured official percentile (P99 by default).
 - 2026-11-25: Use shared raw-score review selection and validate browser case state.
@@ -35,6 +36,7 @@ Changelog:
 - 2026-11-29: Bound the mobile table column so horizontal scrolling remains reachable.
 - 2026-11-29: Clarify default pending, explicit technical legacy and retained-history contracts.
 - 2026-11-30: Mark managed cases re-selected by a later publication of the same page.
+- 2026-12-14: Statistical P95 selection (no agent) with a "Revisión previa" column (ADR-002).
 """
 
 from __future__ import annotations
@@ -48,8 +50,9 @@ import pandas as pd
 
 from src.data.loader import PanelSchema
 from src.reporting.analyst_selection import (
+    whole_queue_tab,
     PRIORITY_LABELS,
-    decision_cells, resolve_dashboard_selection, selection_banner, selection_chrome,
+    decision_cells, resolve_dashboard_selection, review_cell, selection_banner, selection_chrome,
     selection_presentation,
 )
 from src.reporting.case_stability_view import queued_by, stability_header, stability_view
@@ -312,7 +315,6 @@ def build_analyst_dashboard(
         agent_selection, if_score_by_entity, vae_score_by_entity,
         if_percentile_by_entity, vae_percentile_by_entity, review_percentile, technical_legacy,
     )
-    agent_mode = selection["status"] != "legacy"
     review_label, agent_headers, queue_suffix = selection_presentation(selection, review_percentile)
     if_review_ids = selection["if_candidate_ids"]
     vae_review_ids = selection["vae_candidate_ids"]
@@ -369,7 +371,7 @@ def build_analyst_dashboard(
         if has_identity else ""
     )
     stability_th = stability_header(case_stability)
-    n_header_cols = (8 + (1 if has_identity else 0) + (2 if agent_mode else 0) + (1 if fused["present"] else 0)
+    n_header_cols = (8 + (1 if has_identity else 0) + agent_headers.count("<th") + (1 if fused["present"] else 0)
                      + stability_th.count("<th"))
 
     for i, eid in enumerate(entity_ids, start=1):
@@ -424,7 +426,7 @@ def build_analyst_dashboard(
           {fusion_td}
           {stability_td}
           <td class="vars5" title="{safe_top5}">{safe_top5 or '&mdash;'}</td>
-          {decision_cells(selection['decisions_by_entity'].get(eid))}
+          {decision_cells(selection['decisions_by_entity'].get(eid))}{review_cell(selection, eid)}
           <td class="monthscell">
             <span class="mcount mcount-{sev}">{months_count}/{n_months}</span>
             <span class="mdots">{_month_dots_html(present, all_periods, sev)}</span>
@@ -474,6 +476,8 @@ def build_analyst_dashboard(
         for i, col in enumerate(identity_columns)
     )
 
+    # The agent's order only makes sense over the whole queue, so that view comes first when there is one.
+    whole = whole_queue_tab(selection, counts, recurrent_counts)
     # Shown only when the run shipped a fused queue: a parallel or stacked run
     # never has fusion-only cases, and an always-empty tab would mislead.
     fusion_tab_html = (
@@ -488,8 +492,6 @@ def build_analyst_dashboard(
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Cola de Revisión OOT</title>
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@600;700;800&family=Public+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500;600&display=swap">
 <style>
 {_CSS}
 </style>
@@ -532,10 +534,11 @@ def build_analyst_dashboard(
           {chrome['badge']}
         </div>
         <div class="tabs" role="tablist" aria-label="Coincidencia entre detectores">
+          {whole['button']}
           <button class="tabbtn" role="tab" data-tab-target="if_only" onclick="setActiveTab('if_only')">Solo IF <span>{counts['if_only']:,}</span></button>
           <button class="tabbtn" role="tab" data-tab-target="vae_only" onclick="setActiveTab('vae_only')">Solo {html.escape(vae_label)} <span>{counts['vae_only']:,}</span></button>
           {fusion_tab_html}
-          <button class="tabbtn active" role="tab" data-tab-target="intersection" onclick="setActiveTab('intersection')">Intersección <span>{counts['intersection']:,}</span></button>
+          <button class="{whole['intersection_class']}" role="tab" data-tab-target="intersection" onclick="setActiveTab('intersection')">Intersección <span>{counts['intersection']:,}</span></button>
           <button class="tabbtn tab-reviewed" role="tab" data-tab-target="reviewed" onclick="setActiveTab('reviewed')" title="Casos marcados En revisión o Cerrado en este navegador">Casos revisados <span id="reviewedCount">0</span></button>
           <button class="export-cases-btn" id="exportCasesBtn" onclick="exportReviewedCases()" disabled>Exportar casos revisados (.csv)</button>
         </div>
@@ -648,9 +651,9 @@ var COUNTS = {_script_json(counts)};
 var RECURRENT_COUNTS = {_script_json(recurrent_counts)};
 var RECORD_COLUMNS = {_script_json(record_columns)};
 var PUBLISHED_AT = {_script_json(selection_created_at)};
-var ACTIVE_TAB = "intersection";
+var ACTIVE_TAB = "{whole['first']}";
 var ACTIVE_PROFILE = null;
-var TAB_LABELS = {{if_only:"Solo IF", vae_only:{_script_json("Solo " + vae_label)}, fusion_only:"Solo fusión", intersection:"Intersección", reviewed:"Casos revisados"}};
+var TAB_LABELS = {{if_only:"Solo IF", vae_only:{_script_json("Solo " + vae_label)}, fusion_only:"Solo fusión", intersection:"Intersección", all:"Cola completa", reviewed:"Casos revisados"}};
 var STATUS_LABELS = {{sin_revision:"Sin revisión", en_revision:"En revisión", cerrado:"Cerrado"}};
 var CASE_STORAGE_KEY = "analyst-case-status:v1:" + window.location.pathname;
 var CASES = loadCases();
@@ -780,7 +783,7 @@ function filterTable(query){{
     rows.forEach(function(row){{
       var inTab = ACTIVE_TAB === "reviewed"
         ? row.dataset.caseStatus !== "sin_revision"
-        : row.dataset.tab === ACTIVE_TAB;
+        : ACTIVE_TAB === "all" || row.dataset.tab === ACTIVE_TAB;
       var match = inTab && (!needle || rowSearchText(row).indexOf(needle) !== -1);
       row.hidden = !match;
       if (match) shown++;

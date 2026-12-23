@@ -77,13 +77,14 @@ def _select_columns(X, rows: np.ndarray, y_rows: np.ndarray, max_features: int) 
 
 
 def _fit_logit(Xtr: np.ndarray, ytr: np.ndarray, c: float):
-    from sklearn.linear_model import LogisticRegression
     from sklearn.preprocessing import StandardScaler
+
+    from src.utils.sklearn_compat import logistic_regression
 
     scaler = StandardScaler().fit(Xtr)
     # L2 is the default penalty in every supported sklearn; passing `penalty=`
     # is deprecated in 1.8 and removed in 1.10.
-    model = LogisticRegression(C=c, solver="lbfgs", max_iter=2000).fit(scaler.transform(Xtr), ytr)
+    model = logistic_regression(c, solver="lbfgs", max_iter=2000).fit(scaler.transform(Xtr), ytr)
     return scaler, model
 
 

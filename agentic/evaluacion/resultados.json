@@ -1,0 +1,375 @@
+{
+ "metrica": "Acierto de 0 a 1 (NDCG@5): vale 1 cuando los casos más importantes abren la cola.",
+ "distribuciones": [
+  "mixta",
+  "muchos_endeudados",
+  "montos_muy_dispersos",
+  "senales_debiles",
+  "datos_incompletos"
+ ],
+ "bancos": 25,
+ "casos_por_banco": 16,
+ "pasos": [
+  {
+   "entra": "nivel + cambio",
+   "acierto": 0.9475,
+   "aporte": null
+  },
+  {
+   "entra": "qwen3.5-4b",
+   "acierto": 0.9709,
+   "aporte": 0.0234,
+   "intervalo": {
+    "mean": 0.0234,
+    "low": 0.003,
+    "high": 0.0455
+   }
+  },
+  {
+   "entra": "qwen3.5-2b",
+   "acierto": 0.9783,
+   "aporte": 0.0074,
+   "intervalo": {
+    "mean": 0.0074,
+    "low": 0.0009,
+    "high": 0.016
+   }
+  }
+ ],
+ "grupo": [
+  "nivel",
+  "cambio",
+  "qwen3.5-4b"
+ ],
+ "confirmacion": {
+  "bancos": 25,
+  "pasos": [
+   {
+    "entra": "qwen3.5-4b",
+    "aporte": {
+     "mean": 0.0336,
+     "low": 0.0026,
+     "high": 0.0697
+    },
+    "queda": true
+   },
+   {
+    "entra": "qwen3.5-2b",
+    "aporte": {
+     "mean": -0.0083,
+     "low": -0.0293,
+     "high": 0.0111
+    },
+    "queda": false
+   }
+  ],
+  "grupo": [
+   "nivel",
+   "cambio",
+   "qwen3.5-4b"
+  ],
+  "acierto_grupo": 0.9447,
+  "acierto_variables": 0.9111,
+  "acierto_score": 0.6287,
+  "contra_variables": {
+   "mean": 0.0336,
+   "low": 0.0026,
+   "high": 0.0697
+  }
+ },
+ "acierto_grupo": 0.9709,
+ "acierto_todos": 0.9729,
+ "modelos": [
+  {
+   "nombre": "qwen3.5-4b",
+   "promedio": 0.9646,
+   "por_distribucion": {
+    "mixta": 0.966,
+    "muchos_endeudados": 0.9984,
+    "montos_muy_dispersos": 0.9966,
+    "senales_debiles": 0.9331,
+    "datos_incompletos": 0.9289
+   },
+   "aporte_al_grupo": {
+    "mean": 0.0234,
+    "low": 0.003,
+    "high": 0.0455
+   },
+   "deuda_en_primeros": 0.64,
+   "segundos_por_caso": 2.11,
+   "decision": "Se queda"
+  },
+  {
+   "nombre": "gemma4-e2b",
+   "promedio": 0.9591,
+   "por_distribucion": {
+    "mixta": 0.986,
+    "muchos_endeudados": 0.9767,
+    "montos_muy_dispersos": 0.9591,
+    "senales_debiles": 0.9417,
+    "datos_incompletos": 0.9319
+   },
+   "aporte_al_grupo": {
+    "mean": -0.004,
+    "low": -0.0116,
+    "high": 0.0033
+   },
+   "deuda_en_primeros": 1.24,
+   "segundos_por_caso": 0.63,
+   "decision": "Sale"
+  },
+  {
+   "nombre": "smollm3-3b",
+   "promedio": 0.9559,
+   "por_distribucion": {
+    "mixta": 0.9827,
+    "muchos_endeudados": 0.9668,
+    "montos_muy_dispersos": 0.9477,
+    "senales_debiles": 0.9465,
+    "datos_incompletos": 0.9355
+   },
+   "aporte_al_grupo": {
+    "mean": -0.0009,
+    "low": -0.0093,
+    "high": 0.0092
+   },
+   "deuda_en_primeros": 1.12,
+   "segundos_por_caso": 1.86,
+   "decision": "Sale"
+  },
+  {
+   "nombre": "granite4.1-3b",
+   "promedio": 0.9557,
+   "por_distribucion": {
+    "mixta": 0.9511,
+    "muchos_endeudados": 0.9901,
+    "montos_muy_dispersos": 0.9719,
+    "senales_debiles": 0.9374,
+    "datos_incompletos": 0.9278
+   },
+   "aporte_al_grupo": {
+    "mean": -0.0001,
+    "low": -0.0094,
+    "high": 0.0096
+   },
+   "deuda_en_primeros": 0.88,
+   "segundos_por_caso": 1.89,
+   "decision": "Sale"
+  },
+  {
+   "nombre": "qwen3.5-2b",
+   "promedio": 0.9519,
+   "por_distribucion": {
+    "mixta": 0.9464,
+    "muchos_endeudados": 0.9815,
+    "montos_muy_dispersos": 0.9577,
+    "senales_debiles": 0.9456,
+    "datos_incompletos": 0.9281
+   },
+   "aporte_al_grupo": {
+    "mean": 0.0074,
+    "low": 0.0009,
+    "high": 0.016
+   },
+   "deuda_en_primeros": 0.52,
+   "segundos_por_caso": 0.99,
+   "decision": "Sale"
+  },
+  {
+   "nombre": "nivel",
+   "promedio": 0.9193,
+   "por_distribucion": {
+    "mixta": 0.9552,
+    "muchos_endeudados": 0.9369,
+    "montos_muy_dispersos": 0.8694,
+    "senales_debiles": 0.9083,
+    "datos_incompletos": 0.9269
+   },
+   "aporte_al_grupo": {
+    "mean": 0.0094,
+    "low": 0.0005,
+    "high": 0.0207
+   },
+   "deuda_en_primeros": 0.88,
+   "segundos_por_caso": null,
+   "decision": "Se queda"
+  },
+  {
+   "nombre": "cambio",
+   "promedio": 0.9075,
+   "por_distribucion": {
+    "mixta": 0.9645,
+    "muchos_endeudados": 0.9383,
+    "montos_muy_dispersos": 0.9591,
+    "senales_debiles": 0.8451,
+    "datos_incompletos": 0.8304
+   },
+   "aporte_al_grupo": {
+    "mean": 0.0174,
+    "low": 0.0033,
+    "high": 0.0361
+   },
+   "deuda_en_primeros": 1.32,
+   "segundos_por_caso": null,
+   "decision": "Se queda"
+  },
+  {
+   "nombre": "granite4h-tiny-7b-a1b",
+   "promedio": 0.9008,
+   "por_distribucion": {
+    "mixta": 0.9551,
+    "muchos_endeudados": 0.8878,
+    "montos_muy_dispersos": 0.8653,
+    "senales_debiles": 0.8666,
+    "datos_incompletos": 0.9291
+   },
+   "aporte_al_grupo": {
+    "mean": -0.0104,
+    "low": -0.0243,
+    "high": 0.0012
+   },
+   "deuda_en_primeros": 1.6,
+   "segundos_por_caso": 1.43,
+   "decision": "Sale"
+  },
+  {
+   "nombre": "qwen3.5-0.8b",
+   "promedio": 0.8856,
+   "por_distribucion": {
+    "mixta": 0.8432,
+    "muchos_endeudados": 0.9444,
+    "montos_muy_dispersos": 0.8947,
+    "senales_debiles": 0.8538,
+    "datos_incompletos": 0.892
+   },
+   "aporte_al_grupo": {
+    "mean": -0.0048,
+    "low": -0.0178,
+    "high": 0.0034
+   },
+   "deuda_en_primeros": 0.56,
+   "segundos_por_caso": 0.86,
+   "decision": "Sale"
+  },
+  {
+   "nombre": "score IF + VAE",
+   "promedio": 0.6828,
+   "por_distribucion": {
+    "mixta": 0.5747,
+    "muchos_endeudados": 0.614,
+    "montos_muy_dispersos": 0.6975,
+    "senales_debiles": 0.788,
+    "datos_incompletos": 0.7398
+   },
+   "aporte_al_grupo": {
+    "mean": -0.202,
+    "low": -0.2533,
+    "high": -0.1498
+   },
+   "deuda_en_primeros": 0.52,
+   "segundos_por_caso": null,
+   "decision": "Referencia"
+  }
+ ],
+ "repeticion": {
+  "nivel": {
+   "nivel": 1.0,
+   "cambio": 0.672,
+   "gemma4-e2b": 0.616,
+   "qwen3.5-0.8b": 0.6,
+   "qwen3.5-2b": 0.608,
+   "qwen3.5-4b": 0.584,
+   "granite4h-tiny-7b-a1b": 0.56,
+   "smollm3-3b": 0.616,
+   "granite4.1-3b": 0.576
+  },
+  "cambio": {
+   "nivel": 0.672,
+   "cambio": 1.0,
+   "gemma4-e2b": 0.656,
+   "qwen3.5-0.8b": 0.584,
+   "qwen3.5-2b": 0.504,
+   "qwen3.5-4b": 0.536,
+   "granite4h-tiny-7b-a1b": 0.64,
+   "smollm3-3b": 0.648,
+   "granite4.1-3b": 0.568
+  },
+  "gemma4-e2b": {
+   "nivel": 0.616,
+   "cambio": 0.656,
+   "gemma4-e2b": 1.0,
+   "qwen3.5-0.8b": 0.68,
+   "qwen3.5-2b": 0.768,
+   "qwen3.5-4b": 0.744,
+   "granite4h-tiny-7b-a1b": 0.848,
+   "smollm3-3b": 0.888,
+   "granite4.1-3b": 0.816
+  },
+  "qwen3.5-0.8b": {
+   "nivel": 0.6,
+   "cambio": 0.584,
+   "gemma4-e2b": 0.68,
+   "qwen3.5-0.8b": 1.0,
+   "qwen3.5-2b": 0.816,
+   "qwen3.5-4b": 0.816,
+   "granite4h-tiny-7b-a1b": 0.664,
+   "smollm3-3b": 0.704,
+   "granite4.1-3b": 0.784
+  },
+  "qwen3.5-2b": {
+   "nivel": 0.608,
+   "cambio": 0.504,
+   "gemma4-e2b": 0.768,
+   "qwen3.5-0.8b": 0.816,
+   "qwen3.5-2b": 1.0,
+   "qwen3.5-4b": 0.84,
+   "granite4h-tiny-7b-a1b": 0.728,
+   "smollm3-3b": 0.784,
+   "granite4.1-3b": 0.84
+  },
+  "qwen3.5-4b": {
+   "nivel": 0.584,
+   "cambio": 0.536,
+   "gemma4-e2b": 0.744,
+   "qwen3.5-0.8b": 0.816,
+   "qwen3.5-2b": 0.84,
+   "qwen3.5-4b": 1.0,
+   "granite4h-tiny-7b-a1b": 0.744,
+   "smollm3-3b": 0.808,
+   "granite4.1-3b": 0.848
+  },
+  "granite4h-tiny-7b-a1b": {
+   "nivel": 0.56,
+   "cambio": 0.64,
+   "gemma4-e2b": 0.848,
+   "qwen3.5-0.8b": 0.664,
+   "qwen3.5-2b": 0.728,
+   "qwen3.5-4b": 0.744,
+   "granite4h-tiny-7b-a1b": 1.0,
+   "smollm3-3b": 0.88,
+   "granite4.1-3b": 0.808
+  },
+  "smollm3-3b": {
+   "nivel": 0.616,
+   "cambio": 0.648,
+   "gemma4-e2b": 0.888,
+   "qwen3.5-0.8b": 0.704,
+   "qwen3.5-2b": 0.784,
+   "qwen3.5-4b": 0.808,
+   "granite4h-tiny-7b-a1b": 0.88,
+   "smollm3-3b": 1.0,
+   "granite4.1-3b": 0.872
+  },
+  "granite4.1-3b": {
+   "nivel": 0.576,
+   "cambio": 0.568,
+   "gemma4-e2b": 0.816,
+   "qwen3.5-0.8b": 0.784,
+   "qwen3.5-2b": 0.84,
+   "qwen3.5-4b": 0.848,
+   "granite4h-tiny-7b-a1b": 0.808,
+   "smollm3-3b": 0.872,
+   "granite4.1-3b": 1.0
+  }
+ }
+}

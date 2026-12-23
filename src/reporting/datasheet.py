@@ -23,6 +23,7 @@ from __future__ import annotations
 import glob
 import json
 import os
+from pathlib import Path
 from typing import Any, Optional, Sequence
 
 import pandas as pd
@@ -267,7 +268,7 @@ def build_facts(*, synthetic: bool, marker_path: Optional[str] = None, label_typ
     else:
         owner = filled_real_mart_sheets(repo_root)
         origin = {"marker": None, "planted": {}, "declared_missingness": {},
-                  "owner_sheet": os.path.relpath(owner[-1], repo_root) if owner else None}
+                  "owner_sheet": Path(os.path.relpath(owner[-1], repo_root)).as_posix() if owner else None}
     # Only status and file path of the labels: never the row-level labels themselves.
     supervision = {k: v for k, v in (event_supervision or {}).items() if k in ("status", "source_path")}
     return {"synthetic": bool(synthetic), **origin, "event_supervision": supervision,

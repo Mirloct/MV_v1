@@ -1,0 +1,75 @@
+"""The owner's priorities file: reads it, checks it and picks the list that matches the run.
+
+Inputs: agentic/config/prioridades.yaml. Created: 2026-12-22
+
+A mistake stops the agent with its reason; the order never changes silently.
+"""
+from __future__ import annotations
+
+from pathlib import Path
+
+import yaml
+
+ROOT = Path(__file__).resolve().parents[1]
+PRIORITIES = ROOT / "agentic" / "config" / "prioridades.yaml"
+LISTS = {"synthetic": "sintetica", "real": "real"}
+_FIELDS = {"nombre", "columna", "importancia", "entre", "sentido", "siempre_arriba_desde", "nota"}
+
+
+def _check_variable(variable: dict, levels: dict) -> None:
+    name = variable.get("nombre")
+    if not name or not variable.get("columna"):
+        raise ValueError(f"every variable needs nombre and columna; found {variable}")
+    if set(variable) - _FIELDS:
+        raise ValueError(f"{name}: unknown fields {sorted(set(variable) - _FIELDS)}; available: {sorted(_FIELDS)}")
+    if variable.get("importancia") not in levels:
+        raise ValueError(f"{name}: importancia must be one of {sorted(levels)}")
+    if variable.get("sentido", "sube") not in ("sube", "baja"):
+        raise ValueError(f"{name}: sentido must be sube or baja")
+
+
+def _check_numbers(config: dict) -> None:
+    models = [m["peso"] for m in config["modelos_lenguaje"]]
+    weights = [*config["importancia"].values(), *config["expertos"].values(), *models]
+    if min(weights) < 0 or max(config["importancia"].values()) <= 0 or sum(config["expertos"].values()) <= 0:
+        raise ValueError("no weight may be negative, and importancia and expertos need at least one above zero")
+    if type(config["tamano_cola"]) is not int or config["tamano_cola"] < 1:
+        raise ValueError("tamano_cola must be a whole number from 1")
+    if not 0 <= config["criticidad"]["alta"] <= 10:
+        raise ValueError("criticidad: alta goes from 0 to 10")
+
+
+def load_priorities(path: str | Path = PRIORITIES) -> dict:
+    config = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
+    try:
+        for name in LISTS.values():
+            for variable in config["variables"][name] or []:
+                _check_variable(variable, config["importancia"])
+        _check_numbers(config)
+    except (KeyError, TypeError, AttributeError) as error:
+        raise ValueError(f"{Path(path).name}: missing or malformed setting ({error})") from error
+    return config
+
+
+def variables_for(config: dict, origin: str) -> list[dict]:
+    """The list of this kind of run. Synthetic names never rank real people."""
+    chosen = config["variables"][LISTS[origin]] or []
+    if not chosen:
+        raise ValueError(f"variables.{LISTS[origin]} is empty: fill it in agentic/config/prioridades.yaml")
+    return chosen
+
+
+def columns_for(path: str | Path, origin: str) -> set[str]:
+    """Panel columns the agent needs in the top 5% file."""
+    listed = load_priorities(path)["variables"][LISTS[origin]] or []
+    return {v[key] for v in listed for key in ("columna", "entre") if v.get(key)}
+
+
+def missing_columns(cases: list[dict], variables: list[dict]) -> list[str]:
+    """Listed columns that no case carries; a run where no important variable exists is stopped."""
+    present = {key for case in cases for row in case["history"] for key in row}
+    absent = [v[k] for v in variables for k in ("columna", "entre") if v.get(k) and v[k] not in present]
+    alive = [v for v in variables if v["importancia"] == "alta" and v["columna"] not in absent and v.get("entre") not in absent]
+    if cases and not alive:
+        raise ValueError(f"no variable of high importance is in the data; missing columns: {sorted(set(absent))}")
+    return sorted(set(absent))

@@ -34,9 +34,21 @@ as JSON, JSONL, batches, schema, `instructions.json` and hashed manifest. The
 instruction bundle freezes `triage/AGENT.md`, operational context, dictionary/policy
 templates and response schema for that package. It preserves all retained panel
 periods and available explanation rows; it cannot recover previously removed rows.
-Excel stays P95. Main publishes a pending data-free analyst page; only
-`scripts/build_triaged_dashboard.py` may publish validated selected_for_review cases
-with justifications from an approved review-mode policy. No P99/P95 fallback queue.
+Excel stays P95. Main publishes the analyst page with the top 5% in the local agent's order, with
+criticality, reason and review marks (ADR-003); if the agent fails it uses the statistical order, and if
+the page fails the pending data-free page stays.
+Phase 9a4 (`agentic/run.py`) is a mixture of experts that ranks by the owner's list of variables (one list
+for synthetic runs, one for real runs; no business rule in code) in
+`agentic/config/prioridades.yaml`; it runs under a no-network guard and never changes scores or selection.
+Phase 9b2 stores the alerted person-months in `alertas_pasadas/` and Phase 9a3 leaves them out of later
+runs (`src/evaluation/past_alerts.py`); synthetic runs use a separate file.
+`scripts/build_triaged_dashboard.py` (stage B) may then replace it with validated
+selected_for_review cases and justifications from an approved review-mode policy. No P99 queue.
+Phase 9a3 writes `artifacts/reports/top5_investigation/<run_id>/top5_investigation.json`
+(contract v3, `schemas/top5_investigation.schema.json`): ranks, scores, drivers, history,
+review marks and the criteria in `configs/investigation_criteria.yaml` (provisional, evaluated
+after selection, no LLM; a null or unmapped column is `not_evaluable`). Entity references are
+HMAC-SHA256 pseudonyms when `MV_PSEUDONYM_KEY` is set, real IDs otherwise.
 No external AI calls are enabled. The initial draft policy focuses on
 patrimonial imbalance and negative-list interactions, requires a complete approved
 variable dictionary, and has no approved capacity or column mappings yet.
@@ -193,7 +205,9 @@ Produced by `src/data`, consumed by every downstream module:
   `None` for arbitrary inputs; callers must handle that.
 - **Declared keys and drift guard (2026-11-30)**: `data.time_column` /
   `data.entity_column` in `configs/pipeline.yaml` declare the keys (exact name,
-  must exist, else `PanelKeyError`). Undeclared keys are inferred by tier: exact
+  must exist in a real panel, else `PanelKeyError`; the synthetic fallback panel
+  only warns and infers). The project declares `entity_column: codclavepartycli`
+  (confirmed by the owner, 2026-12-14); `time_column` is still inferred. Undeclared keys are inferred by tier: exact
   name, then whole token (`entity_id` -> `id`), then substring; two candidates in
   the same tier raise `AmbiguousPanelKeyError` naming both.
   `assumptions.validate_key_plausibility` (called by `validate_panel`) stops on

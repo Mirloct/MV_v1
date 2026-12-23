@@ -1,0 +1,116 @@
+{
+  "schema_version": "3.0.0",
+  "run": {
+    "run_id": "20261214_ejemplo",
+    "created_at": "2026-12-14T05:00:00Z",
+    "data_origin": "synthetic",
+    "entity_ref_method": "hmac_sha256",
+    "periods": { "panel_start": "202501", "panel_end": "202610", "scored_periods": ["202608", "202609", "202610"] },
+    "models": {
+      "iforest": { "artifact_sha256": "1111111111111111111111111111111111111111111111111111111111111111", "trained_at": "2026-12-14T04:40:00Z" },
+      "vae": { "artifact_sha256": "2222222222222222222222222222222222222222222222222222222222222222", "trained_at": "2026-12-14T04:50:00Z" },
+      "combiner": "stacked"
+    },
+    "config_sha256": "3333333333333333333333333333333333333333333333333333333333333333",
+    "code_version": "c8bf1f8"
+  },
+  "selection": {
+    "percentile": 95,
+    "unit": "entity",
+    "entity_aggregation": "max",
+    "population_entities": 20000,
+    "selected_entities": 1000,
+    "tie_rule": "include_ties",
+    "lanes": { "own_history_share": 0.0, "pattern_share": 0.1 }
+  },
+  "review_memory": {
+    "applied": true,
+    "grace_months": 1,
+    "discarded_action": "flag",
+    "files": [
+      { "folder": "descartados", "name": "descartados_2026-09.csv", "sha256": "4444444444444444444444444444444444444444444444444444444444444444", "rows": 120 },
+      { "folder": "confirmados", "name": "confirmados_2026.csv", "sha256": "5555555555555555555555555555555555555555555555555555555555555555", "rows": 8 }
+    ]
+  },
+  "criteria_catalog": [
+    { "id": "CR-01", "version": "0.1", "name": "Abonos muy por encima de los haberes", "family": "fraude_interno", "inputs": ["abonos_mes", "haber_mensual"], "rule": "abonos_mes / haber_mensual > 3 en al menos 2 de los últimos 3 meses (umbral provisional)" },
+    { "id": "CR-02", "version": "0.1", "name": "Depositantes en listas negativas", "family": "aml", "inputs": ["n_depositantes_lista_negativa"], "rule": "n_depositantes_lista_negativa >= 1 en la ventana" },
+    { "id": "CR-03", "version": "0.1", "name": "Salto brusco frente a la propia historia", "family": "aml", "inputs": ["abonos_mes"], "rule": "robust_z de abonos_mes frente a los 6 meses previos > 4" }
+  ],
+  "cases": [
+    {
+      "case_id": "C-9f2a1c7e",
+      "entity_ref": "h:7b1e0c4d2a9f",
+      "rank": 3,
+      "flagged_periods": ["202609", "202610"],
+      "representative_period": "202610",
+      "scores": {
+        "iforest": { "raw": 0.71, "percentile": 99.4, "p_value": 0.006 },
+        "vae": { "raw": 18.2, "percentile": 98.9, "p_value": 0.011 },
+        "combined": { "raw": 0.69, "percentile": 99.6, "p_value": 0.004 }
+      },
+      "detectors": { "in_if_top": true, "in_vae_top": true, "selected_by": "combined" },
+      "drivers": [
+        { "feature": "abonos_mes", "value": 48500.0, "reference": 6200.0, "robust_z": 9.1, "contribution": 0.21, "source": "iforest_shap" },
+        { "feature": "n_depositantes_lista_negativa", "value": 2, "reference": 0, "robust_z": null, "contribution": 0.09, "source": "iforest_shap" }
+      ],
+      "history": [
+        { "period": "202608", "abonos_mes": 6400.0, "haber_mensual": 5800.0, "n_depositantes_lista_negativa": 0, "combined_percentile": 61.0 },
+        { "period": "202609", "abonos_mes": 31000.0, "haber_mensual": 5800.0, "n_depositantes_lista_negativa": 1, "combined_percentile": 97.8 },
+        { "period": "202610", "abonos_mes": 48500.0, "haber_mensual": 5800.0, "n_depositantes_lista_negativa": 2, "combined_percentile": 99.6 }
+      ],
+      "criteria": [
+        { "id": "CR-01", "status": "met", "value": 8.36, "threshold": 3, "window": ["202609", "202610"], "evidence": ["/history/1/abonos_mes", "/history/2/abonos_mes", "/history/2/haber_mensual"], "reason_not_evaluable": null },
+        { "id": "CR-02", "status": "met", "value": 2, "threshold": 1, "window": ["202610"], "evidence": ["/history/2/n_depositantes_lista_negativa"], "reason_not_evaluable": null },
+        { "id": "CR-03", "status": "met", "value": 9.1, "threshold": 4, "window": ["202610"], "evidence": ["/drivers/0/robust_z"], "reason_not_evaluable": null }
+      ],
+      "review": {
+        "state": "previamente_confirmado",
+        "discarded_periods": [],
+        "confirmed_periods": ["202605"],
+        "last_review_date": "2026-06-20",
+        "in_grace": false,
+        "material_change": null,
+        "hidden_in_dashboard": false,
+        "label": "Caso confirmado previamente (202605). Vuelve a salir: agravante."
+      },
+      "data_quality": []
+    },
+    {
+      "case_id": "C-03bd88aa",
+      "entity_ref": "h:c41f9e2b7a10",
+      "rank": 412,
+      "flagged_periods": ["202610"],
+      "representative_period": "202610",
+      "scores": {
+        "iforest": { "raw": 0.58, "percentile": 96.1, "p_value": 0.039 },
+        "vae": { "raw": 6.3, "percentile": 88.0, "p_value": 0.12 },
+        "combined": { "raw": 0.55, "percentile": 95.3, "p_value": 0.047 }
+      },
+      "detectors": { "in_if_top": true, "in_vae_top": false, "selected_by": "combined" },
+      "drivers": [
+        { "feature": "abonos_mes", "value": 9100.0, "reference": 7900.0, "robust_z": 1.2, "contribution": 0.04, "source": "iforest_shap" }
+      ],
+      "history": [
+        { "period": "202609", "abonos_mes": 7800.0, "haber_mensual": 7600.0, "n_depositantes_lista_negativa": 0, "combined_percentile": 93.0 },
+        { "period": "202610", "abonos_mes": 9100.0, "haber_mensual": 7600.0, "n_depositantes_lista_negativa": null, "combined_percentile": 95.3 }
+      ],
+      "criteria": [
+        { "id": "CR-01", "status": "not_met", "value": 1.2, "threshold": 3, "window": ["202609", "202610"], "evidence": ["/history/1/abonos_mes", "/history/1/haber_mensual"], "reason_not_evaluable": null },
+        { "id": "CR-02", "status": "not_evaluable", "value": null, "threshold": 1, "window": ["202610"], "evidence": [], "reason_not_evaluable": "nulo en n_depositantes_lista_negativa 202610" },
+        { "id": "CR-03", "status": "not_met", "value": 1.2, "threshold": 4, "window": ["202610"], "evidence": ["/drivers/0/robust_z"], "reason_not_evaluable": null }
+      ],
+      "review": {
+        "state": "previamente_descartado",
+        "discarded_periods": ["202606", "202607", "202608"],
+        "confirmed_periods": [],
+        "last_review_date": "2026-09-05",
+        "in_grace": false,
+        "material_change": false,
+        "hidden_in_dashboard": false,
+        "label": "Caso revisado y descartado en 202606, 202607, 202608 (revisión del 2026-09-05)."
+      },
+      "data_quality": ["nulo en n_depositantes_lista_negativa 202610"]
+    }
+  ]
+}

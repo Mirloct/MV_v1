@@ -18,8 +18,12 @@ Data sources / inputs: configured panel data, reviewed-label files, model
 artifacts, and ``configs/pipeline.yaml``; writes run models, diagnostics, and
 reporting context under the project artifact tree.
 Created: 2026-08-22
-Last modified: 2026-11-30
+Last modified: 2026-12-14
 Changelog:
+- 2026-12-14: Phase 9a2 review memory flags reviewed P95 candidates after selection (ADR-002).
+- 2026-12-14: Phase 9b builds the analyst dashboard from the statistical P95 queue; no agent gate.
+- 2026-12-22: Phases 9a4/9b2: the local agent orders the top 5% before the dashboards; alerted person-months do not repeat (ADR-003).
+- 2026-12-14: Phase 9a3 writes the top 5% JSON v3 with deterministic investigation criteria.
 - 2026-11-30: Agent JSON/instructions and pending-page failures no longer block diagnostics or reports.
 - 2026-11-29: Bind publication to the successful current run; latent acceptance uses in-time evidence.
 - 2026-11-29: P95 agent packages; operational dashboard awaits validated selections.
@@ -304,6 +308,18 @@ class PipelineConfig:
     # this share of the fused P95 queue for entities that match a *confirmed* pattern in the register and
     # fell below the cut. Inert while the register has no confirmed pattern. 0 = off.
     pattern_lane_share: float = 0.1
+    # Review memory (ADR-002): folders of cases the team already discarded/confirmed, applied after
+    # selection only (never a model input). A discarded case is in grace for this many months after
+    # its review; inside the grace it is "flag"ged (default, owner's proposal pending) or "hide"n.
+    review_memory_dir: str = "review_memory"
+    review_grace_months: int = 1
+    review_in_grace_action: str = "flag"
+    # Past alerts (ADR-003): person-months alerted by earlier runs do not come out again.
+    past_alerts_enabled: bool = True
+    past_alerts_dir: str = "alertas_pasadas"
+    # Local agent (ADR-003): re-orders the top 5% before the dashboards; priorities file is the owner's.
+    agent_enabled: bool = True
+    agent_priorities: str = "agentic/config/prioridades.yaml"
     # Standardise the VAE's one-hot input on the train rows when not stacking.
     # Stacking always did this implicitly (build_stacked_matrix rescales every
     # column); measured to be what made the stacked VAE beat the parallel one.
@@ -1796,6 +1812,204 @@ def _pattern_memory_phase(config, df, schema, keys, models, masks, pattern_domin
         return {"status": "error", "error": f"{type(exc).__name__}: {exc}"}
 
 
+def _review_memory_phase(config, agent_export_result: dict, oot_periods, run_id: str, logger) -> dict:
+    """Phase 9a2: flag P95 candidates the team already reviewed (after selection; ADR-002)."""
+    from src.evaluation.agent_handoff import attempt_and_record, result_path
+    from src.evaluation.review_memory import write_review_annotations
+
+    out_dir = os.path.join(REPORTS_DIR, "review_memory", run_id)
+    with log_phase("Phase 9a2: review memory"):
+        result = attempt_and_record(
+            name="review_memory",
+            writer=lambda: write_review_annotations(
+                cases_json=result_path(agent_export_result, "cases_json", ""), oot_periods=oot_periods,
+                folder=config.review_memory_dir, grace_months=int(config.review_grace_months),
+                in_grace_action=config.review_in_grace_action, out_dir=out_dir),
+            logger=logger,
+            definition="Every P95 candidate carries its review state from the review memory folders.",
+            expected="review memory annotations written",
+            failure_action=f"Fix the file named in the error under {config.review_memory_dir}/ and rerun.",
+            evidence=out_dir,
+            continuation="Model outputs, dashboards and reports are unaffected.",
+        )
+        if result["value"]:
+            logger.info("Review memory: %s -> %s", result["value"]["counts"], result["value"]["csv"])
+    return result
+
+
+def _config_file_sha256(config) -> Optional[str]:
+    import hashlib
+
+    from src.utils.config_file import find_config_file
+
+    path = find_config_file(config.config_file)
+    if not path or not os.path.isfile(path):
+        return None
+    with open(path, "rb") as stream:
+        return hashlib.sha256(stream.read()).hexdigest()
+
+
+def _agent_columns(config, synthetic: bool, logger) -> set:
+    """Panel columns of the agent's list; a broken file is reported here and stops only the agent."""
+    if not config.agent_enabled:
+        return set()
+    from agentic.priorities import columns_for
+
+    try:
+        return columns_for(config.agent_priorities, "synthetic" if synthetic else "real")
+    except (OSError, ValueError) as error:
+        logger.warning("Agent priorities not read (%s); the top 5%% is exported without them", error)
+        return set()
+
+
+def _top5_export_phase(config, agent_export_result: dict, review_result: dict, run_id: str,
+                       synthetic: bool, logger) -> dict:
+    """Phase 9a3: top 5% JSON v3 with deterministic investigation criteria (ADR-002, no LLM)."""
+    from src.evaluation.agent_handoff import attempt_and_record, result_path
+    from src.evaluation.investigation_export import build_top5_export
+
+    from src.evaluation.past_alerts import alerted_months, alerts_file
+
+    out_dir = os.path.join(REPORTS_DIR, "top5_investigation", run_id)
+    alerts = alerts_file(config.past_alerts_dir, synthetic)
+    with log_phase("Phase 9a3: top 5% export for stage B"):
+        result = attempt_and_record(
+            name="top5_investigation",
+            writer=lambda: build_top5_export(
+                cases_path=result_path(agent_export_result, "cases_json", ""),
+                review_path=result_path(review_result, "json", None), out_dir=out_dir,
+                synthetic=synthetic, config_sha256=_config_file_sha256(config),
+                alerted=alerted_months(alerts, run_id) if config.past_alerts_enabled else None,
+                agent_columns=_agent_columns(config, synthetic, logger)),
+            logger=logger,
+            definition="The top 5% JSON (contract v3) validates against schemas/top5_investigation.schema.json.",
+            expected="top5_investigation.json written",
+            failure_action=f"Fix configs/investigation_criteria.yaml, {alerts} or Phase 9a and rerun.",
+            evidence=out_dir,
+            continuation="Model outputs, dashboards and reports are unaffected.",
+        )
+        if result["value"]:
+            logger.info("Top 5%% export: %d cases (%d people already alerted left out), %d criteria met -> %s",
+                        result["value"]["cases"], result["value"]["already_alerted"],
+                        result["value"]["criteria_met"], result["value"]["json"])
+    return result
+
+
+def _agent_phase(config, top5_result: dict, logger) -> dict:
+    """Phase 9a4: the local mixture of experts orders the top 5% by business priorities (ADR-003)."""
+    from src.evaluation.agent_handoff import attempt_and_record, result_path
+
+    def _prioritize():
+        from agentic.run import prioritize
+        return prioritize(top5_path=result_path(top5_result, "json", ""), priorities_path=config.agent_priorities,
+                          out_root=os.path.join(REPORTS_DIR, "agent_decisions"),
+                          log_path=os.path.join(paths.ARTIFACTS_DIR, "agent_audit.jsonl"))
+
+    if not config.agent_enabled or not top5_result["value"]:
+        return {"value": None}
+    with log_phase("Phase 9a4: local agent prioritizes the top 5%"):
+        result = attempt_and_record(
+            name="agent_priorities", writer=_prioritize, logger=logger,
+            definition="Every top 5% case has a validated criticality, points and position.",
+            expected="agent queue written",
+            failure_action=f"Fix {config.agent_priorities} with the reason in the log and rerun.",
+            evidence=os.path.join(REPORTS_DIR, "agent_decisions"),
+            continuation="The dashboard falls back to the statistical order.",
+        )
+        if result["value"]:
+            logger.info("Agent queue: %d cases, %d for this month -> %s",
+                        result["value"]["cases"], result["value"]["this_month"], result["value"]["page"])
+    return result
+
+
+def _agent_indicators(config, agent_result: dict) -> Optional[dict]:
+    """How each expert behaved in this run, for the report; a status without rows when the agent did not finish."""
+    from src.evaluation.triage_results import read_strict_json
+
+    if not config.agent_enabled:
+        return None
+    if not agent_result["value"]:
+        return {"status": "failed"}
+    return {"status": "executed", **read_strict_json(agent_result["value"]["indicators"])}
+
+
+def _dashboard_queue(agent_export_result: dict, top5_result: dict, agent_result: dict) -> Optional[list]:
+    """Cases to list, in order: the agent's queue, else the export's own order; None when there is no export."""
+    from src.evaluation.agent_handoff import result_path
+    from src.evaluation.investigation_export import entities_by_case_id
+    from src.evaluation.triage_results import read_strict_json
+
+    if not top5_result["value"]:
+        return None
+    people = entities_by_case_id(read_strict_json(result_path(agent_export_result, "cases_json", "")))
+    items = (agent_result["value"] or {}).get("queue")
+    if items is None:
+        exported = read_strict_json(result_path(top5_result, "json", ""))["cases"]
+        items = [{"case_id": case["case_id"], "note": None} for case in exported]
+    return [{"entity_id": people[item["case_id"]], "note": item["note"]} for item in items]
+
+
+def _record_alerts_phase(config, agent_export_result: dict, top5_result: dict, dashboard: Optional[str],
+                         run_id: str, synthetic: bool, logger) -> dict:
+    """Phase 9b2: remember the person-months this run alerted. Nothing is stored if no dashboard was published."""
+    from src.evaluation.agent_handoff import attempt_and_record, result_path
+    from src.evaluation.investigation_export import entities_by_case_id
+    from src.evaluation.past_alerts import alerts_file, record_alerts
+    from src.evaluation.triage_results import read_strict_json
+
+    if not config.past_alerts_enabled or not dashboard or not top5_result["value"]:
+        return {"value": None}
+    path = alerts_file(config.past_alerts_dir, synthetic)
+
+    def _store() -> dict:
+        people = entities_by_case_id(read_strict_json(result_path(agent_export_result, "cases_json", "")))
+        cases = read_strict_json(result_path(top5_result, "json", ""))["cases"]
+        added = record_alerts(path, run_id, {people[c["case_id"]]: c["flagged_periods"] for c in cases})
+        return {"csv": str(path), "added": added}
+
+    with log_phase("Phase 9b2: past alerts"):
+        result = attempt_and_record(
+            name="past_alerts", writer=_store, logger=logger,
+            definition="Every person-month shown by this run is stored so that it does not come out again.",
+            expected="past alerts stored", failure_action=f"Fix or close {path} and rerun.", evidence=str(path),
+            continuation="These cases will come out again in the next run.",
+        )
+        if result["value"]:
+            logger.info("Past alerts: %d new person-months -> %s", result["value"]["added"], path)
+    return result
+
+
+def _statistical_dashboard_phase(config, agent_export_result: dict, review_result: dict, queue: Optional[list],
+                                 logger) -> tuple:
+    """Phase 9b: analyst dashboard = top 5% in the agent's order, with review marks (ADR-003).
+
+    Returns (dashboard path or None, queue status, rows shown, rows shown / OOT population).
+    """
+    from src.evaluation.agent_handoff import analyst_queue_status, attempt_and_record, result_path
+    from src.reporting.statistical_dashboard import build_statistical_dashboard
+
+    with log_phase("Phase 9b: analyst dashboard (top 5% queue)"):
+        result = attempt_and_record(
+            name="analyst_dashboard",
+            writer=lambda: build_statistical_dashboard(
+                cases_path=result_path(agent_export_result, "cases_json", ""),
+                review_path=result_path(review_result, "json", None), queue=queue,
+                identity_columns=config.analyst_identity_columns),
+            logger=logger,
+            definition="The analyst dashboard shows this run's P95 candidate union with review marks.",
+            expected="analyst dashboard available",
+            failure_action="Inspect Phase 9a/9b; the page stays pending until the package is valid.",
+            evidence=paths.ANALYST_DASHBOARD_DEFAULT,
+            continuation="Diagnostic suite and reports will continue.",
+        )
+    built = result["value"]
+    if not built:
+        return None, analyst_queue_status(agent_export_result), 0, 0.0
+    logger.info("Analyst dashboard: %d of %d P95 candidates shown (%s)",
+                built["shown"], built["candidates"], built["dashboard"])
+    return built["dashboard"], "statistical_p95", built["shown"], built["shown"] / max(1, built["population"])
+
+
 @serialized_artifacts
 @_finalize_failed_pipeline
 def run_pipeline(config: PipelineConfig) -> dict:
@@ -1944,6 +2158,7 @@ def run_pipeline(config: PipelineConfig) -> dict:
             n_individuals=config.n_individuals,
             n_periods=config.n_periods,
             seed=config.seed,
+            business_columns=True,
         )
         # Set once, here, before anything reads `schema`: every phase that decides what
         # the model sees (feature building, VAE categorical sources, the exact-zero-row
@@ -3214,30 +3429,19 @@ def run_pipeline(config: PipelineConfig) -> dict:
             "P95 investigative evidence and instructions: %s",
             result_path(agent_export_result, "manifest", "unavailable; see Phase 9a"),
         )
+    review_result = _review_memory_phase(config, agent_export_result, split.oot_periods, ctx.run_id, logger)
+    top5_result = _top5_export_phase(config, agent_export_result, review_result, ctx.run_id,
+                                     bool(schema.is_synthetic), logger)
+    agent_result = _agent_phase(config, top5_result, logger)
 
-    # Only an externally validated agent selection may populate the operational dashboard.
-    # This training/export stage publishes an explicit empty pending page, so a stale
-    # unfiltered queue cannot masquerade as this run's operational output.
-    with log_phase("Phase 9b: analyst dashboard pending agent decisions"):
-        expected_cases_path = result_path(
-            agent_export_result, "cases_json",
-            os.path.join(REPORTS_DIR, "agent_triage", ctx.run_id, "cases.json"),
-        )
-        pending_result = attempt_and_record(
-            name="pending_analyst_dashboard",
-            writer=lambda: write_pending_dashboard(expected_cases_path),
-            logger=logger,
-            definition="A data-free pending page represents the operational analyst queue.",
-            expected="pending dashboard available",
-            failure_action="Inspect Phase 9b; do not substitute the unfiltered P95 package.",
-            evidence=paths.ANALYST_DASHBOARD_DEFAULT,
-            continuation="Diagnostic suite and reports will continue.",
-        )
-        analyst_dashboard_path = pending_result["value"]
-        from src.evaluation.agent_handoff import analyst_queue_status as queue_status
-        analyst_queue_status = queue_status(agent_export_result)
-        oot_review_count = 0
-        oot_review_rate = 0.0
+    # ADR-003: the local agent orders the top 5% first and the dashboards show that queue. If the agent
+    # fails they show the statistical order. If the package or the page fails, the pending page written
+    # at run start stays, so no stale queue survives.
+    analyst_dashboard_path, analyst_queue_status, oot_review_count, oot_review_rate = (
+        _statistical_dashboard_phase(config, agent_export_result, review_result,
+                                     _dashboard_queue(agent_export_result, top5_result, agent_result), logger))
+    _record_alerts_phase(config, agent_export_result, top5_result, analyst_dashboard_path, ctx.run_id,
+                         bool(schema.is_synthetic), logger)
 
     # -- Phase 9c: IF-VAE diagnostic suite (on by default) ------------------- #
     # Cross-validates this run's own already-fitted IF+VAE against the
@@ -3685,6 +3889,7 @@ def run_pipeline(config: PipelineConfig) -> dict:
             "detector_evidence": detector_evidence,
             "sensitivity_analysis": sensitivity_result,
             "event_supervision": event_supervision_result,
+            "agent_indicators": _agent_indicators(config, agent_result),
             # Quick-glance mirror of ERROR/CRITICAL lines logged so far this
             # run. Routine warnings are intentionally excluded from reports.
             # `execution.log` is always the complete, authoritative record;

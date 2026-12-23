@@ -136,7 +136,8 @@ warnings (`tests/test_ml_engineering_dtypes.py`), warnings-as-errors in `tests/c
 ## Data contracts and source drift
 
 - The panel keys can be declared (`data.time_column`, `data.entity_column` in
-  `configs/pipeline.yaml`). Declare them for real data. Undeclared keys are
+  `configs/pipeline.yaml`). Declare them for real data; the synthetic fallback
+  panel ignores a declared key it lacks (warning) and infers. Undeclared keys are
   inferred by name (exact name, then whole token, then substring); two equally
   good candidates stop the run and name both.
 - `assumptions.validate_key_plausibility` stops when a resolved key cannot be a
@@ -194,9 +195,12 @@ into helpers that own their branching (see `apply_second_pass_phase`,
 
 - Excel uses P95+ for control. Report cards show cumulative unique-person
   unions at P95/P97/P99 with detector breakdown. P95 union is the agent input.
-  Operational dashboard contains only validated agent-selected cases plus their
-  justifications, under an approved review policy. Missing/invalid results leave
-  a pending data-free page; never fall back to P99 or the full P95 candidate queue.
+  ADR-003: main publishes the analyst dashboard with the P95 union minus the
+  person-months alerted by earlier runs, in the order of the local agent
+  (`agentic/`), each case marked with its review-memory state. If the agent fails,
+  the statistical order is used. If the package or the page fails, the pending
+  data-free page stays; never fall back to P99. An external agent may still replace
+  it with validated selections under an approved review policy.
   Include ties in candidate selection; percentile ranks are display values only.
 - Case state is independent of model classification; history downloads include
   all available periods. Empty configured identity lists are valid.

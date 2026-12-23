@@ -33,6 +33,8 @@ the later one says so, but earlier numbers are not deleted.
   thread per core, another busy program turned 0.6 s epochs into 27 s.
 * **Planted-anomaly re-check:** only the entities a planting changed are rescored (all of them when contextual
   residuals are on). The clustered planter no longer compares every entity with every row.
+* **Planting, found by the scale run:** every planted person was looked up by reading the whole panel, and pandas 3 copies its
+  text column each time. Rows are now indexed once: 2.5 s -> 0.4 s per round on 400,000 rows, same plantings.
 * **UMAP figures:** at most 4,000 points, below the size at which umap-learn compiles its approximate search. That
   compilation took almost 10 of the 19 minutes of the first run on Marc's laptop.
 * **P95 workbook:** checked from the file's own XML instead of parsing every cell again.
@@ -42,7 +44,10 @@ the later one says so, but earlier numbers are not deleted.
   owner's principle, "La corrida prioriza el no supervisado": IF and VAE choose the top 5%, the agent only re-orders it.
   Stale facts corrected: the default fusion rule is Cauchy, not the mean, and the analyst page does not wait for an agent.
 * **Documentation builder:** a table row after a blank line made `docs/build_docs.py` loop forever while its memory grew.
-* **Scale run:** SCALE_PLACEHOLDER
+* **Scale run:** synthetic, 20,000 people x 24 months (480,000 rows), without a language model, on a 4-core machine that was also
+  running tests and a second pipeline. From start to published dashboard: 57 minutes and 4.5 GB. VAE 23 min, planted re-check 18 min
+  (before the planting fix above), Isolation Forest 4.3 min (8.3 before), preprocessing 2.5 min. The queue had 1,642 people, 8.2%,
+  because it joins the P95 of three scores. The diagnostic suite, sensitivity and report were not measured at this size.
 
 ## 2026-12-22 — Local mixture of experts orders the top 5%; past alerts do not repeat (ADR-003)
 

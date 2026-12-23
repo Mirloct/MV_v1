@@ -247,6 +247,9 @@ hiperparámetros con los de validación, mide en los de test y arma la cola con 
 meses OOT (los 3 últimos), que **nunca** se usaron para ajustar nada. Así la cola se
 parece a lo que pasará el mes que viene.
 
+**Cuánto tarda.** Con 20,000 personas sintéticas y 24 meses, el dashboard salió a los 57 minutos y usó 4.5 GB, en una máquina de
+4 núcleos ocupada y sin contar el modelo de lenguaje. Después siguen el diagnóstico y el informe, que no se midieron a ese tamaño.
+
 **Qué eliges**
 
 | Quiero | Comando | Cuándo |

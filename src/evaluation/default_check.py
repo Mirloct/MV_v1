@@ -4,8 +4,8 @@ Data sources / inputs: the run's own panel (a COPY of the real validation block
 and the history before it), models trained on train rows only, and a scoring
 callback per arm. Writes ``real_data_default_check.{json,md}``.
 Created: 2026-11-30
-Last modified: 2026-11-30
-Changelog: 2026-11-30 — first version (spec from the statistical audit thread).
+Last modified: 2026-12-23
+Changelog: 2026-12-23 — rows indexed by person once. 2026-11-30 — first version (spec from the statistical audit thread).
            2026-11-30 — fusion arms (rule and fusion-vs-single re-check, audit §6);
                         a switch also needs Holm p < ALPHA, not only a CI above zero;
                         dependency planting draws every column from a different donor.
@@ -33,6 +33,7 @@ import json
 import os
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
+from functools import cached_property
 from pathlib import Path
 
 import numpy as np
@@ -65,6 +66,16 @@ class Panel:
     train_min: pd.Series
     train_quantiles: pd.DataFrame  # index: 0.02, 0.95, 0.98
 
+    @cached_property
+    def entities(self) -> np.ndarray:
+        """Entity of each row as plain objects: pandas 3 copies its text column again on every ``to_numpy``."""
+        return self.frame[self.entity_col].to_numpy(dtype=object)
+
+    @cached_property
+    def rows_of(self) -> dict:
+        """``{entity: its row numbers, ascending}``, so finding a person does not read the whole panel."""
+        return pd.Series(self.entities).groupby(self.entities, sort=False).indices
+
 
 def plant(panel: Panel, seed: int, per_type: int, types: Sequence[str] = TYPES,
           columns: Sequence[str] | None = None) -> tuple[pd.DataFrame, dict]:
@@ -75,7 +86,7 @@ def plant(panel: Panel, seed: int, per_type: int, types: Sequence[str] = TYPES,
     # Planted values are real-valued; integer source columns become float in the copy only.
     frame[list(panel.numeric_cols)] = frame[list(panel.numeric_cols)].astype(float)
     val_idx = np.flatnonzero(panel.val_rows)
-    pool = list(rng.permutation(pd.unique(frame[panel.entity_col].to_numpy()[val_idx])))
+    pool = list(rng.permutation(pd.unique(panel.entities[val_idx])))
     planted = {}
     for kind in types:
         planter = _PLANTERS[kind]
@@ -83,9 +94,9 @@ def plant(panel: Panel, seed: int, per_type: int, types: Sequence[str] = TYPES,
     return frame, planted
 
 
-def _val_row_of(frame, panel, entity, rng):
-    rows = np.flatnonzero(panel.val_rows & (frame[panel.entity_col].to_numpy() == entity))
-    return int(rng.choice(rows))
+def _val_row_of(panel, entity, rng):
+    rows = panel.rows_of[entity]
+    return int(rng.choice(rows[panel.val_rows[rows]]))
 
 
 def _plant_global(frame, panel, rng, pool, k, cols):
@@ -93,7 +104,7 @@ def _plant_global(frame, panel, rng, pool, k, cols):
     for ent in chosen:
         col = cols[rng.integers(len(cols))]
         span = panel.train_max[col] - panel.train_min[col]
-        frame.iat[_val_row_of(frame, panel, ent, rng), frame.columns.get_loc(col)] = \
+        frame.iat[_val_row_of(panel, ent, rng), frame.columns.get_loc(col)] = \
             panel.train_max[col] + max(span, 1.0) * rng.uniform(0.5, 1.5)
     return chosen
 
@@ -109,17 +120,17 @@ def _local_value(history: np.ndarray, lo: float, hi: float):
 
 
 def _plant_local(frame, panel, rng, pool, k, cols):
-    chosen, ents = [], frame[panel.entity_col].to_numpy()
-    times = frame[panel.time_col].to_numpy()
+    chosen, times = [], frame[panel.time_col].to_numpy()
     for ent in list(pool):
         if len(chosen) >= k:
             break
-        row = _val_row_of(frame, panel, ent, rng)
-        prior = (ents == ent) & (times < times[row])
-        if prior.sum() < 3:
+        row = _val_row_of(panel, ent, rng)
+        rows = panel.rows_of[ent]
+        prior = rows[times[rows] < times[row]]
+        if len(prior) < 3:
             continue
         col = cols[rng.integers(len(cols))]
-        value = _local_value(frame.loc[prior, col].to_numpy(float),
+        value = _local_value(frame[col].to_numpy(float)[prior],
                              panel.train_quantiles.loc[0.02, col], panel.train_quantiles.loc[0.95, col])
         if value is None:
             continue
@@ -138,9 +149,9 @@ def _plant_dependency(frame, panel, rng, pool, k, cols):
     leaves the row almost unchanged and was at chance for every arm.
     """
     chosen = [pool.pop() for _ in range(min(k, len(pool)))]
-    ents, times = frame[panel.entity_col].to_numpy(), frame[panel.time_col].to_numpy()
+    ents, times = panel.entities, frame[panel.time_col].to_numpy()
     for ent in chosen:
-        row = _val_row_of(frame, panel, ent, rng)
+        row = _val_row_of(panel, ent, rng)
         donors = np.flatnonzero((times == times[row]) & (ents != ent))
         for col in cols:
             loc = frame.columns.get_loc(col)
@@ -149,7 +160,7 @@ def _plant_dependency(frame, panel, rng, pool, k, cols):
 
 
 def _plant_clustered(frame, panel, rng, pool, k, cols):
-    ents, times = frame[panel.entity_col].to_numpy(), frame[panel.time_col].to_numpy()
+    ents, times = panel.entities, frame[panel.time_col].to_numpy()
     period = times[np.flatnonzero(panel.val_rows)[0]]
     present = set(ents[(times == period) & panel.val_rows])
     members = [e for e in pool if e in present][:k]
@@ -200,8 +211,8 @@ def _changed_rows(panel: Panel, frame: pd.DataFrame) -> np.ndarray:
     return changed
 
 
-def _entity_scores(scores, panel: Panel, frame: pd.DataFrame) -> pd.Series:
-    ents = frame[panel.entity_col].to_numpy()[panel.val_rows]
+def _entity_scores(scores, panel: Panel) -> pd.Series:
+    ents = panel.entities[panel.val_rows]
     return pd.Series(np.asarray(scores, float)).groupby(ents).max()
 
 
@@ -248,7 +259,7 @@ def _one_planting(panel, score_frame, seed, per_type, types, columns) -> dict:
         if not planted[kind]:
             continue
         for arm, scores in score_frame(frame).items():
-            ent_scores = _entity_scores(scores, panel, frame)
+            ent_scores = _entity_scores(scores, panel)
             m = measure(ent_scores, planted)
             arms.setdefault(arm, {}).setdefault("_curves", []).append(recall_curve(ent_scores, planted[kind]))
             arms.setdefault(arm, {})[f"recall_{kind}"] = m[f"recall_{kind}"]
@@ -382,7 +393,7 @@ def with_lane_arm(panel: Panel, score_frame: Callable[[pd.DataFrame], Mapping[st
 
     def laned_frame(frame: pd.DataFrame) -> dict:
         scores = dict(score_frame(frame))
-        ents = frame[panel.entity_col].to_numpy()[panel.val_rows]
+        ents = panel.entities[panel.val_rows]
         rows = np.ones(len(ents), dtype=bool)
         scores[name] = own_history_lane(scores[primary], scores[lane], ents, rows, share,
                                         queue_pct=QUEUE_PCT)[0]

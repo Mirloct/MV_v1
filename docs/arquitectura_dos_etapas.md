@@ -62,7 +62,8 @@ La cola sale antes que el diagnóstico: puedes abrir el dashboard mientras termi
 ## Quién entra al top 5%
 
 - El corte es el percentil 95 de cada puntaje sobre las personas del bloque OOT. Cada persona cuenta por su mes más alto.
-- Entra quien pasa el corte en IF, en VAE o en la fusión. Por eso la unión suele tener algo más del 5% de las personas.
+- Entra quien pasa el corte en IF, en VAE o en la fusión. Por eso la cola tiene más del 5% de las personas:
+  en la prueba con 20,000 personas sintéticas fueron 1,642, un 8%.
 - Los **meses alertados** de una persona son los que pasan el corte de cualquiera de los tres. Esos meses se guardan en
   `alertas_pasadas/`, y la persona vuelve a salir solo por un mes nuevo.
 - El carril de patrones reserva hasta 10% de lugares para personas que coinciden con un patrón que el equipo confirmó. Sin

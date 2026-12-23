@@ -13,6 +13,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+import numpy as np
 import pytest
 import yaml
 
@@ -207,6 +208,10 @@ class _Stub:
         self.seen.append(instructions + table)
         return float("sin dato" in table.splitlines()[-1]), 1.0
 
+    def shares(self, instructions, table):
+        """Always "investigate": filtering is tested with ``_Filter``."""
+        return np.eye(10)[0], 1.0
+
 
 def test_language_model_votes_with_its_weight_and_never_sees_the_person(run, monkeypatch):
     monkeypatch.setattr("agentic.llm_expert.LocalModel", _Stub)
@@ -251,6 +256,80 @@ def test_a_model_that_is_not_installed_is_reported_and_the_rest_still_order(run,
     result = run([_case("a"), _case("b", deuda=lambda i: None)], modelos_lenguaje=models)
     assert _names(result) == ["b", "a"] and "falta.gguf" in result["missing_models"][0]
     assert "falta.gguf" in Path(result["page"]).read_text(encoding="utf-8")
+
+
+# ---- filtering by the owner's criterion
+
+class _Filter(_Stub):
+    """Cites ``rule`` for every case it reads; keeps the filtering prompts it was shown."""
+    rule, ruled = 1, []
+
+    def shares(self, instructions, table):
+        self.ruled.append(instructions + table)
+        return np.eye(10)[self.rule], 1.0
+
+
+def _filtered(result):
+    with open(result["filtered_csv"], encoding="utf-8-sig") as stream:
+        return {row["persona"]: row for row in csv.DictReader(stream)}
+
+
+QWEN = {"nombre": "qwen", "archivo": "q.gguf", "peso": 1}
+NO_CONTROLS = {"activa": True, "criterio": "prompts/criterio_depuracion.md", "umbral": 0.83, "requiere_modelo": True,
+               "muestra_control": 0}
+
+
+def test_owner_criterion_clears_quiet_cases_and_never_the_protected_ones(run, monkeypatch, tmp_path):
+    monkeypatch.setattr("agentic.llm_expert.LocalModel", _Filter)
+    monkeypatch.setattr(_Filter, "ruled", [])
+    cases = [_case("quieto", 99.9), _case("patrimonio", abonos=_late(6000.0)), _case("lista", listas=_late(1, 20, 0)),
+             _case("confirmado", state="previamente_confirmado"), *_plain(3)]
+    result = run(cases, modelos_lenguaje=[QWEN], depuracion=NO_CONTROLS)
+    gone = _filtered(result)
+    assert {"patrimonio", "lista", "confirmado"} <= set(_names(result)) and "quieto" not in _names(result)
+    assert gone["quieto"]["regla"] == "1" and gone["quieto"]["voto_ponderado"] == "1.0" and len(gone) == 4
+    assert set(result["filtered"]) == {c["case_id"] for c in cases if c["entity_ref"] in gone}
+    assert len(json.loads(Path(result["decisions"]).read_text(encoding="utf-8"))["decisions"]) == len(cases)
+    assert "1. Solo están fuera de lo normal" in _Filter.ruled[0] and not any("PERSONA" in t or "quieto" in t for t in _Filter.ruled)
+    data = json.loads(Path(result["indicators"]).read_text(encoding="utf-8"))["depuracion"]
+    rows = {row["expert"]: row for row in data["experts"]}
+    assert (rows["qwen"]["priority_would_filter"], rows["qwen"]["confirmed_would_filter"]) == (2, 1)
+    assert data["protected"] == {"siempre arriba": 1, "confirmado antes": 1}
+    assert "Casos depurados" in Path(result["page"]).read_text(encoding="utf-8")
+
+
+def test_nothing_is_filtered_without_a_language_model_that_reads_the_criterion(run):
+    result = run([_case("quieto", 99.9), *_plain(3)], depuracion=NO_CONTROLS)
+    assert result["filtered"] == [] and len(result["queue"]) == 4
+    assert "no hubo uno cargado" in Path(result["page"]).read_text(encoding="utf-8")
+
+
+def test_with_more_weight_the_model_decides_alone_and_a_rule_outside_the_criterion_does_not_count(run, monkeypatch):
+    monkeypatch.setattr("agentic.llm_expert.LocalModel", _Filter)
+    cases = [_case("patrimonio", abonos=_late(6000.0)), *_plain(3)]
+    assert "patrimonio" in _names(run(cases, modelos_lenguaje=[QWEN], depuracion=NO_CONTROLS))
+    assert "patrimonio" not in _names(run(cases, modelos_lenguaje=[{**QWEN, "peso": 30}], depuracion=NO_CONTROLS))
+    monkeypatch.setattr(_Filter, "rule", 7)
+    assert run(cases, modelos_lenguaje=[{**QWEN, "peso": 30}], depuracion=NO_CONTROLS)["filtered"] == []
+
+
+def test_a_few_filtered_cases_come_back_every_month_and_the_draw_repeats(run, monkeypatch):
+    monkeypatch.setattr("agentic.llm_expert.LocalModel", _Filter)
+    cases = [_case(f"quieto{i}", 99.0 - i) for i in range(8)]
+    first = run(cases, modelos_lenguaje=[QWEN], depuracion={**NO_CONTROLS, "muestra_control": 3})
+    back = {name for name, row in _rows(first).items() if row["control_depuracion"] == "sí"}
+    assert len(back) == 3 and len(first["filtered"]) == 5 and {_rows(first)[n]["marca"] for n in back} == {"investigar este mes"}
+    assert {name for name, row in _filtered(first).items() if row["control_depuracion"] == "sí"} == back
+    again = run(cases, modelos_lenguaje=[QWEN], depuracion={**NO_CONTROLS, "muestra_control": 3})
+    assert {name for name, row in _rows(again).items() if row["control_depuracion"] == "sí"} == back
+    assert all("control" not in item["note"]["label"] for item in first["queue"])
+
+
+def test_a_criterion_without_numbered_rules_stops_with_its_reason(run, tmp_path):
+    loose = tmp_path / "criterio.md"
+    loose.write_text("Saca lo que no importe.", encoding="utf-8")
+    with pytest.raises(ValueError, match="from 1 to 9"):
+        run([_case("p")], depuracion={**NO_CONTROLS, "criterio": str(loose)})
 
 
 # ---- how each expert behaves

@@ -77,7 +77,8 @@ def _why(item: dict, variables: list) -> str:
 
 def _row(item: dict, experts: list, variables: list) -> str:
     cells = "".join(f'<td class="n">{_share_cell(item["opinions"][name])}</td>' for name in experts)
-    return (f'<tbody><tr><td class="n">{item["position"]}</td><td>{_text(item["entity_ref"])}</td><td>{LABELS[item["criticality"]]}</td>'
+    control = ", control de depuración" if item.get("filter", {}).get("control") else ""
+    return (f'<tbody><tr><td class="n">{item["position"]}</td><td>{_text(item["entity_ref"])}</td><td>{LABELS[item["criticality"]]}{control}</td>'
             f'<td class="n">{item["points"]:.1f}</td>{cells}</tr><tr class="why"><td></td>'
             f'<td colspan="{3 + len(experts)}">{_why(item, variables)}</td></tr></tbody>')
 
@@ -111,6 +112,25 @@ def _indicators(trace: dict) -> str:
             f"<tbody>{rows}</tbody></table></div>")
 
 
+def _filtered(trace: dict) -> str:
+    """The cases that left the month's queue, with who voted and why."""
+    if not trace.get("filtered"):
+        return ""
+    experts = list(trace["weights"])
+    heads = "".join(f"<th>{_text(EXPERT_LABELS.get(name, name))}</th>" for name in experts)
+    rows = "".join(
+        f'<tbody><tr><td>{_text(item["entity_ref"])}{" (vuelve como control)" if item["filter"]["control"] else ""}</td>'
+        f'<td class="n">{_share_cell(item["filter"]["share"])}</td><td class="n">{_text(item["filter"]["rule"] or "–")}</td>'
+        + "".join(f'<td class="n">{_share_cell(item["filter"]["votes"].get(name))}</td>' for name in experts)
+        + f'</tr><tr class="why"><td></td><td colspan="{2 + len(experts)}">{_text(item["decision"]["narrative"])}</td></tr></tbody>'
+        for item in trace["filtered"])
+    data = trace["indicators"]["depuracion"]
+    return (f'<h2>Casos depurados</h2><p class="soft">Salieron de la cola porque el voto ponderado llegó a {data["umbral"]:.0%} '
+            f'(criterio: {_text(data["criterio"])}). Cada experto vota de 0% (investigar) a 100% (sacar). Están en depurados.csv y no se guardan '
+            'como alertados, así que pueden volver a salir.</p><div class="wide"><table><thead><tr><th>Persona</th><th>Voto</th>'
+            f"<th>Regla</th>{heads}</tr></thead>{rows}</table></div>")
+
+
 def _stages(trace: dict) -> str:
     items = "".join(f"<li><span aria-hidden=\"true\">{STATES[s['state']][0]}</span><span>{_text(s['name'])}</span>"
                     f"<span class=\"soft\">{STATES[s['state']][1]}</span><span>{_text(s['detail'])}</span></li>"
@@ -128,7 +148,20 @@ def _notice(trace: dict) -> str:
         lines.append(f"Columnas de tu lista que no están en la base: {_text(', '.join(trace['missing_columns']))}.")
     if trace.get("missing_models"):
         lines.append(f"Modelos de lenguaje que no se pudieron cargar: {_text('; '.join(trace['missing_models']))}. La cola salió sin ellos.")
+    lines.extend(_filter_notice(trace))
     return '<div class="notice">' + "".join(f"<p>{line}</p>" for line in lines) + "</div>"
+
+
+def _filter_notice(trace: dict) -> list[str]:
+    data = trace.get("indicators", {}).get("depuracion")
+    if not data or "config" not in trace or not trace["config"]["depuracion"]["activa"]:
+        return []
+    if not data["filtered"]:
+        if data["requiere_modelo"] and data["criterio"] == "sin modelo de lenguaje":
+            return ["No se depuró ningún caso: tu criterio lo aplica un modelo de lenguaje y no hubo uno cargado."]
+        return ["Ningún caso alcanzó el voto para salir de la cola."]
+    return [f"{data['filtered'] - data['controls']} casos salieron de la cola por tu criterio. {data['controls']} casos depurados "
+            "vuelven a la cola como control y en el dashboard se ven como cualquier otro."]
 
 
 def _seal(trace: dict) -> str:
@@ -145,4 +178,4 @@ def render(trace: dict) -> str:
             f'<meta name="viewport" content="width=device-width,initial-scale=1">{refresh}<title>Casos priorizados</title>'
             f"<style>{_STYLE}</style></head><body><main><h1>Casos priorizados</h1>"
             f'<p class="soft">Corrida {_text(trace["run_id"])}, {_text(trace["attempt"])}.</p>'
-            f"{_notice(trace)}{_stages(trace)}{_table(trace)}{_indicators(trace)}{_seal(trace)}</main><script>{_SCRIPT}</script></body></html>")
+            f"{_notice(trace)}{_stages(trace)}{_table(trace)}{_filtered(trace)}{_indicators(trace)}{_seal(trace)}</main><script>{_SCRIPT}</script></body></html>")

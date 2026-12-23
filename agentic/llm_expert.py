@@ -1,4 +1,5 @@
-"""Optional experts: small local language models read each case and the owner's list, and give an urgency from 0 to 9.
+"""Optional experts: small local language models read each case and the owner's list, give an urgency from 0 to 9
+and say which rule of the owner's filtering criterion the case meets, if any.
 
 Inputs: GGUF files on this machine, prompts/experto_llm.md, the owner's list and the v3 cases.
 Created: 2026-12-22
@@ -79,6 +80,26 @@ def urgency(tables: dict[str, str], model, text: str, tell=lambda done: None) ->
     return {key: round(float((values < value).mean()), 4) for key, value in raw.items()}, seconds
 
 
+ANSWER_RULE = ("\n\nResponde solo con un dígito: el número de la regla de depuración que se cumple en este caso, "
+               "o 0 si el caso se investiga.")
+FEW_DIGITS = 0.5   # below this share of its probability on digits, the model did not answer and does not vote
+
+
+def rule_votes(tables: dict[str, str], model, text: str, rules: set[int], tell=lambda done: None) -> dict[str, tuple]:
+    """Per case, ``(vote to filter from 0 to 1, rule cited)``; ``(None, None)`` when it does not answer or cites no rule.
+
+    The vote is the probability the model puts on the rule digits; the rule is the most likely of them.
+    """
+    votes = {}
+    for done, (key, table) in enumerate(tables.items(), 1):
+        shares, mass = model.shares(text + ANSWER_RULE, table)
+        best = 1 + int(np.argmax(shares[1:]))
+        votes[key] = (None, None) if mass < FEW_DIGITS or best not in rules else (round(float(shares[1:].sum()), 4), best)
+        if done % REPORT_EVERY == 0:
+            tell(done)
+    return votes
+
+
 class LocalModel:
     def __init__(self, path: str, threads: int | None = None):
         if not Path(path).is_file():
@@ -124,10 +145,15 @@ class LocalModel:
         other = self._tokens(text.split(TABLE_MARK)[0] + TABLE_MARK + "x")
         return tokens[:next(i for i, (a, b) in enumerate(zip(tokens, other)) if a != b)]
 
-    def intensity(self, instructions: str, table: str) -> tuple[float, float]:
-        """``(expected digit / 9, probability the model put on digits)``."""
+    def shares(self, instructions: str, table: str) -> tuple[np.ndarray, float]:
+        """``(probability of each digit 0 to 9 among digits, probability the model put on digits)``."""
         self._load(instructions + TABLE_MARK + table)
         logits = np.ctypeslib.as_array(self.model._ctx.get_logits_ith(-1), shape=(self.model.n_vocab(),))
         shares = np.exp(logits - logits.max())
         weights = shares[self.digits]
-        return float(np.arange(10) @ weights / weights.sum() / 9), float(weights.sum() / shares.sum())
+        return weights / weights.sum(), float(weights.sum() / shares.sum())
+
+    def intensity(self, instructions: str, table: str) -> tuple[float, float]:
+        """``(expected digit / 9, probability the model put on digits)``."""
+        digits, mass = self.shares(instructions, table)
+        return float(np.arange(10) @ digits / 9), mass

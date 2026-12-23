@@ -66,6 +66,21 @@ def _benchmark(path: Path) -> list[tuple]:
             ("table", ("Modelo", *(d.replace("_", " ").replace("senales", "señales").capitalize() for d in names), "Promedio", "Decisión"), rows)]
 
 
+def _filter(data: dict) -> list[tuple]:
+    """What the filter took out and what each expert would have taken out on its own."""
+    gone = data.get("depuracion")
+    if not gone:
+        return []
+    kept = ", ".join(f"{count} {why}" for why, count in gone["protected"].items()) or "ninguno"
+    rows = [(LABELS.get(r["expert"], r["expert"]), "Sí" if r["votes"] else "No", str(r["would_filter"]), str(r["priority_would_filter"]),
+             str(r["confirmed_would_filter"])) for r in gone["experts"]]
+    return [("heading", "Depuración con tu criterio"),
+            ("text", f"Salieron {gone['filtered'] - gone['controls']} de {gone['cases']} casos con voto ponderado desde "
+                     f"{gone['umbral']:.0%} ({gone['criterio']}); {gone['controls']} depurados volvieron como control. "
+                     f"Protegidos, que nunca salen: {kept}."),
+            ("table", ("Modelo", "Vota", "Casos que sacaría", "Con tus variables prioritarias", "Confirmados"), rows)]
+
+
 def _blocks(data: dict, benchmark: Path) -> list[tuple]:
     if data["status"] != "executed":
         return [("text", "El agente no terminó en esta corrida. La cola salió con el orden estadístico; el motivo está en execution.log.")]
@@ -75,7 +90,7 @@ def _blocks(data: dict, benchmark: Path) -> list[tuple]:
     rows = [_row(row, data["top_size"]) for row in data["experts"]]
     return [("text", f"Se comparan los primeros {data['top_size']} casos de cada modelo sobre una cola de {data['cases']}. "
                      f"{data['priority_cases']} casos de la cola tienen alguna de tus variables prioritarias fuera de lo normal."),
-            ("table", HEADERS, rows), ("text", READING), ("text", _reviews(data)), *absent,
+            ("table", HEADERS, rows), ("text", READING), ("text", _reviews(data)), *absent, *_filter(data),
             ("heading", "Cuánto se repiten entre ellos"), ("text", _repeated(data)), _overlap_table(data), *_benchmark(benchmark)]
 
 

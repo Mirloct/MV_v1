@@ -4,6 +4,10 @@ Fuentes: código/configuración del repositorio, fuentes enlazadas abajo y prefe
 del investigador. Creado y actualizado: 2026-11-29. Estado: exportación e importación
 validada implementadas; agente externo sin conexión ni envío de datos a un proveedor.
 
+> **Estado al 2026-12-23.** Este documento describe el diseño del agente externo, que quedó como opción. La corrida normal
+> ordena el top 5% con el [agente local](../agentic/README.md) y publica el dashboard sin página pendiente
+> ([ADR-003](wiki/ADR-003-local-experts.md)).
+
 ## Decisión y alcance
 
 Separar dos preguntas: «¿qué tan atípico es?» y «¿qué merece investigación?». Los ejes

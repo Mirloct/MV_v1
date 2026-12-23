@@ -220,3 +220,14 @@ class OotRowsByScoreDescTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_a_sampled_figure_uses_the_same_rows_as_before_without_copying_the_panel():
+    import scipy.sparse as sp
+
+    from src.interpretability.iforest_explain import _dense_sample, _densify, _subsample
+
+    X = np.random.default_rng(0).normal(size=(500, 4)).astype(np.float32)
+    expected = _subsample(_densify(X), 60, 42)[0]
+    assert np.array_equal(_dense_sample(X, 60, 42), expected)
+    assert np.array_equal(_dense_sample(sp.coo_matrix(X), 60, 42), expected)

@@ -10,7 +10,7 @@ puntuar y seleccionar el top 5%, solo para marcar casos. No entran al modelo.
 
 ## Formato
 
-CSV (UTF-8) o Excel. Una fila por entidad y mes en que el caso apareció y fue revisado.
+CSV (UTF-8, con `,` o con `;`) o Excel. Una fila por entidad y mes en que el caso apareció y fue revisado.
 Se leen todos los archivos de cada carpeta; los que empiezan con `plantilla_` se ignoran.
 
 | Columna | Obligatoria | Formato | Ejemplo |

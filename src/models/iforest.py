@@ -101,6 +101,8 @@ _DEFAULT_NOISE_SEEDS = 3
 # more trials) does not multiply the selection phase's wall-clock cost along with it.
 _DEFAULT_SELECTION_TOP_K = 5
 _MIN_EVAL_POSITIVES = 10
+#: Fewer rows than this are scored faster by one thread.
+_MIN_SCORE_BLOCK = 4096
 
 # Label-free objective names accepted by `objective_metric`. Passing one of
 # these selects it even when labels are available, so an unlabelled deployment
@@ -196,8 +198,18 @@ class IsolationForestDetector:
                 n_samples, n_features, self.n_estimators, self.max_samples,
                 self.max_features, self.contamination, self.bootstrap,
             )
-            self.model_ = self._build()
-            self.model_.fit(Xm)
+            self._fit_ranking(Xm)
+            if self.contamination != "auto":
+                # scikit-learn's own cut-off (``offset_``), from scores computed in parallel.
+                self.model_.set_params(contamination=self.contamination)
+                self.model_.offset_ = np.percentile(-self.score_samples(Xm), 100.0 * self.contamination)
+        return self
+
+    def _fit_ranking(self, X: ArrayLike) -> "IsolationForestDetector":
+        """Grow the trees only. With a numeric ``contamination`` scikit-learn also scores every
+        training row, in one thread, to place ``predict``'s cut-off; a ranking never reads it."""
+        self.model_ = self._build().set_params(contamination="auto")
+        self.model_.fit(self._as_model_input(X))
         return self
 
     def _check_fitted(self) -> IsolationForest:
@@ -214,7 +226,16 @@ class IsolationForestDetector:
         convention).
         """
         model = self._check_fitted()
-        return -model.score_samples(self._as_model_input(X))
+        Xm = self._as_model_input(X)
+        jobs = joblib.effective_n_jobs(self.n_jobs)
+        size = max(_MIN_SCORE_BLOCK, -(-Xm.shape[0] // jobs))
+        if jobs == 1 or Xm.shape[0] <= size:
+            return -model.score_samples(Xm)
+        # scikit-learn scores in one thread. Blocks of rows, not trees, go to the threads: each row
+        # still adds its trees in the same order, so the scores are identical to the last bit.
+        blocks = (Xm[start:start + size] for start in range(0, Xm.shape[0], size))
+        return -np.concatenate(joblib.Parallel(n_jobs=jobs, prefer="threads")(
+            joblib.delayed(model.score_samples)(block) for block in blocks))
 
     def decision_function(self, X: ArrayLike) -> np.ndarray:
         """Raw scikit-learn ``decision_function`` (negative = predicted outlier).
@@ -406,8 +427,7 @@ def _rank_agreement(
         detector = IsolationForestDetector(
             random_state=random_state + offset, n_jobs=-1, **detector_kwargs
         )
-        detector.model_ = detector._build()
-        detector.model_.fit(detector._as_model_input(X[part]))
+        detector._fit_ranking(X[part])
         s = detector.score_samples(X[ref_idx])
         # A collapsed score distribution cannot be "stable" in any useful sense.
         if not np.isfinite(s).all() or float(np.std(s)) < 1e-12:
@@ -910,9 +930,7 @@ def tune_iforest(
 
     def fit_on(rows: np.ndarray, params: dict, seed: int) -> "IsolationForestDetector":
         detector = IsolationForestDetector(random_state=seed, n_jobs=-1, **kwargs_of(params))
-        detector.model_ = detector._build()
-        detector.model_.fit(detector._as_model_input(X[rows]))
-        return detector
+        return detector._fit_ranking(X[rows])
 
     def evaluate(params: dict, seed: int) -> float:
         """The objective of one configuration at one seed (out-of-sample)."""

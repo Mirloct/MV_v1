@@ -283,6 +283,11 @@ def _subsample(X: np.ndarray, max_samples: int, random_state: int = 42):
     return X[idx], idx
 
 
+def _dense_sample(X, max_samples: int, random_state: int) -> np.ndarray:
+    """Sample first, densify after: a full real panel in float64 is hundreds of MB used for 2,000 rows."""
+    return _densify(_subsample(X.tocsr() if sp.issparse(X) else np.asarray(X), max_samples, random_state)[0])
+
+
 def _resolve_feature_names(feature_names, n_features):
     if feature_names is not None and len(feature_names) == n_features:
         return [str(f) for f in feature_names]
@@ -426,8 +431,7 @@ def shap_summary_iforest(
     os.makedirs(out_dir, exist_ok=True)
     out_path = os.path.join(out_dir, filename)
 
-    Xd = _densify(X)
-    Xd, _ = _subsample(Xd, max_samples, random_state)
+    Xd = _dense_sample(X, max_samples, random_state)
     names = _resolve_feature_names(feature_names, Xd.shape[1])
 
     _checkpoint("started", n_rows=int(Xd.shape[0]), n_features=int(Xd.shape[1]))
@@ -737,8 +741,7 @@ def path_length_analysis(
     out_path = os.path.join(out_dir, filename)
 
     with log_phase("interpretability.path_length_iforest", log):
-        Xd = _densify(X)
-        Xd, _ = _subsample(Xd, max_samples, random_state)
+        Xd = _dense_sample(X, max_samples, random_state)
         _checkpoint("path_length_started", n_rows=int(Xd.shape[0]))
         scores = np.asarray(detector.score_samples(Xd), dtype=np.float64).ravel()
 

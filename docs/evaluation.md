@@ -237,7 +237,7 @@ under `artifacts/reports/figures/`:
 - `plot_embedding(X, scores_or_labels, method="pca"|"tsne"|"umap", y=None)` —
   a 2D scatter coloured by anomaly score, with optional ground-truth anomalies
   drawn as ring markers. `umap` falls back to PCA (with a warning) when
-  `umap-learn` is not importable. Returns the PNG path.
+  `umap-learn` is not importable. At most 4,000 rows are drawn with `umap`. Returns the PNG path.
 - `plot_roc_pr(y_true, scores)` — ROC and PR curves side by side. Returns `None`
   (with a warning) when the labels contain a single class, in which case the
   curves are undefined.

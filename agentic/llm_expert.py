@@ -19,6 +19,7 @@ from agentic.experts import series
 
 PROMPT = Path(__file__).parent / "prompts" / "experto_llm.md"
 MONTHS_SHOWN = 5
+REPORT_EVERY = 5   # cases between two updates of the page
 MONTH_NAMES = ("ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic")
 TABLE_MARK = "\n\nCaso:\n"
 
@@ -62,13 +63,17 @@ def case_tables(cases: list[dict], variables: list[dict]) -> dict[str, str]:
     return {case["case_id"]: "\n".join(_line(case, v, u) for v, u in zip(variables, usual)) for case in cases}
 
 
-def urgency(tables: dict[str, str], model, text: str) -> tuple[dict[str, float], float]:
-    """Per case, the share of the queue the model finds less urgent, and the seconds spent per case.
+def urgency(tables: dict[str, str], model, text: str, tell=lambda done: None) -> tuple[dict[str, float], float]:
+    """Per case, the share of the cases it read that the model finds less urgent, and the seconds spent per case.
 
     The raw digits sit in a narrow band that changes with the model, so only their order counts.
     """
     start = time.perf_counter()
-    raw = {key: model.intensity(text, table)[0] for key, table in tables.items()}
+    raw = {}
+    for done, (key, table) in enumerate(tables.items(), 1):
+        raw[key] = model.intensity(text, table)[0]
+        if done % REPORT_EVERY == 0:
+            tell(done)
     seconds = (time.perf_counter() - start) / max(len(raw), 1)
     values = np.array(list(raw.values()))
     return {key: round(float((values < value).mean()), 4) for key, value in raw.items()}, seconds
@@ -81,7 +86,12 @@ class LocalModel:
         import jinja2.sandbox
         from llama_cpp import Llama
 
-        self.model = Llama(str(path), n_ctx=4096, n_threads=threads, n_gpu_layers=0, verbose=False, logits_all=False)
+        # Without the memory map the weights stay once in memory: the CPU build keeps its own reordered copy.
+        self.model = Llama(str(path), n_ctx=4096, n_threads=threads, n_gpu_layers=0, verbose=False, logits_all=False,
+                           use_mmap=False)
+        # The binding copies this table (512 x vocabulary, up to 1 GB) with every saved state. Nothing reads
+        # it here: ``intensity`` takes the last logits from the model itself.
+        self.model.scores = np.empty((self.model.n_batch, 0), dtype=np.single)
         template = re.sub(r"{%-?\s*(end)?generation\s*-?%}", "", self.model.metadata["tokenizer.chat_template"])
         environment = jinja2.sandbox.ImmutableSandboxedEnvironment(trim_blocks=True, lstrip_blocks=True)
         environment.globals["raise_exception"] = lambda message: (_ for _ in ()).throw(ValueError(message))

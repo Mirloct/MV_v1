@@ -32,6 +32,7 @@ import hashlib
 import math
 import os
 import time
+import zipfile
 from typing import Optional
 
 import numpy as np
@@ -405,6 +406,18 @@ def export_oot_top_decile(
     )
 
 
+def _workbook_shape(path: str) -> tuple[int, int]:
+    """``(rows, columns)`` really stored in the first sheet, header excluded.
+
+    Reads the sheet's own XML, whose checksum the zip verifies; parsing every cell back into pandas took
+    as long as writing them.
+    """
+    with zipfile.ZipFile(path) as book:
+        sheet = book.read("xl/worksheets/sheet1.xml")
+    header = sheet[:sheet.index(b"</row>")]
+    return sheet.count(b"</row>") - 1, header.count(b"<c ")
+
+
 def export_p95_checkpoint(
     df: pd.DataFrame,
     scores: np.ndarray,
@@ -510,8 +523,7 @@ def export_p95_checkpoint(
         reread_ok, reread_shape = False, None
         if exists and size_bytes > 0:
             try:
-                reread = pd.read_excel(resolved_out, engine="openpyxl")
-                reread_shape = tuple(reread.shape)
+                reread_shape = _workbook_shape(resolved_out)
                 reread_ok = reread_shape == table.shape
             except Exception as exc:
                 log.warning("Could not re-read %s for validation: %s", resolved_out, exc)

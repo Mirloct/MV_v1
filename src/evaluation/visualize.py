@@ -22,6 +22,11 @@ __all__ = ["plot_embedding", "plot_roc_pr", "plot_score_comparison"]
 _DEFAULT_FIG_DIR = paths.FIGURES_DIR
 
 
+#: Points in a UMAP map. Under 4,096 umap-learn finds the exact neighbours; from there on it compiles and
+#: runs its approximate search, which costs minutes on a laptop and shows the same clouds in the figure.
+UMAP_MAX_POINTS = 4_000
+
+
 def _agg_plt():
     """Import matplotlib with the Agg backend and return the pyplot module."""
     import matplotlib
@@ -42,7 +47,7 @@ def _to_dense(X, idx: np.ndarray) -> np.ndarray:
     if sp.issparse(X):
         Xd = np.asarray(X[idx].todense(), dtype=float)
     else:
-        Xd = np.asarray(X, dtype=float)[idx]
+        Xd = np.asarray(np.asarray(X)[idx], dtype=float)
     return np.nan_to_num(Xd, nan=0.0, posinf=0.0, neginf=0.0)
 
 
@@ -95,7 +100,8 @@ def plot_embedding(
         out_dir: Output directory (under ``reports/figures/`` per the project rule).
         y: Optional 0/1 ground-truth labels; drawn as ring markers so true
             anomalies are visible against the score colouring.
-        max_points: Subsample cap for the (potentially O(n^2)) reducer.
+        max_points: Subsample cap for the (potentially O(n^2)) reducer; UMAP never gets more than
+            ``UMAP_MAX_POINTS``.
         random_state: Seed for subsampling and the reducer.
         filename: Optional output filename; defaults to ``embedding_<method>.png``.
         return_data: When True, also return the plotted coordinates so the
@@ -113,6 +119,8 @@ def plot_embedding(
 
     c = np.asarray(scores_or_labels, dtype=float).ravel()
     n = c.shape[0]
+    if (method or "").lower() == "umap":
+        max_points = min(max_points, UMAP_MAX_POINTS)
     idx = _subsample_rows(n, max_points, random_state)
     Xd = _to_dense(X, idx)
     c = c[idx]

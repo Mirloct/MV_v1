@@ -11,6 +11,44 @@ the later one says so, but earlier numbers are not deleted.
 
 ---
 
+## 2026-12-23 — Full review: bugs fixed, bottlenecks removed, documentation rewritten
+
+* **Request (Marc):** an exhaustive review for bottlenecks, optimisations and bugs, after merging PR 42.
+* **Bug, alerted months:** `write_agent_export` looked only at the fused score to say in which months a case was
+  flagged. A case that a single detector put in the P95 (30 of 56 in the synthetic run) was stored as alerted in every
+  OOT month and shown at the wrong one, so its later alerts would have been hidden. Now a month counts when any detector passes its own cut.
+* **Bug, negative lists (2):** a yes/no column, or digits read as text, counted as missing, and a match after the
+  flagged month was not looked at. Either could keep a "siempre_arriba" case off the top. A listed column with no
+  readable number now stops the agent and is named in the log.
+* **Bug, IDs:** `pd.read_csv` turned the declared person ID into a number, dropping leading zeros, so it no longer
+  matched the review memory or the past alerts, both read as text. The declared ID is now read as text.
+* **Bug, review memory:** the `;` CSV that Excel saves in Spanish, and `.CSV`/`.XLSX` in capitals, were rejected or skipped.
+* **Memory:** Qwen3.5 4B peaked at 7.0 GB and now at 3.7 GB with identical answers: the weights were held twice and the
+  binding copied an unused logits table with every case.
+* **Language model:** it reads the first `casos_por_modelo` cases (100) in the order of the owner's variables. A real queue of 1,000
+  cases at 1.7 s each on Marc's laptop would take half an hour.
+* **Isolation Forest:** scoring runs in every core and the tuner no longer scores the training rows it never uses.
+  Scores and cut-off are bit-identical (test). 120,000 x 110: fit and score 51 s -> 12 s on a busy 4-core machine.
+* **VAE:** batches are taken in one step and the fit uses at most two threads. Same losses to the last digit. With one
+  thread per core, another busy program turned 0.6 s epochs into 27 s.
+* **Planted-anomaly re-check:** only the entities a planting changed are rescored (all of them when contextual
+  residuals are on). The clustered planter no longer compares every entity with every row.
+* **Planting, found by the scale run:** every planted person was looked up by reading the whole panel, and pandas 3 copies its
+  text column each time. Rows are now indexed once: 2.5 s -> 0.4 s per round on 400,000 rows, same plantings.
+* **UMAP figures:** at most 4,000 points, below the size at which umap-learn compiles its approximate search. That
+  compilation took almost 10 of the 19 minutes of the first run on Marc's laptop.
+* **P95 workbook:** checked from the file's own XML instead of parsing every cell again.
+* **Documentation (Marc: update it all, including architecture and execution):** `docs/arquitectura_dos_etapas.md` now describes
+  the current run phase by phase. README, runbook, practical guide, state inventory and wiki follow it: installation of the
+  language model, the owner's list, past alerts, review memory, and the external agent as an option. They open with the
+  owner's principle, "La corrida prioriza el no supervisado": IF and VAE choose the top 5%, the agent only re-orders it.
+  Stale facts corrected: the default fusion rule is Cauchy, not the mean, and the analyst page does not wait for an agent.
+* **Documentation builder:** a table row after a blank line made `docs/build_docs.py` loop forever while its memory grew.
+* **Scale run:** synthetic, 20,000 people x 24 months (480,000 rows), without a language model, on a 4-core machine that was also
+  running tests and a second pipeline. From start to published dashboard: 57 minutes and 4.5 GB. VAE 23 min, planted re-check 18 min
+  (before the planting fix above), Isolation Forest 4.3 min (8.3 before), preprocessing 2.5 min. The queue had 1,642 people, 8.2%,
+  because it joins the P95 of three scores. The diagnostic suite, sensitivity and report were not measured at this size.
+
 ## 2026-12-22 — Local mixture of experts orders the top 5%; past alerts do not repeat (ADR-003)
 
 * **Request (Marc):** ingestion, standardisation, IF + VAE, top 5%, then an agent that re-orders it with a focus

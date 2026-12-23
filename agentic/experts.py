@@ -22,8 +22,13 @@ def _clip(value: float) -> float:
     return max(0.0, min(1.0, value))
 
 
-def _number(value):
-    return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) else None
+def number(value):
+    """Numbers, yes/no flags and digits stored as text; anything else is missing."""
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    return number if math.isfinite(number) else None
 
 
 def _months(case: dict) -> list[tuple[int, dict]]:
@@ -33,11 +38,11 @@ def _months(case: dict) -> list[tuple[int, dict]]:
 def series(case: dict, variable: dict) -> list[tuple[int, str, float]]:
     """``(history index, month, value)``. A denominator is its yearly median, so one mis-loaded month does not distort it."""
     rows = _months(case)
-    found = [(i, row["period"], _number(row.get(variable["columna"]))) for i, row in rows]
+    found = [(i, row["period"], number(row.get(variable["columna"]))) for i, row in rows]
     found = [(i, month, value) for i, month, value in found if value is not None]
     if not variable.get("entre"):
         return found
-    below = [v for v in (_number(row.get(variable["entre"])) for _, row in rows[-LONG:]) if v is not None]
+    below = [v for v in (number(row.get(variable["entre"])) for _, row in rows[-LONG:]) if v is not None]
     usual = statistics.median(below) if below else 0.0
     return [(i, month, value / usual) for i, month, value in found] if usual > 0 else []
 
@@ -64,20 +69,25 @@ def _shift(now: float, past: list) -> float | None:
     return _clip(((now - middle) / spread - 2) / 8)
 
 
-def _pinned(values: list, variable: dict) -> bool:
+def _pinned_months(case: dict, variable: dict) -> list[str]:
+    """Months of the last year of history that reach the floor, also after the month the model flagged."""
     floor = variable.get("siempre_arriba_desde")
-    return floor is not None and any(v >= floor for _, _, v in values[-LONG:])
+    if floor is None:
+        return []
+    last = {**case, "representative_period": case["history"][-1]["period"]}
+    return [month for _, month, value in series(last, variable)[-LONG:] if value >= floor]
 
 
 def _read(case: dict, variable: dict, pool: list, seasonal: set) -> dict:
     values, sign = series(case, variable), -1 if variable.get("sentido") == "baja" else 1
+    pinned = _pinned_months(case, variable)
     if not values:
-        return {"nivel": None, "cambio": None, "ahora": None, "antes": None, "siempre_arriba": False, "evidence": []}
+        return {"nivel": None, "cambio": None, "ahora": None, "antes": None, "siempre_arriba": bool(pinned), "meses_arriba": pinned, "evidence": []}
     present = _present(values, seasonal)
     past = [v for i, _, v in values if i < present[0][0]]
     now = statistics.median(v for _, _, v in present)
     return {"nivel": round(_rarity(sign * now, pool), 4), "cambio": _shift(sign * now, [sign * v for v in past]), "ahora": now,
-            "antes": statistics.median(past) if past else None, "siempre_arriba": _pinned(values, variable),
+            "antes": statistics.median(past) if past else None, "siempre_arriba": bool(pinned), "meses_arriba": pinned,
             "evidence": [f"/history/{i}/{variable['columna']}" for i, _, _ in present]}
 
 

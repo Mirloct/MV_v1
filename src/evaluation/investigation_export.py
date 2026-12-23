@@ -85,11 +85,20 @@ def _monthly(case: dict, time_col: str) -> list[dict]:
     return sorted(rows, key=lambda row: row["period"])
 
 
-def _flagged_periods(case: dict, scored: list[str]) -> list[str]:
-    detector = case["detectors"][_combined_name(case)]
+def _months_over_cutoff(detector: dict) -> set[str]:
     cutoff = detector.get("cutoff")
-    hits = {_period(item["period"]) for item in detector.get("score_history") or []
-            if cutoff is not None and _number(item.get("score")) is not None and item["score"] >= cutoff}
+    if cutoff is None:
+        return set()
+    return {_period(item["period"]) for item in detector.get("score_history") or []
+            if _number(item.get("score")) is not None and item["score"] >= cutoff}
+
+
+def _flagged_periods(case: dict, scored: list[str]) -> list[str]:
+    """Scored months in which any detector put the person over its P95 cutoff, as the union that selects cases does.
+
+    Every scored month only when the package carries no monthly scores.
+    """
+    hits = set().union(*map(_months_over_cutoff, case["detectors"].values()))
     return sorted(hits & set(scored)) or list(scored)
 
 

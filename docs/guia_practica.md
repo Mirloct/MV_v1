@@ -11,16 +11,21 @@ implementación.
 flowchart LR
     A[Panel histórico] --> B[Separación cronológica]
     B --> C[Isolation Forest]
-    C --> D[Score IF]
-    D --> E[IF + VAE]
-    B --> E
-    E --> F[Score IF+VAE]
-    D --> G{Percentil OOT >= 95}
-    F --> G
-    G --> H[Cola de revisión]
-    G --> I[Diagnóstico cruzado]
-    I --> J[Reporte: hechos, experimentos e incidentes]
+    B --> D[VAE]
+    C --> E[Fusión de puntajes]
+    D --> E
+    C --> G{Percentil OOT >= 95}
+    D --> G
+    E --> G
+    G --> H[Quitar lo ya alertado]
+    H --> I[Agente local ordena]
+    I --> J[Dashboard del analista]
+    G --> K[Diagnóstico e informe]
 ```
+
+**Manda el modelo no supervisado.** Isolation Forest y VAE aprenden sin etiquetas y eligen quién entra a la
+cola. El agente local viene después y solo decide a quién miras primero, con tu lista de variables. La
+[arquitectura vigente](arquitectura_dos_etapas.md) muestra cada fase.
 
 La regla más importante es temporal: el modelo aprende con meses anteriores y
 se evalúa en los últimos meses OOT (*out of time*). Así se parece a la situación
@@ -51,10 +56,9 @@ razonables y aun así ser difícil de reconstruir.
 
 ### Fusión de puntajes IF + VAE (opción por defecto)
 
-Cada modelo puntúa por separado. Cada puntaje se convierte en "qué fracción de
-las filas de validación puntuó por debajo" (una probabilidad entre 0 y 1), y la
-cola final usa el promedio de las dos (`--fusion-rule mean`; también `max` y
-`fisher`). Así un saldo raro que solo ve el bosque y una combinación rara que
+Cada modelo puntúa por separado. Cada puntaje se convierte en "qué tan raro sería
+entre las filas de validación" (una probabilidad entre 0 y 1), y las dos se juntan
+con la regla de Cauchy (`--fusion-rule cauchy`; también `mean`, `max` y `fisher`). Así un saldo raro que solo ve el bosque y una combinación rara que
 solo ve el VAE compiten en la misma escala. Cada caso de la cola se explica con
 el modelo que lo empujó. Detalle y mediciones: `docs/score_fusion.md`.
 
@@ -349,11 +353,25 @@ vae:
 "Pérdidas por tipo de feature" (con filas MISSING/UNKNOWN y un control one-hot) y explicaciones como `segment=retail (p=0.031)`. Un modelo
 guardado con la otra representación se **rechaza** al cargarlo; se reentrena. Por ahora el default es `onehot` (ver `docs/models_vae.md` §2c).
 
-## Cómo leer los tres entregables
+## Cómo cambiar el orden de la cola
 
-- `analyst_dashboard.html`: abre una de las tres pestañas, selecciona una fila
+El modelo no supervisado elige quién entra; tú decides a quién ves primero. Edita
+`agentic/config/prioridades.yaml`: pon tus columnas en `variables.real`, dales
+importancia alta, media o baja, y marca con `siempre_arriba_desde` lo que debe ir
+arriba sí o sí. Puedes probar otra lista sin volver a entrenar. Ver
+[agentic/README.md](../agentic/README.md).
+
+Una persona que ya salió no se repite por los mismos meses. Si corres dos veces el
+mismo panel, la segunda cola sale vacía o casi vacía: es lo esperado. Ver
+[alertas_pasadas/README.md](../alertas_pasadas/README.md).
+
+## Cómo leer los entregables
+
+- `analyst_dashboard.html`: la cola en el orden del agente. Abre una de las pestañas, selecciona una fila
   y revisa scores, variables explicativas y meses. El botón del perfil descarga
   todas las filas OOT del individuo con todas las columnas originales en CSV.
+- `agent_decisions/<run_id>/attempt_NNNN/decisiones.html`: por qué cada caso quedó en su lugar, con el valor
+  de tus variables y el voto de cada experto.
 - `anomaly_report.html`: separa hechos e interpretación. “Qué no se ejecutó o
   falló” aparece solo si hubo errores reales; los warnings se omiten para no
   ensuciar el reporte. §9 conserva los estados no solicitados con su motivo.
@@ -363,6 +381,7 @@ guardado con la otra representación se **rechaza** al cargarlo; se reentrena. P
 
 ## Siguiente nivel de detalle
 
+- Arquitectura vigente: `docs/arquitectura_dos_etapas.md`.
 - Isolation Forest: `docs/models_isolation_forest.md`.
 - VAE: `docs/models_vae.md`.
 - Separación temporal y fuga: `docs/leakage_free_pipeline.md`.

@@ -164,6 +164,10 @@ Two dimensions, nothing else:
 
 Fixed for every trial **and** the refit: `n_estimators=300`, `bootstrap=False`.
 
+**Threads and memory (2026-12-23).** While tuning, the forest is fitted with `contamination="auto"`, so scikit-learn does
+not score the training rows to set a cut-off nobody reads. `score_samples` runs row blocks in every core. Scores and the final
+cut-off are bit-identical to scikit-learn's (`tests/test_iforest_split_counts.py`).
+
 **`contamination` is not searched.** It is an explicit `tune_iforest` argument
 (the deployed detector's `predict()` operating point; `contamination_tuned: false`
 is written to the YAML).

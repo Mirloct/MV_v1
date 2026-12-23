@@ -1,21 +1,35 @@
 # Modelo — Framework de Detección de Anomalías Bancarias
 
-**Priorización investigativa IA (actualizada 2026-11-30):** se exporta la unión P95 a JSON,
-JSONL y lotes con manifiesto en `artifacts/reports/agent_triage/<run_id>/`.
-El paquete incluye `instructions.json` con instrucciones, contexto y contratos
-versionados. Su generación y la respuesta posterior del agente son asíncronas:
-la suite, la interpretabilidad y los reportes continúan sin esperarlas.
-Los ejes propuestos son desbalance patrimonial e interacciones con listas negativas,
-con diccionario integral obligatorio. Excel sigue P95. El dashboard sólo contiene
-la selección validada del agente con justificaciones; hasta importarla queda pendiente.
-No se envían datos automáticamente a un proveedor.
-El [manual ML → agentes y Copilot Studio](docs/execution_ml_agents_copilot.md)
-detalla comandos, configuración del tenant, lotes, validación y recuperación.
-El [inventario de estados](docs/state_machine_inventory.md) documenta arquitectura,
-stack y límites; la [evidencia de revisión](docs/state_machine_review_2026-11-29.md)
-conserva pruebas, decisiones y punto de reanudación.
-Ver [estrategia y ejecución Copilot](docs/ai_triage_strategy.md),
-[instrucciones del agente](triage/AGENT.md) y [wiki/log](docs/wiki/README.md).
+Encuentra personas con comportamiento atípico en un panel mensual y te entrega una cola ordenada para investigar.
+**Manda el modelo no supervisado:** Isolation Forest y VAE puntúan a todos y eligen el top 5% sin etiquetas. Después, un
+agente local ordena ese grupo con [tu lista de variables](agentic/config/prioridades.yaml). Todo corre en tu equipo.
+
+```mermaid
+flowchart LR
+    A[Ingesta] --> B[Estandarización] --> C[IF + VAE] --> D[Top 5%]
+    D --> E[Agente local ordena] --> F[Dashboard e informe]
+```
+
+| Quiero... | Voy a... |
+|---|---|
+| Instalar y probar | [Runbook paso a paso](docs/runbook_despliegue_paso_a_paso.md) |
+| Entender cómo está armado | [Arquitectura vigente](docs/arquitectura_dos_etapas.md) |
+| Cambiar qué casos van primero | [Agente local](agentic/README.md) |
+| Entender los modelos sin jerga | [Guía práctica](docs/guia_practica.md) |
+| Evitar que se repitan alertas | [Alertas pasadas](alertas_pasadas/README.md) y [memoria de revisión](review_memory/README.md) |
+
+## Empezar en cuatro comandos
+
+```powershell
+py -m pip install -r requirements.txt    # paquetes y, en Windows, el motor del modelo de lenguaje
+py -m agentic.instalar                   # baja Qwen3.5 4B (2.6 GB) de los Releases de este repositorio, una sola vez
+py main.py --quick --no-suite            # prueba con datos sintéticos
+py main.py                               # corrida completa con artifacts/data/data.csv
+```
+
+Al terminar, abre `artifacts/reports/analyst_dashboard.html` (la cola) y `artifacts/reports/anomaly_report.html` (el informe).
+Con datos reales, llena antes `variables.real` en `agentic/config/prioridades.yaml`. Mientras esté vacía, la cola sale con
+el orden estadístico.
 
 Framework de investigación para detección de anomalías en **datos de panel** del
 sector bancario. Combina un **Isolation Forest** y un **Variational Autoencoder
@@ -29,9 +43,9 @@ un archivo de ground truth **separado**, de modo que los detectores nunca las ve
 al entrenar.
 
 El pipeline es **ejecutable de punta a punta**: `python main.py` prepara datos,
-ajusta/evalúa modelos y genera Excel de control OOT, intenta el paquete P95, diagnóstico
-cruzado IF–VAE y reporte HTML/MD. El dashboard del analista sale ordenado por el
-agente local, con la criticidad y el motivo de cada caso.
+ajusta/evalúa modelos, exporta el Excel de control OOT y el top 5%, lo ordena con el agente
+local, publica el dashboard del analista con la criticidad y el motivo de cada caso, y
+cierra con el diagnóstico cruzado IF–VAE y el reporte HTML/MD.
 Está construido sobre un diseño estrictamente cronológico y
 libre de fugas — ver [`docs/leakage_free_pipeline.md`](docs/leakage_free_pipeline.md)
 para la derivación de 7 fases y el checklist anti-fugas.
@@ -48,6 +62,16 @@ para la derivación de 7 fases y el checklist anti-fugas.
   ```
   pip install -r requirements.txt
   ```
+
+- Instalar el modelo de lenguaje local, una sola vez (2.6 GB, sin cuenta ni compilador):
+
+  ```
+  py -m agentic.instalar
+  ```
+
+  Es opcional: sin él, el agente ordena solo con tus variables. En Mac o Linux el motor sale de
+  `agentic/requirements.txt`.
+- Tener unos 7 GB de memoria libre para una corrida de prueba con el modelo de lenguaje. El modelo usa 3.7 GB.
 
 - Validar el entorno (revisa la versión de Python y que cada paquete requerido
   sea importable, intentando un `pip install` de lo que falte):
@@ -597,8 +621,9 @@ ejemplo en CI). El mismo flujo, reproducible tras la corrida, queda en
 `artifacts/reports/flow_visualization.html`.
 
 El orquestador corre datos → validación de supuestos → preprocesamiento →
-Isolation Forest + VAE (tuneo/ajuste) → evaluación → **calibración de umbral** →
-Excel OOT → dashboard del analista → diagnóstico cruzado IF–VAE (Fase 9c) →
+Isolation Forest + VAE (tuneo/ajuste) y su fusión → evaluación → **calibración de umbral** →
+Excel OOT → top 5% → sin lo ya alertado → **agente local** → dashboard del analista →
+alertas pasadas → diagnóstico cruzado IF–VAE (Fase 9c) →
 sensibilidad post-entrenamiento (Fase 9d) → interpretabilidad → reporte HTML/MD,
 sobre el diseño cronológico libre de fugas documentado en
 [`docs/leakage_free_pipeline.md`](docs/leakage_free_pipeline.md).
@@ -670,6 +695,11 @@ Modelo-v0.1/
 ├── requirements.txt
 ├── README.md               # esta guía
 ├── CONTEXT.md              # memoria persistente del proyecto
+├── configs/                # pipeline.yaml: columnas, percentiles, memoria, agente
+├── agentic/                # agente local: tu lista, expertos, modelo de lenguaje y su instalador
+├── alertas_pasadas/        # personas y meses ya alertados (los CSV no se suben a Git)
+├── review_memory/          # casos descartados y confirmados (los archivos no se suben a Git)
+├── schemas/                # contratos del top 5% y de la respuesta del agente
 ├── src/
 │   ├── data/               # cargador de panel + generador sintético
 │   ├── preprocessing/      # pipeline (transformaciones, features de panel) + diagnósticos
@@ -703,6 +733,8 @@ raíz del proyecto.
 
 ## Documentación
 
+- [`docs/arquitectura_dos_etapas.md`](docs/arquitectura_dos_etapas.md) — la arquitectura vigente: qué fase hace qué,
+  en qué orden y qué deja en disco.
 - [`docs/runbook_despliegue_paso_a_paso.md`](docs/runbook_despliegue_paso_a_paso.md) — **empieza aquí si vas a instalar o probar**:
   once pasos, de una máquina vacía al paquete de evidencia, con qué elegir y cómo saber que salió bien.
 - [`docs/documentation.html`](docs/documentation.html) — toda la documentación
@@ -724,9 +756,9 @@ must decrease or stay unchanged. CI verifies the same contract.
 
 The Excel control export uses P95+. The report adds cumulative P95/P97/P99
 unique-person cards with IF/IF+VAE/intersection breakdown. The official analyst
-dashboard shows the full P95 union with review marks (ADR-002, stage A, no agent).
-After the agent response, `scripts/build_triaged_dashboard.py` (stage B) may replace it
-with the validated agent-selected cases and their reasons. Display percentile ranks do not define membership.
+dashboard shows the P95 union in the local agent's order with review marks, without the person-months already
+alerted (ADR-003). Optionally, `scripts/build_triaged_dashboard.py` replaces it
+with the validated selection of an external agent. Display percentile ranks do not define membership.
 
 `--best-params` / `--reuse-trained` now require the model `.inputs.json`
 manifest. Run training once after upgrading old artifacts. A changed in-time

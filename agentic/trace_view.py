@@ -46,7 +46,7 @@ def _text(value) -> str:
 
 def _share_cell(value) -> str:
     if value is None:
-        return "sin dato"
+        return "–"
     return (f'<div class="cell"><span>{value:.0%}</span><div class="bar"><i style="left:0;width:{100 * value:.1f}%"></i></div></div>')
 
 
@@ -58,12 +58,13 @@ def _amount(value) -> str:
 
 def _reading_line(variable: dict, reading: dict) -> str:
     name = f"{_text(variable['nombre'])}, importancia {_text(variable['importancia'])}"
-    if reading["ahora"] is None:
+    if reading["ahora"] is None and not reading["siempre_arriba"]:
         return f"<li>{name}: sin dato.</li>"
     paths = "".join(f" <code>{_text(p)}</code>" for p in reading["evidence"])
+    level = "sin dato" if reading["nivel"] is None else f"{reading['nivel']:.0%}"
     change = "sin historia" if reading["cambio"] is None else f"{reading['cambio']:.0%}"
-    pinned = " Va arriba sí o sí." if reading["siempre_arriba"] else ""
-    return (f"<li>{name}: ahora {_amount(reading['ahora'])}, antes {_amount(reading['antes'])}. Nivel {reading['nivel']:.0%}, "
+    pinned = f" Va arriba sí o sí: {', '.join(reading['meses_arriba'])}." if reading["siempre_arriba"] else ""
+    return (f"<li>{name}: ahora {_amount(reading['ahora'])}, antes {_amount(reading['antes'])}. Nivel {level}, "
             f"cambio {change}.{pinned}{paths}</li>")
 
 

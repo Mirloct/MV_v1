@@ -63,7 +63,7 @@ def _amount(value: float) -> str:
 
 def _fact(variable: dict, reading: dict) -> str:
     if reading["siempre_arriba"]:
-        return f"{variable['nombre']}: siempre arriba"
+        return f"{variable['nombre']} en {', '.join(reading['meses_arriba'][-3:])}: siempre arriba"
     before = "" if reading["antes"] is None else f", antes {_amount(reading['antes'])}"
     return f"{variable['nombre']}: {_amount(reading['ahora'])}{before}"
 
@@ -87,13 +87,14 @@ def _decision(case_id: str, level: str, narrative: str, unknown: list) -> dict:
             "recommended_action": ACTIONS[level], "missing_information": unknown, "narrative": narrative}
 
 
-def _ask_models(cases: list[dict], variables: list[dict], config: dict) -> tuple[dict, dict, list]:
-    """Urgency per case from each language model on this machine; one that cannot load is reported, not fatal."""
-    if not config["modelos_lenguaje"] or not cases:
+def _ask_models(cases: list[dict], chosen: list[str], variables: list[dict], config: dict, tell) -> tuple[dict, dict, list]:
+    """Urgency of the chosen cases from each language model on this machine; one that cannot load is reported, not fatal."""
+    if not config["modelos_lenguaje"] or not chosen:
         return {}, {}, []
     from agentic.llm_expert import PROMPT, LocalModel, case_tables, instructions, urgency
 
-    tables, text = case_tables(cases, variables), instructions(PROMPT.read_text(encoding="utf-8"), variables)
+    whole = case_tables(cases, variables)
+    tables, text = {key: whole[key] for key in chosen}, instructions(PROMPT.read_text(encoding="utf-8"), variables)
     answers, seconds, absent = {}, {}, []
     for setting in config["modelos_lenguaje"]:
         try:
@@ -101,19 +102,20 @@ def _ask_models(cases: list[dict], variables: list[dict], config: dict) -> tuple
         except (ValueError, ImportError) as error:
             absent.append(f"{setting['nombre']}: {error}")
             continue
-        answers[setting["nombre"]], seconds[setting["nombre"]] = urgency(tables, model, text)
+        answers[setting["nombre"]], seconds[setting["nombre"]] = urgency(
+            tables, model, text, lambda n, name=setting["nombre"]: tell(f"{name}: {n} de {len(tables)} casos leídos"))
         del model
     return answers, seconds, absent
 
 
 def _judge(case: dict, readings: list, variables: list, weights: dict, config: dict, answers: dict) -> dict:
     opinions = {name: opinion(readings, variables, config["importancia"], name) for name in config["expertos"]}
-    opinions.update({name: values[case["case_id"]] for name, values in answers.items()})
+    opinions.update({name: values.get(case["case_id"]) for name, values in answers.items()})
     total = points(opinions, weights)
     grade = level(readings, variables, total, config["criticidad"])
     unknown = [f"{v['nombre']}: sin dato" for v, r in zip(variables, readings) if r["nivel"] is None]
     return {"case_id": case["case_id"], "entity_ref": case["entity_ref"], "criticality": grade, "points": total, "opinions": opinions,
-            "readings": readings, "confirmed": case["review"]["state"] in CONFIRMED, "review_state": case["review"]["state"],
+            "read_by_models": any(case["case_id"] in values for values in answers.values()), "readings": readings, "confirmed": case["review"]["state"] in CONFIRMED, "review_state": case["review"]["state"],
             "review": case["review"]["label"], "detectors": {k: s["percentile"] for k, s in case["scores"].items() if s},
             "combined_percentile": case["scores"]["combined"]["percentile"],
             "decision": _decision(case["case_id"], grade, _narrative(readings, variables, grade), unknown)}
@@ -123,12 +125,17 @@ def _mark(item: dict, size: int) -> str:
     return "investigar este mes" if item["position"] <= size or item["criticality"] == "critica" else "en reserva"
 
 
-def decide(document: dict, config: dict, seasonal: set) -> dict:
-    """The ordered queue with every opinion, and how each expert behaved."""
+def decide(document: dict, config: dict, seasonal: set, tell=lambda text: None) -> dict:
+    """The ordered queue with every opinion, and how each expert behaved.
+
+    The owner's variables order the whole queue first; the language models, far slower, read only its first cases.
+    """
     cases, variables = document["cases"], variables_for(config, document["run"]["data_origin"])
     absent_columns = missing_columns(cases, variables)
     readings = measure(cases, variables, seasonal)
-    answers, seconds, absent_models = _ask_models(cases, variables, config)
+    first = order([_judge(case, readings[case["case_id"]], variables, config["expertos"], config, {}) for case in cases])
+    chosen = [item["case_id"] for item in first[:config["casos_por_modelo"]]]
+    answers, seconds, absent_models = _ask_models(cases, chosen, variables, config, tell)
     weights = {**config["expertos"], **{m["nombre"]: m["peso"] for m in config["modelos_lenguaje"] if m["nombre"] in answers}}
     queue = order([_judge(case, readings[case["case_id"]], variables, weights, config, answers) for case in cases])
     queue = [{**item, "mark": _mark(item, config["tamano_cola"])} for item in queue]
@@ -160,6 +167,11 @@ class _Progress:
         self.trace["stages"][index].update(state="done", detail=detail)
         if index + 1 < len(STAGES):
             self.trace["stages"][index + 1]["state"] = "running"
+        self.save()
+
+    def tell(self, detail: str) -> None:
+        """What the running stage is doing, for the stages that take minutes."""
+        next(stage for stage in self.trace["stages"] if stage["state"] == "running")["detail"] = detail
         self.save()
 
     def fail(self, error: Exception) -> None:
@@ -200,7 +212,7 @@ def _work(paths: dict, trace: dict, progress: _Progress, guard: LocalOnly) -> di
     trace.update(run_id=document["run"]["run_id"], origin=document["run"]["data_origin"], config=config,
                  already_alerted=document["selection"].get("already_alerted_entities", 0))
     progress.done(0, f"{len(document['cases'])} casos")
-    result = decide(document, config, seasonal)
+    result = decide(document, config, seasonal, progress.tell)
     trace.update(result)
     progress.done(1, f"{len(result['variables'])} variables, {len(result['weights'])} expertos")
     counts = {name: sum(item["criticality"] == name for item in result["queue"]) for name in LEVELS}

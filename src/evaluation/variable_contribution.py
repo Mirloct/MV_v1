@@ -177,8 +177,10 @@ def visibility_of(score, base: np.ndarray, codes: np.ndarray, reference: np.ndar
 
 def _label_ap(column: np.ndarray, train: np.ndarray, labels: Optional[np.ndarray]) -> tuple[float, float]:
     """Average precision of the variable alone (two-sided distance to its training median)."""
-    if labels is None or not 0 < labels.sum() < len(labels):
+    known = np.zeros(0, dtype=bool) if labels is None else np.isfinite(labels)   # NaN = nobody reviewed it
+    if not known.any() or len(np.unique(labels[known])) < 2:
         return float("nan"), float("nan")
+    column, labels = column[known], labels[known].astype(int)
     return float(average_precision_score(labels, np.abs(column - np.median(train)))), float(labels.mean())
 
 
@@ -218,7 +220,7 @@ def study(X, names: Sequence[str], fit_mask, score_mask, entities, *, params: Op
     params["max_samples"] = _cap_samples(params["max_samples"], len(fit_rows))
     scorer = _Scorer(X, fit_rows, rows, entities, params, range(random_state, random_state + n_seeds))
     visibility = scorer.visibility([_extreme(train[:, j]) for j in range(len(names))], rng)
-    y = None if labels is None else np.asarray(labels)[rows].astype(int)
+    y = None if labels is None else np.asarray(labels, dtype=float)[rows]
     out = []
     for j, name in enumerate(names):
         column = train[:, j]

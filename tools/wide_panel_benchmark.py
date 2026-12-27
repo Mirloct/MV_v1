@@ -237,19 +237,25 @@ FAMILIES = {
 }
 
 
+def _mean_of(rows) -> dict:
+    return pd.DataFrame(list(rows)).mean().round(4).to_dict()
+
+
+def _stability_test(runs: list, reference: str, other: str) -> dict:
+    return compare_family({a: [r["stability"][a] for r in runs] for a in (reference, other)}, reference)
+
+
 def summarise(runs: list) -> dict:
     families = {}
     for key, (reference, arms) in FAMILIES.items():
         metric = key.split("#")[0]
         families[key] = compare_family({a: [r["arms"][a][metric] for r in runs] for a in arms}, reference)
     means = pd.DataFrame([{"arm": a, **m} for r in runs for a, m in r["arms"].items()]).groupby("arm").mean()
-    stab = compare_family({a: [r["stability"][a] for r in runs] for a in ("vae", "vae5")}, "vae")
-    stab_f = compare_family({a: [r["stability"][a] for r in runs] for a in ("fusion", "fusion5")}, "fusion")
     return {"seeds": [r["seed"] for r in runs], "means": means.round(4).to_dict("index"), "families": families,
-            "stability_means": pd.DataFrame([r["stability"] for r in runs]).mean().round(4).to_dict(),
-            "visibility_means": {w: pd.DataFrame([r["visibility"][w] for r in runs]).mean().round(4).to_dict()
-                                 for w in ("20", "100")},
-            "stability_tests": {"vae": stab, "fusion": stab_f}}
+            "stability_means": _mean_of(r["stability"] for r in runs),
+            "visibility_means": {w: _mean_of(r["visibility"][w] for r in runs) for w in ("20", "100")},
+            "stability_tests": {"vae": _stability_test(runs, "vae", "vae5"),
+                                "fusion": _stability_test(runs, "fusion", "fusion5")}}
 
 
 def _seed_list(text: str) -> list:

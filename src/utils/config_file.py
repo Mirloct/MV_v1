@@ -290,6 +290,7 @@ CONFIG_KEYS: dict[str, tuple[str, Callable[[Any], Any]]] = {
     "features.history_depth": ("panel_history_depth", _bool),
     # -- Own-history detector as an optional third fused score (ledger 11.10) --
     "fusion.own_history": ("fusion_own_history", _bool),
+    "fusion.univariate_tail": ("fusion_univariate_tail", _bool),
     "fusion.own_history_scale": ("own_history_scale", _choice("raw", "log")),
     "fusion.own_history_context": ("own_history_context", _choice("none", "period")),
     "fusion.own_history_lane_share": ("own_history_lane_share", _lane_share),

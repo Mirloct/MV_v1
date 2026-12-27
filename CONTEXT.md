@@ -13,6 +13,13 @@ agent only re-orders that group, and labels and memories are read after selectio
 `docs/arquitectura_dos_etapas.md`. The one place where labels could act earlier is `tune_with_labels: auto`, which selects IF
 parameters against reviewed labels once gate 4.5 authorises them; without a labels file it does nothing.
 
+**Two executions (2026-12-27).** `main.py` = complete suite; it leaves `candidate.joblib` beside the detectors and
+`reports/validation_scorecard.json`. `produccion.py` = frozen champion only (`artifacts/champion/`, synthetic ones under
+`_dev/`): nothing is tuned or fitted, new months are accepted, only the fusion reference and thresholds move with the
+validation months. Promotion needs a person, a reason and, for red or unmeasured controls, a written exception. A new
+`PipelineConfig` field is frozen with the model unless listed in `champion.OPERATIONAL_FIELDS`. Guide:
+`docs/dos_ejecuciones.md`. Wide panels (about 100 inputs): `docs/panel_100_variables.md`; `fusion.univariate_tail` is OFF.
+
 State review (2026-11-29): see `docs/state_machine_inventory.md` (35 families),
 `docs/state_machine_review_2026-11-29.md` (evidence/resume) and
 `docs/execution_ml_agents_copilot.md` (optional external agent;

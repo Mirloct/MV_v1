@@ -155,7 +155,8 @@ def test_recheck_offers_the_lane_and_measures_it_on_planted_local_anomalies():
                   train_max=train.max(), train_min=train.min(), train_quantiles=train.quantile([0.02, 0.95, 0.98]))
     from src.models.own_history import OwnHistoryDetector
     det = OwnHistoryDetector("ent", "t_date", columns=["bal"], scale="log", context="none").fit(df, df["t"] < 6)
-    noise = {n: np.random.default_rng(9).normal(size=int(val.sum())) for n in ("iforest_untransformed", "vae", "ecod")}
+    noise = {n: np.random.default_rng(9).normal(size=int(val.sum())) for n in ("iforest_untransformed", "vae", "ecod",
+                                                                               "univariate_tail")}
     # Planted frames only: 40 decoy entities far beyond the clean calibration fill the 20-place
     # fused queue, so only a reserved lane can bring the planted local anomalies in.
     decoy = np.isin(df.loc[val, "ent"].to_numpy(), [f"e{i}" for i in range(40)])

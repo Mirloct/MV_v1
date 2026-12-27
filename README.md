@@ -554,6 +554,20 @@ siguiente corrida. Para publicar en cambio la selección de un agente externo:
 `python scripts/build_triaged_dashboard.py --cases PAQUETE/cases.json --response decisiones.json --policy politica_aprobada.json`.
 No se vuelve a entrenar en ese segundo paso; se requieren todas las decisiones y sus justificaciones.
 
+**Las dos ejecuciones del proyecto.** `python main.py` es la suite completa: procesa, busca hiperparámetros, entrena,
+valida y deja un candidato con su tablero `validation_scorecard.md`. Cuando el modelo está definido y una persona lo
+aprueba, cada mes se corre solo `python produccion.py`: usa ese modelo congelado, acepta un panel con meses nuevos, no
+busca ni entrena nada, y entrega la cola, los Excel, el dashboard y `champion_monitor.md`. Guía:
+[dos ejecuciones](docs/dos_ejecuciones.md).
+
+```bash
+python main.py                                                              # suite completa
+python produccion.py --promover --aprobado-por "Nombre" --motivo "Por qué"  # una persona aprueba
+python produccion.py                                                        # cada mes
+```
+
+Las demás entradas son atajos de desarrollo:
+
 | Script | Banderas equivalentes | Tunea/ajusta | Corre la suite |
 |---|---|---|---|
 | `python main.py` | (ninguna, es el default) | Sí | Sí |

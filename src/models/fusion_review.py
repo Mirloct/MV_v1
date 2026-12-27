@@ -46,7 +46,7 @@ from src.models.fusion import FUSION_RULES, fuse_surprisals, tail_exceedance
 __all__ = ["ReviewPolicy", "review_fusion_rule", "render_review_markdown", "write_review"]
 
 SINGLE = ("iforest", "vae")
-OPTIONAL_MEMBERS = ("own_history",)   # src/models/own_history.py, fused only when configured
+OPTIONAL_MEMBERS = ("own_history", "univariate_tail")   # src/models/, fused only when configured
 
 
 @dataclass(frozen=True)

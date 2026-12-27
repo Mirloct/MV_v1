@@ -71,6 +71,10 @@ same family-wise error and is never less powerful.
 | 909–910 | Ledger 13.5 development (2026-12-07): code check of the `history_depth` arm; no choice made on them (docs/panel_features.md) | spent |
 | 1001–1020 | Ledger 13.5, pre-registered F8: `history_depth` missing-history indicator vs `if_panel_ctx` (docs/panel_features.md); read once 2026-12-07 | spent |
 | 1101–1110 | Reserved for the full-budget TabPFN-OD rerun (GPU, full context) proposed in docs/tabular_foundation_models.md; replaces 706–710, which F5 read on the panel | fresh |
+| 1201–1256, 1301–1395, 1501–1504 | Local triage agent (PR #42), recorded here on 2026-12-27 | spent |
+| 1601, 1611–1645 | Retraining analysis (2026-12-23), outside this repository | spent |
+| 1701–1708 | 100-variable panel, development: arm selection (docs/panel_100_variables.md) | spent |
+| 1711–1730 | 100-variable panel, pre-registered W1–W3 (docs/panel_100_variables.md); read once 2026-12-27 | spent |
 
 ## 3. Results on 20 fresh seeds (101–120)
 

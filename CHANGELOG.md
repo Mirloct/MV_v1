@@ -11,6 +11,23 @@ the later one says so, but earlier numbers are not deleted.
 
 ---
 
+## 2026-12-27 — Two executions, validation scorecard, 100-variable evidence
+
+* **Request (Marc):** with about 100 variables, bring the modelling to a level ready for the model and research VPs; one
+  execution for the complete suite and another for when everything is defined.
+* **`produccion.py`:** `--reuse-trained` hashes the training matrix, so it refuses a panel with a new month. The champion
+  contract covers model files, preprocessing, settings, columns and library versions instead. Promotion records who, why
+  and which red controls were accepted; the previous champion is archived and can be promoted back.
+* **`champion_monitor.md`:** model age, PSI against the champion's training data, new columns and exceedance per detector, each with an action.
+* **`validation_scorecard.md`:** every control of a complete run with value, threshold, basis and action. A control that did not run says so.
+* **`variable_contribution.md`:** influence, visibility and redundancy per variable; label AP only for reviewed people.
+* **Measured (synthetic, seeds 1711-1730, `docs/panel_100_variables.md`):** from 20 to 100 inputs, a single-variable
+  extreme reaches the forest's queue 4% of the time instead of 49% (chance 5%). Adding the univariate tail gives +0.075
+  recall [0.062, 0.089] over IF + VAE. The default-parameter VAE is at chance and the fusion loses 0.064 to the forest
+  alone. Dropping correlated copies loses 0.154.
+* **`fusion.univariate_tail`:** new optional member, OFF. The planted re-check compares both queues on every complete run.
+* **No default changed:** that waits for the real-data run (ledger 9.8).
+
 ## 2026-12-23 — Full review: bugs fixed, bottlenecks removed, documentation rewritten
 
 * **Request (Marc):** an exhaustive review for bottlenecks, optimisations and bugs, after merging PR 42.

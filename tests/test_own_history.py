@@ -200,7 +200,8 @@ def test_recheck_compares_fusion_with_and_without_own_history_using_the_shipped_
     panel = Panel(frame=df, val_rows=val, entity_col="ent", time_col="t", numeric_cols=("bal",),
                   train_max=train.max(), train_min=train.min(), train_quantiles=train.quantile([0.02, 0.95, 0.98]))
     rng = np.random.default_rng(2)
-    fixed = {n: rng.normal(size=int(val.sum())) for n in ("iforest_untransformed", "vae", "ecod", "own_history")}
+    fixed = {n: rng.normal(size=int(val.sum())) for n in ("iforest_untransformed", "vae", "ecod", "univariate_tail",
+                                                          "own_history")}
     fixed["own_history"] = np.abs(fixed["own_history"])
 
     def score(frame):
@@ -236,7 +237,8 @@ def test_recheck_with_fusion_decisions_runs_end_to_end_for_both_settings():
     def score(frame):
         rows = frame.loc[val, "bal"].to_numpy(float)
         dev = np.abs(rows - np.median(rows))
-        return {"iforest_untransformed": dev, "vae": dev + 0.1, "ecod": dev * 0.5, "own_history": dev ** 2}
+        return {"iforest_untransformed": dev, "vae": dev + 0.1, "ecod": dev * 0.5, "own_history": dev ** 2,
+                "univariate_tail": dev ** 3}
 
     for on in (False, True):
         config = main.PipelineConfig(score_fusion=True, fusion_own_history=on)
@@ -246,3 +248,26 @@ def test_recheck_with_fusion_decisions_runs_end_to_end_for_both_settings():
         result = run_check(panel, frame_fn, decisions, n_plantings=3)
         assert set(result["decisions"]) == set(decisions)
         assert result["decisions"]["fusion_own_history"]["reference"] == decisions["fusion_own_history"][0]
+
+
+@pytest.mark.parametrize("on", [False, True])
+def test_recheck_compares_the_shipped_fusion_with_and_without_the_univariate_tail(on):
+    """Ledger 21.3: the reference of the decision must be the fusion this run ships."""
+    import main
+
+    df = _panel(n_ent=200, seed=7)
+    df["t"] = df.groupby("ent").cumcount()
+    val = (df["t"] == 7).to_numpy()
+    train = df.loc[df["t"] < 6, ["bal"]]
+    panel = Panel(frame=df, val_rows=val, entity_col="ent", time_col="t", numeric_cols=("bal",),
+                  train_max=train.max(), train_min=train.min(), train_quantiles=train.quantile([0.02, 0.95, 0.98]))
+    rng = np.random.default_rng(3)
+    fixed = {n: np.abs(rng.normal(size=int(val.sum())))
+             for n in ("iforest_untransformed", "vae", "ecod", "univariate_tail", "own_history")}
+    config = main.PipelineConfig(score_fusion=True, fusion_univariate_tail=on)
+    score, decisions = main._fusion_check_decisions(config, panel, lambda f: dict(fixed), "iforest_untransformed")
+    reference, arms = decisions["fusion_univariate_tail"]
+    scores = score(df)
+    assert np.allclose(scores["fusion_cauchy"], scores[reference])
+    (other,) = set(arms) - {reference}
+    assert not np.allclose(scores["fusion_cauchy"], scores[other])

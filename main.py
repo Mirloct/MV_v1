@@ -97,6 +97,8 @@ def _enforce_model_training_contract(config: "PipelineConfig") -> "PipelineConfi
     config.vae_params["kl_anneal_epochs"] = 3
     config.vae_params["early_stopping_patience"] = 3
     _check_ensemble_mode(config)
+    if config.champion_dir:
+        config.tune, config.reuse_trained = False, True
     return config
 
 
@@ -224,6 +226,11 @@ class PipelineConfig:
     # forces `tune=False` whenever this is on -- reuse and tune are mutually
     # exclusive, not independent knobs.
     reuse_trained: bool = False
+    # Folder of the approved, frozen model (src/utils/champion.py). Set only by produccion.py:
+    # nothing is tuned or fitted, and the panel may carry months the model never saw.
+    champion_dir: Optional[str] = None
+    # Variable contribution and validation scorecard (complete runs; production monitors instead).
+    run_validation_study: bool = True
     iforest_trials: int = 15
     vae_trials: int = 10
     vae_epochs: int = 15
@@ -296,6 +303,9 @@ class PipelineConfig:
     # switch before the real-data run); the planted-anomaly re-check reports
     # fusion with and without it on every run (decision "fusion_own_history").
     fusion_own_history: bool = False
+    # Ledger 21.3: largest robust deviation over single variables (src/models/univariate_tail.py), an
+    # optional fused score for wide panels. OFF; the planted re-check reports it on every run.
+    fusion_univariate_tail: bool = False
     own_history_scale: str = "log"        # "raw" | "log" (sign(x) * log1p|x|)
     own_history_context: str = "period"   # "none" | "period" (minus the period median)
     # Ledger 13.4: reserve this share of the P95 entity queue for the own-history
@@ -839,7 +849,117 @@ def _mixed_vae_config(config: "PipelineConfig"):
     )
 
 
-def _standardise_vae_input(config, X_vae, train_mask, vae_layout, logger):
+def _champion_inputs(champion, df, schema, iforest_path, vae_path, logger) -> tuple:
+    """Model files to load and the panel columns the champion ignores; unchanged paths without a champion."""
+    if champion is None:
+        return iforest_path, vae_path, []
+    ignored = champion.check_panel(df, bool(schema.is_synthetic))
+    logger.info("Modelo aprobado %s (%s): no se ajusta ni se busca nada en esta corrida.",
+                champion.manifest["run_id"], champion.directory)
+    return champion.path("iforest"), champion.path("vae"), ignored
+
+
+def _preprocess(config, df, schema, train_mask, champion) -> tuple:
+    """``(X, keys, feature_names, preprocessor)``: fitted on the train rows, or the champion's frozen one."""
+    if champion is not None:
+        return champion.transform(df, schema)
+    from src.preprocessing import fit_transform_panel
+
+    return fit_transform_panel(
+        df, schema, fit_mask=train_mask, numeric_transform=config.numeric_transform,
+        categorical_encoding=config.categorical_encoding, rare_min_frequency=config.rare_min_frequency,
+        impute_numeric=config.impute_numeric, random_state=config.seed, return_pipeline=True,
+        **_panel_feature_kwargs(config))
+
+
+def _validate_reuse(config, champion, path, fingerprint, models) -> None:
+    """``--reuse-trained`` needs the exact training matrix; a champion was already verified on load."""
+    from src.utils.reuse_contract import validate_if_reusing
+
+    validate_if_reusing(config.reuse_trained and champion is None, path, fingerprint, models)
+
+
+def _fitted_extras(models: dict) -> dict:
+    """The optional fused detectors this run fitted (own history, univariate tail)."""
+    members = models["fusion"][0].detectors if "fusion" in models else {}
+    return {n: d for n, d in members.items() if n not in ("iforest", "vae")}
+
+
+def _save_champion_candidate(config, schema, df, model_dir, logger, **fitted) -> None:
+    """Leave the fitted state next to the detectors so a person can promote this run (produccion.py)."""
+    if config.reuse_trained:
+        return
+    from src.data.loader import key_columns
+    from src.evaluation.pattern_dominance import _numeric_columns
+    from src.utils.champion import save_candidate
+
+    keys = key_columns(schema)
+    path = save_candidate(model_dir, config=config, df=df, synthetic=bool(schema.is_synthetic),
+                          model_columns=[c for c in df.columns if c not in keys], key_columns=sorted(keys),
+                          numeric_columns=_numeric_columns(df, schema), time_col=schema.time_col or "period", **fitted)
+    logger.info("Candidato a producción guardado en %s. Para aprobarlo: python produccion.py --promover.", path)
+
+
+def _champion_monitor_phase(champion, config, df, schema, oot_mask, models, ignored, run_id, logger) -> None:
+    """Production runs only: ``champion_monitor.{json,md}``, one row per signal with its action."""
+    if champion is None:
+        return
+    from src.evaluation import champion_monitor
+    from src.evaluation.drift_monitor import seasonal_overlap
+
+    params = models["fusion"][2] if "fusion" in models else {}
+    time_col = schema.time_col or "period"
+    result = champion_monitor.monitor(
+        champion, df, oot_mask, df[time_col].max(), params.get("oot_exceedance_verdict", {}), ignored,
+        seasonal_overlap(df.loc[oot_mask, time_col].unique(), config.seasonal_months))
+    out = champion_monitor.write(result, run_id, REPORTS_DIR)
+    log = logger.info if result["status"] == "verde" else logger.warning
+    log("Monitoreo del modelo aprobado: %s. Señales y acciones en %s", result["status"], out["md"])
+
+
+def _variable_contribution(config, models, in_mask, oot_mask, entities, event_prepared, logger) -> Optional[dict]:
+    """``variable_contribution.{csv,json,md}`` on the matrix the shipped forest saw; None when it fails."""
+    from src.evaluation import variable_contribution as vc
+
+    _, _, params, X_if, names = models["iforest"]
+    labels, _ = _review_labels(event_prepared)
+    try:
+        result = vc.study(X_if, names, in_mask, oot_mask, entities, random_state=config.seed,
+                          labels=None if labels is None else np.where(labels.usable, labels.target, np.nan),
+                          params={k: params[k] for k in ("max_samples", "max_features") if k in params})
+        logger.info("Contribución de variables: %s", vc.write(result, REPORTS_DIR)["md"])
+    except Exception as exc:  # noqa: BLE001 - the scorecard then shows this control as not measured
+        logger.warning("Variable contribution failed (%s: %s).", type(exc).__name__, exc)
+        return None
+    return {**{k: v for k, v in result.items() if k != "table"}, "rows": result["table"].to_dict("records")}
+
+
+def _validation_scorecard_phase(config, models, keys, schema, masks, results, run_id, logger) -> Optional[dict]:
+    """Every validation control of this run in one table; ``produccion.py --promover`` reads it."""
+    if not config.run_validation_study:
+        return None
+    from src.evaluation import validation_scorecard as card
+
+    entities = keys[schema.entity_col or "entity_id"].to_numpy()
+    oot = np.asarray(masks["oot"], dtype=bool)
+    labels, note = _review_labels(results["event_prepared"])
+    shipped = models[config.deliverable_models[-1]]
+    fused = _shipped_fusion_rule(config)
+    evidence = {
+        "default_check": results["default_check"], "arm": f"fusion_{fused}" if fused else "vae",
+        "stability": (results["diagnostic_suite"] or {}).get("stability"), "oot_entities": entities[oot], "latent": results["latent"],
+        "months": card.monthly_alert_rate(shipped[1], keys[schema.time_col or "period"].to_numpy(), masks["val"],
+                                          oot | np.asarray(masks["test"], dtype=bool)),
+        "variables": _variable_contribution(config, models, masks["in"], oot, entities,
+                                            results["event_prepared"], logger),
+        "labels_authorised": labels is not None, "labels_note": note,
+    }
+    result = card.build(run_id, bool(schema.is_synthetic), evidence)
+    logger.info("Tablero de validación: %s. %s", result["status"], card.write(result, REPORTS_DIR)["md"])
+    return result
+
+
+def _standardise_vae_input(config, X_vae, train_mask, vae_layout, logger, champion=None):
     """Train-fitted StandardScaler on the one-hot VAE input when it is not stacked.
 
     ``build_stacked_matrix`` rescales every column of the stacked matrix on the
@@ -858,7 +978,8 @@ def _standardise_vae_input(config, X_vae, train_mask, vae_layout, logger):
     import scipy.sparse as sparse_mod
 
     sparse = sparse_mod.issparse(X_vae)
-    scaler = StandardScaler(with_mean=not sparse).fit(X_vae[np.asarray(train_mask, dtype=bool)])
+    scaler = (StandardScaler(with_mean=not sparse).fit(X_vae[np.asarray(train_mask, dtype=bool)])
+              if champion is None else champion.vae_input_scaler)
     out = scaler.transform(X_vae)
     logger.info("VAE input standardised on %d train rows (%d columns).", int(np.sum(train_mask)), out.shape[1])
     return (out if sparse else np.asarray(out, dtype=np.float32)), scaler
@@ -899,10 +1020,11 @@ def _explain_oot_rows(name, detector, scores, X_model, names_model, oot_row_mask
         return _explain_detector_rows(name, detector, scores, X_model, names_model, oot_row_mask, df)
     driver = detector.driver()
     idx_parts, text_parts = [], []
-    own = np.asarray(oot_row_mask, dtype=bool) & (driver == "own_history")
-    if own.any():   # ledger 11.10: rows the own-history score put in the queue
-        idx_parts.append(np.flatnonzero(own))
-        text_parts.extend(detector.detectors["own_history"].explain(detector.matrices["own_history"], own))
+    for extra in ("own_history", "univariate_tail"):   # ledgers 11.10, 21.3: rows an optional score queued
+        own = np.asarray(oot_row_mask, dtype=bool) & (driver == extra)
+        if own.any():
+            idx_parts.append(np.flatnonzero(own))
+            text_parts.extend(detector.detectors[extra].explain(detector.matrices[extra], own))
     for model in ("iforest", "vae"):
         rows = np.asarray(oot_row_mask, dtype=bool) & (driver == model)
         if rows.any():
@@ -1015,7 +1137,24 @@ def _own_history_detector(config, df, schema, train_mask):
                               floor_fraction=config.panel_scale_floor_fraction).fit(df, train_mask)
 
 
-def _own_history_member(config, df, schema, train_mask, logger) -> dict:
+def _optional_members(config, df, schema, X_if, names_if, train_mask, logger, champion) -> dict:
+    """The fused scores beyond IF + VAE that the configuration asks for; frozen ones in production."""
+    frozen = {} if champion is None else champion.state["extra_detectors"]
+    return {**_own_history_member(config, df, schema, train_mask, logger, frozen.get("own_history")),
+            **_univariate_tail_member(config, X_if, names_if, train_mask, frozen.get("univariate_tail"))}
+
+
+def _univariate_tail_member(config, X_if, names_if, train_mask, frozen=None) -> dict:
+    """``{"univariate_tail": (...)}`` when configured (ledger 21.3), else ``{}``."""
+    if not (config.score_fusion and config.fusion_univariate_tail):
+        return {}
+    from src.models.univariate_tail import UnivariateTailDetector
+
+    det = frozen or UnivariateTailDetector(names_if).fit(X_if[np.asarray(train_mask, dtype=bool)])
+    return {"univariate_tail": (det, det.score_samples(X_if), det.params(), X_if, names_if)}
+
+
+def _own_history_member(config, df, schema, train_mask, logger, frozen=None) -> dict:
     """``{"own_history": (detector, scores, params, frame, columns)}`` when configured, else ``{}``.
 
     Ledger 11.10: a third fused score, off by default. A failure is blocking for
@@ -1024,7 +1163,7 @@ def _own_history_member(config, df, schema, train_mask, logger) -> dict:
     if not (config.score_fusion and config.fusion_own_history):
         return {}
     with log_phase("Phase 7b: own-history detector (third fused score)"):
-        det = _own_history_detector(config, df, schema, train_mask)
+        det = frozen or _own_history_detector(config, df, schema, train_mask)
         scores = det.score_samples(df)
         logger.info("Own-history detector on %d columns (%s scale, context=%s): %.1f%% of rows have history",
                     len(det.columns_), det.scale, det.context, 100.0 * float(np.mean(scores > 0)))
@@ -1642,6 +1781,9 @@ def _dominance_null_scorer(models, preprocessor, feature_names, scoring_context,
             members = {n: part[n] for n in ("iforest", "vae")}
             if "own_history" in scorer.detectors:   # ledger 11.10: same members as the shipped fusion
                 members["own_history"] = scorer.detectors["own_history"].score_samples(frame)[oot]
+            if "univariate_tail" in scorer.detectors:   # ledger 21.3
+                view = scoring_context["iforest_view"].transform(frame, preprocessor.transform(frame))
+                members["univariate_tail"] = scorer.detectors["univariate_tail"].score_samples(view[oot])
             part["fusion"] = fuse_surprisals(scorer.calibrator.transform_surprisal(members), scorer.rule)
         out = {}
         for name, values in part.items():
@@ -1658,6 +1800,7 @@ def _default_check_arms(config, ctx):
     from src.evaluation.sensitivity import _ModelRuntime, _score_frame
     from src.models import IsolationForestDetector
     from src.models.ecod import ECODDetector
+    from src.models.univariate_tail import UnivariateTailDetector
     from src.preprocessing.iforest_view import IForestView
     from src.utils.reuse_contract import iforest_parameters
 
@@ -1669,14 +1812,18 @@ def _default_check_arms(config, ctx):
     forests = {v: IsolationForestDetector(**params).fit(view.transform(ctx["df"], X_full)[train])
                for v, view in views.items()}
     ecod = ECODDetector().fit(views["untransformed"].transform(ctx["df"], X_full)[train])
+    tail_view = views[config.iforest_numeric_view]
+    tail = UnivariateTailDetector(tail_view.feature_names_).fit(tail_view.transform(ctx["df"], X_full)[train])
     vae_runtime = {"vae": _ModelRuntime(ctx["vae_detector"], np.zeros(0), 0.0)}
 
     def score_rows(frame, rows):
         X = pre.transform(frame)
-        x_u = views["untransformed"].transform(frame, X)[rows]
+        x = {v: view.transform(frame, X)[rows] for v, view in views.items()}
+        x_u = x["untransformed"]
         return {"iforest_untransformed": forests["untransformed"].score_samples(x_u),
-                "iforest_shared": forests["shared"].score_samples(views["shared"].transform(frame, X)[rows]),
+                "iforest_shared": forests["shared"].score_samples(x["shared"]),
                 "ecod": ecod.score_samples(x_u),
+                "univariate_tail": tail.score_samples(x[config.iforest_numeric_view]),
                 "vae": _score_frame(frame, pre, names, vae_runtime, ctx["scoring_context"], rows)["vae"]}
 
     # Contextual residuals compare a row with its whole month: there every row has to be rescored.
@@ -1706,7 +1853,8 @@ def _fusion_check_decisions(config, panel, score_frame, if_arm):
     from src.evaluation.default_check import with_fusion_arms
     from src.models.fusion import FUSION_RULES
 
-    shipped = [if_arm, "vae"] + (["own_history"] if config.fusion_own_history else [])
+    base = [if_arm, "vae"] + (["own_history"] if config.fusion_own_history else [])
+    shipped = base + (["univariate_tail"] if config.fusion_univariate_tail else [])
     score_frame = with_fusion_arms(panel, score_frame, shipped, FUSION_RULES)
     score_frame = with_fusion_arms(panel, score_frame, [if_arm, "vae", "own_history"],
                                    [config.fusion_rule], suffix="_own_history")
@@ -1720,8 +1868,20 @@ def _fusion_check_decisions(config, panel, score_frame, if_arm):
         "fusion_vs_single_detector": (fused, [fused, if_arm, "vae", "ecod", "own_history"]),
         "fusion_own_history": (shipped_twin, [f"{fused}_if_vae", f"{fused}_own_history"]),
     }
+    score_frame, decisions["fusion_univariate_tail"] = _tail_check_decision(config, panel, score_frame, base, fused)
     score_frame, decisions["own_history_lane"] = _lane_check_decision(config, panel, score_frame, fused)
     return score_frame, decisions
+
+
+def _tail_check_decision(config, panel, score_frame, base, fused):
+    """Ledger 21.3: the shipped fusion with and without the univariate-tail score."""
+    from src.evaluation.default_check import with_fusion_arms
+
+    without, with_tail = f"{fused}_sin_cola", f"{fused}_con_cola"
+    score_frame = with_fusion_arms(panel, score_frame, base, [config.fusion_rule], suffix="_sin_cola")
+    score_frame = with_fusion_arms(panel, score_frame, [*base, "univariate_tail"], [config.fusion_rule],
+                                   suffix="_con_cola")
+    return score_frame, (with_tail if config.fusion_univariate_tail else without, [without, with_tail])
 
 
 #: Share the re-check tests when the lane is off: the share F5 measured (docs/panel_features.md).
@@ -2115,6 +2275,9 @@ def run_pipeline(config: PipelineConfig) -> dict:
     console_ui.set_stat("Semilla", config.seed)
     console_ui.set_stat("Modo", "supervisado" if config.supervised else "no supervisado")
 
+    from src.utils.champion import load_if_configured
+
+    champion = load_if_configured(config)
     figures: list = []
     oot_excels: dict = {}
     deliverable_tables: dict = {}
@@ -2244,6 +2407,8 @@ def run_pipeline(config: PipelineConfig) -> dict:
         else:
             logger.info("Corrida OFICIAL (datos reales): los artefactos "
                         "ajustados se persisten en su ubicación definitiva.")
+        IFOREST_MODEL, VAE_MODEL, champion_ignored = _champion_inputs(
+            champion, df, schema, IFOREST_MODEL, VAE_MODEL, logger)
         console_ui.set_stat("Tipo de corrida",
                             "oficial" if official_run else "desarrollo (sintética)")
         observability.check(
@@ -2340,8 +2505,6 @@ def run_pipeline(config: PipelineConfig) -> dict:
     # (Preprocessing runs before ground-truth labels because the labels are
     # joined onto the keys that preprocessing produces.)
     with log_phase("Phase 4: preprocessing + statistical justification"):
-        from src.preprocessing import fit_transform_panel
-
         _transform_diagnostics_phase(df, train_mask, schema, config, figures, logger)
 
         # `fit_mask` fits the estimated stage (imputers, scalers, encoders, the
@@ -2349,21 +2512,10 @@ def run_pipeline(config: PipelineConfig) -> dict:
         # features are still computed over the whole panel -- see the
         # `fit_transform_panel` docstring for why the naive alternative would
         # zero out every lag on exactly the OOT rows.
-        X, keys, feature_names, fitted_preprocessor = fit_transform_panel(
-            df,
-            schema,
-            fit_mask=train_mask,
-            numeric_transform=config.numeric_transform,
-            categorical_encoding=config.categorical_encoding,
-            rare_min_frequency=config.rare_min_frequency,
-            impute_numeric=config.impute_numeric,
-            random_state=config.seed,
-            return_pipeline=True,
-            **_panel_feature_kwargs(config),
-        )
+        X, keys, feature_names, fitted_preprocessor = _preprocess(config, df, schema, train_mask, champion)
         n_features = len(feature_names)
         from src.utils.reuse_contract import (
-            input_fingerprint, validate_if_reusing, save_if_training,
+            input_fingerprint, save_if_training,
         )
         reuse_models = {"iforest": IFOREST_MODEL, "vae": VAE_MODEL}
         reuse_path = IFOREST_MODEL + ".inputs.json"
@@ -2372,7 +2524,7 @@ def run_pipeline(config: PipelineConfig) -> dict:
             (fitted_preprocessor, config.seed, config.stack_iforest_into_vae, config.iforest_numeric_view,
              config.vae_categorical_representation, config.vae_standardize_input),
         )
-        validate_if_reusing(config.reuse_trained, reuse_path, reuse_fingerprint, reuse_models)
+        _validate_reuse(config, champion, reuse_path, reuse_fingerprint, reuse_models)
         console_ui.set_stat("Features", f"{n_features:,}")
         logger.info(
             "Preprocessing: %d input cols -> %d features (%d rows)",
@@ -2855,7 +3007,7 @@ def run_pipeline(config: PipelineConfig) -> dict:
 
     # Parallel / fusion: same train-fitted standardisation the stacked matrix
     # always had, without the forest column (no-op when stacking or embedding).
-    X_vae, _vae_input_scaler = _standardise_vae_input(config, X_vae, train_mask, vae_layout, logger)
+    X_vae, _vae_input_scaler = _standardise_vae_input(config, X_vae, train_mask, vae_layout, logger, champion)
 
     # -- Phase 7: VAE ------------------------------------------------------- #
     with log_phase("Phase 7: VAE"):
@@ -3028,7 +3180,12 @@ def run_pipeline(config: PipelineConfig) -> dict:
     }
     # Score fusion (default): a third, shipped "model" built from the two scores.
     models.update(_fusion_entry(config, models, val_mask, logger, oot_mask,
-                                extra_members=_own_history_member(config, df, schema, train_mask, logger)))
+                                extra_members=_optional_members(config, df, schema, X_if, names_if, train_mask,
+                                                                logger, champion)))
+    _save_champion_candidate(config, schema, df, os.path.dirname(IFOREST_MODEL), logger, run_id=ctx.run_id,
+                             preprocessor=fitted_preprocessor, vae_input_scaler=_vae_input_scaler,
+                             feature_names=feature_names, train_mask=train_mask,
+                             extra_detectors=_fitted_extras(models))
     _apply_own_history_lane(config, models, df, schema, oot_mask, logger)
     _apply_pattern_lane(config, models, df, schema, train_mask, oot_mask, logger)
     # VAE vs ECOD side by side on every run (user's choice, 2026-11-30); never changes the queue.
@@ -3347,6 +3504,9 @@ def run_pipeline(config: PipelineConfig) -> dict:
         drift_phase(df, _numeric_columns(df, schema), train_mask, ctx.run_id, REPORTS_DIR, logger,
                     oot_periods=oot_periods, seasonal_months=config.seasonal_months)
 
+    # -- Phase 8f-bis: the approved model against this month (production runs) -- #
+    _champion_monitor_phase(champion, config, df, schema, oot_mask, models, champion_ignored, ctx.run_id, logger)
+
     # -- Phase 8g: where an imputed zero is indistinguishable from a real zero (diagnostic) -- #
     with log_phase("Phase 8g: null/zero collision"):
         from src.evaluation.missing_zero import missing_zero_phase
@@ -3637,6 +3797,14 @@ def run_pipeline(config: PipelineConfig) -> dict:
     attach_validity(model_specs, (diagnostic_suite_result or {}).get("stability"),
                     default_check_result, config.iforest_numeric_view,
                     _shipped_fusion_rule(config))
+
+    # -- Phase 9c-bis: every validation control in one table, with its action -- #
+    with log_phase("Phase 9c-bis: validation scorecard"):
+        _validation_scorecard_phase(
+            config, models, keys, schema,
+            {"in": in_mask, "val": val_mask, "test": test_mask, "oot": oot_mask},
+            {"default_check": default_check_result, "diagnostic_suite": diagnostic_suite_result,
+             "latent": model_latent_diagnostics.get("vae"), "event_prepared": event_prepared}, ctx.run_id, logger)
 
     # -- Phase 9d: post-training sensitivity and data-quality stress test --- #
     # Reuses the fitted preprocessor and fitted detectors. Labels are allowed

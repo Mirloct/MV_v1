@@ -35,6 +35,9 @@ import os
 __all__ = [
     "ARTIFACTS_DIR",
     "DEFAULT_ARTIFACTS_DIR",
+    "GROUPS_DIR",
+    "is_group_run",
+    "group_suffix",
     "MODELING_DECISIONS_JSONL",
     "MODELING_DECISIONS_MD",
     "DATA_DIR",
@@ -89,6 +92,20 @@ __all__ = [
 DEFAULT_ARTIFACTS_DIR = "artifacts"
 ARTIFACTS_DIR = os.environ.get("MV_ARTIFACTS_DIR") or DEFAULT_ARTIFACTS_DIR
 
+#: Each run of ``main_por_grupos.py`` writes under ``artifacts/grupos/<group>``, through the same variable.
+GROUPS_DIR = os.path.join(DEFAULT_ARTIFACTS_DIR, "grupos")
+
+
+def is_group_run() -> bool:
+    """Whether this process writes the outputs of one group (``main_por_grupos.py``)."""
+    return os.path.normpath(os.path.dirname(os.path.normpath(ARTIFACTS_DIR))) == os.path.normpath(GROUPS_DIR)
+
+
+def group_suffix() -> str:
+    """`` · <group>`` for the pages of a group run, empty otherwise."""
+    return f" · {os.path.basename(os.path.normpath(ARTIFACTS_DIR))}" if is_group_run() else ""
+
+
 #: The INPUT panel stays where the first pass reads it, whatever the output
 #: root: a second pass re-models the same data, it does not get a copy.
 DATA_DIR = os.path.join(DEFAULT_ARTIFACTS_DIR, "data")
@@ -102,8 +119,11 @@ MODELING_DECISIONS_MD = os.path.join(DEFAULT_ARTIFACTS_DIR, "modeling_decisions.
 #: decisions, so a second pass and every later run read and extend the same memory. Signatures only:
 #: variable names and thresholds, never an entity identifier.
 PATTERN_REGISTRY_PATH = os.path.join(DEFAULT_ARTIFACTS_DIR, "pattern_registry.jsonl")
-DRIFT_HISTORY_PATH = os.path.join(DEFAULT_ARTIFACTS_DIR, "drift_history.jsonl")
-PATTERN_HISTORY_PATH = os.path.join(DEFAULT_ARTIFACTS_DIR, "pattern_memory_history.jsonl")
+#: The two "against the previous run" histories. A group run keeps its own: compared with a run over
+#: everyone, or over the other group, a different population would read as drift.
+_HISTORY_DIR = ARTIFACTS_DIR if is_group_run() else DEFAULT_ARTIFACTS_DIR
+DRIFT_HISTORY_PATH = os.path.join(_HISTORY_DIR, "drift_history.jsonl")
+PATTERN_HISTORY_PATH = os.path.join(_HISTORY_DIR, "pattern_memory_history.jsonl")
 LOGS_DIR = os.path.join(ARTIFACTS_DIR, "logs")
 MODELS_DIR = os.path.join(ARTIFACTS_DIR, "models")
 # Optuna outputs (study databases + best-params YAML). Named "tuning" rather

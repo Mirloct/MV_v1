@@ -11,6 +11,19 @@ the later one says so, but earlier numbers are not deleted.
 
 ---
 
+## 2026-12-28 — One complete run per group (`main_por_grupos.py`)
+
+* **Request (Marc):** split the modelling in two runs by a column he has, named in the config with a placeholder, and
+  keep a version that runs everything together.
+* **What it does:** `main_por_grupos.py` reads `groups:` in `configs/pipeline.yaml` and runs `main.py` once per group in
+  its own process, under `artifacts/grupos/<group>/`. `main.py` ignores the block and behaves as before.
+* **Assignment is per person, by the last informed month.** Per row, a person who changes group would have a cut
+  history and could be in both queues. The run says how many people changed.
+* **Stops before training** when the column is missing, someone has no group, a group is empty, or a group does not reach
+  the panel's last month. `unassigned: exclude` leaves people without a group out, counted.
+* **Separate memories:** past alerts, drift history and pattern history of group runs do not mix with those of `main.py`.
+* **Not measured:** whether two models find more than one. That needs the real column and the real data.
+
 ## 2026-12-23 — Full review: bugs fixed, bottlenecks removed, documentation rewritten
 
 * **Request (Marc):** an exhaustive review for bottlenecks, optimisations and bugs, after merging PR 42.

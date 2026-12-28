@@ -20,7 +20,7 @@ turn into an ignored setting.
 Data sources / inputs: ``configs/pipeline.yaml`` or the path supplied by
 ``--config``; values are applied to ``main.PipelineConfig``.
 Created: 2026-09-25
-Last modified: 2026-12-14
+Last modified: 2026-12-28
 Changelog:
 - 2026-09-25: Made YAML validation reject duplicate/unknown empty keys,
   non-finite or out-of-range grids, and inconsistent backtest origin counts.
@@ -34,6 +34,7 @@ Changelog:
   contextual residual); see docs/panel_features.md.
 - 2026-12-07: Added ``data.document_type_column`` (codebook in
   src/data/document_type.py).
+- 2026-12-28: Added the ``groups:`` block (column, two or more groups, unassigned policy).
 - 2026-12-14: Added the ``review_memory:`` block (folder, grace months, flag/hide).
 """
 
@@ -233,6 +234,14 @@ def _strings(value: Any) -> tuple:
             out.append(text)
     return tuple(out)
 
+
+def _groups(value: Any) -> tuple:
+    """``{name: [values]}`` as ``((name, (value, ...)), ...)``; rules in src/data/model_groups.py."""
+    from src.data.model_groups import parse_definitions
+
+    return parse_definitions(value)
+
+
 #: ``"section.key"`` -> (``PipelineConfig`` attribute, coercer). Extend here only.
 CONFIG_KEYS: dict[str, tuple[str, Callable[[Any], Any]]] = {
     "diagnostic.run_suite": ("run_diagnostic_suite", _bool),
@@ -301,6 +310,11 @@ CONFIG_KEYS: dict[str, tuple[str, Callable[[Any], Any]]] = {
     # -- Past alerts and local agent, both after selection (ADR-003) --
     "past_alerts.enabled": ("past_alerts_enabled", _bool),
     "past_alerts.folder": ("past_alerts_dir", _text),
+    # -- Runs per group (main_por_grupos.py, src/data/model_groups.py); main.py ignores them --
+    "groups.column": ("group_column", _text),
+    "groups.definitions": ("model_groups", _groups),
+    "groups.unassigned": ("group_unassigned", _choice("stop", "exclude")),
+    "groups.past_alerts_folder": ("group_past_alerts_dir", _text),
     "agent.enabled": ("agent_enabled", _bool),
     "agent.priorities": ("agent_priorities", _text),
 }

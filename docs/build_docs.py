@@ -40,6 +40,7 @@ OUTPUT_PATH = PROJECT_ROOT / "docs" / "documentation.html"
 DOCS: list[tuple[str, str, str]] = [
     ("README.md", "readme", "README.md"),
     ("docs/arquitectura_dos_etapas.md", "architecture", "Arquitectura vigente"),
+    ("docs/corridas_por_grupo.md", "group-runs", "Todo junto o una corrida por grupo"),
     ("docs/runbook_despliegue_paso_a_paso.md", "runbook-tester", "Runbook de despliegue paso a paso"),
     ("docs/execution_ml_agents_copilot.md", "execution-agents", "Agente externo opcional: Copilot Studio"),
     ("agentic/README.md", "agentic", "Agente local de priorización"),

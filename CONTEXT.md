@@ -13,6 +13,10 @@ agent only re-orders that group, and labels and memories are read after selectio
 `docs/arquitectura_dos_etapas.md`. The one place where labels could act earlier is `tune_with_labels: auto`, which selects IF
 parameters against reviewed labels once gate 4.5 authorises them; without a labels file it does nothing.
 
+**Two execution versions (2026-12-28).** `main.py` models everyone. `main_por_grupos.py` runs `main.py` once per group of
+the `groups:` block, isolated under `artifacts/grupos/<group>/`; `src/data/model_groups.py` assigns each person to the group
+of their last informed month and stops on an unusable split. See `docs/corridas_por_grupo.md`.
+
 State review (2026-11-29): see `docs/state_machine_inventory.md` (35 families),
 `docs/state_machine_review_2026-11-29.md` (evidence/resume) and
 `docs/execution_ml_agents_copilot.md` (optional external agent;

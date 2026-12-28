@@ -491,7 +491,7 @@ def build_analyst_dashboard(
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Cola de Revisión OOT</title>
+<title>Cola de Revisión OOT{html.escape(paths.group_suffix())}</title>
 <style>
 {_CSS}
 </style>
@@ -503,7 +503,7 @@ def build_analyst_dashboard(
       <div class="brand">
         <div class="mark">&#8710;</div>
         <div class="brandtext">
-          <div class="ttl">Motor de Anomalías &middot; Cola de Revisión</div>
+          <div class="ttl">Motor de Anomalías &middot; Cola de Revisión{html.escape(paths.group_suffix())}</div>
           <div class="sub">Isolation Forest + VAE{fusion_html['subtitle']} &middot; OOT {oot_label}</div>
         </div>
       </div>

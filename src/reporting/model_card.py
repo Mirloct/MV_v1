@@ -172,9 +172,18 @@ def _section(title: str, lines: list) -> str:
     return f"## {title}\n\n" + "\n".join(lines) + "\n"
 
 
+def population_line(group: dict | None) -> str:
+    """Who this run modelled: everyone, or one group of the ``groups:`` block."""
+    if not group:
+        return "todo el panel, sin separar por grupos."
+    return (f"solo el grupo `{group['name']}` ({group['people']:,} de {group['people_total']:,} personas), por la "
+            f"columna `{group['column']}`. Sus percentiles no se comparan con los de otro grupo.")
+
+
 def _details(context: dict, deliverable: str, run_id: str) -> list:
     pre = context.get("preprocessing", {})
     return [f"- Corrida: `{run_id}`, generada {context.get('generated_at', '—')}.",
+            f"- Población: {population_line(context.get('model_group'))}",
             f"- Entregable: cola P95 por persona del modelo `{deliverable}` sobre el bloque OOT.",
             f"- Modelos: {', '.join(sorted(context.get('models', {}))) or '—'}.",
             f"- Preprocesamiento: transformación `{_fmt(pre.get('numeric_transform'))}`, vista IF "

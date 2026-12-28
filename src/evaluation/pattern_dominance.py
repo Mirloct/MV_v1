@@ -444,8 +444,8 @@ def _compare_with_first_pass(result_entities: list, model: str) -> Optional[dict
     """When running as a second pass, compare this queue with the first pass's queue."""
     from src.utils import paths
 
-    if os.path.normpath(paths.ARTIFACTS_DIR) == os.path.normpath(paths.DEFAULT_ARTIFACTS_DIR):
-        return None
+    if os.path.normpath(paths.ARTIFACTS_DIR) == os.path.normpath(paths.DEFAULT_ARTIFACTS_DIR) or paths.is_group_run():
+        return None   # a group is another population, not a second pass over the same one
     first = os.path.join(paths.DEFAULT_ARTIFACTS_DIR, "reports", f"pattern_dominance_{model}.json")
     if not os.path.isfile(first):
         return {"available": False, "reason": f"first-pass report not found: {first}"}

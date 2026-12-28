@@ -464,6 +464,14 @@ class PipelineConfig:
     # second_pass.py, which also redirects every output under
     # artifacts/passes/<run_label>/. None = ordinary first pass.
     second_pass_spec: Optional[str] = None
+    # Runs per group (src/data/model_groups.py). The `groups:` block of configs/pipeline.yaml says which
+    # column splits the panel and which values belong to each group. main.py ignores it and models
+    # everyone; main_por_grupos.py runs once per group and sets `model_group` to the group's name.
+    group_column: str = ""
+    model_groups: tuple = ()              # ((name, (value, ...)), ...)
+    group_unassigned: str = "stop"        # "stop" | "exclude"
+    group_past_alerts_dir: str = "alertas_pasadas/por_grupo"
+    model_group: Optional[str] = None
     # Largest-pattern share of the OOT queue reported as "dominated" (Phase 8d).
     dominance_threshold: float = 0.5
     # Permutation null for the dominance verdict: each permutation re-scores the
@@ -2166,6 +2174,11 @@ def run_pipeline(config: PipelineConfig) -> dict:
             seed=config.seed,
             business_columns=True,
         )
+        # Keep only this run's group (no-op unless main_por_grupos.py launched it). First of all the
+        # filters: the split, the fits, the calibration and every export then see that group alone.
+        from src.data.model_groups import apply_model_group_phase
+
+        df, model_group_record = apply_model_group_phase(config, df, schema, logger)
         # Set once, here, before anything reads `schema`: every phase that decides what
         # the model sees (feature building, VAE categorical sources, the exact-zero-row
         # filter below, transform diagnostics, post-training sensitivity) calls
@@ -3865,9 +3878,12 @@ def run_pipeline(config: PipelineConfig) -> dict:
         headline_counts = _report_headline_counts(
             analyst_queue_status, oot_review_count, oot_review_rate, n_pos, anomaly_rate,
         )
+        from src.data.model_groups import titled
+
         context = {
-            "title": "Reporte de Detección de Anomalías del Panel Bancario",
+            "title": titled("Reporte de Detección de Anomalías del Panel Bancario", config.model_group),
             "generated_at": generated_at,
+            "model_group": model_group_record,
             "dataset": {
                 "analyst_queue_status": analyst_queue_status,
                 "rows": int(df.shape[0]),
@@ -4037,6 +4053,7 @@ def run_pipeline(config: PipelineConfig) -> dict:
     artifacts["events_log"] = ctx.events_path
     artifacts["pattern_dominance"] = pattern_dominance
     artifacts["second_pass_decision"] = second_pass_decision
+    artifacts["model_group"] = model_group_record
 
     # -- Phase 12b: flow visualization --------------------------------------- #
     # Best-effort by design (like the report above): a visualization bug must
@@ -4468,6 +4485,10 @@ def build_arg_parser() -> argparse.ArgumentParser:
                              "with a written reason (see configs/second_pass.example.yaml). Use "
                              "`python second_pass.py --spec PATH`, which isolates the outputs "
                              "under artifacts/passes/<run_label>/; main.py refuses it otherwise.")
+    parser.add_argument("--model-group", type=str, default=None, metavar="NAME",
+                        help="Model only this group of the `groups:` block of configs/pipeline.yaml. Set by "
+                             "`python main_por_grupos.py`, which runs every group and isolates the outputs "
+                             "under artifacts/grupos/<name>/; main.py refuses it otherwise.")
     parser.add_argument("--dominance-threshold", type=float, default=0.5, metavar="SHARE",
                         help="Phase 8d: share of the OOT queue held by its largest pattern above "
                              "which the queue is reported as dominated (default 0.5).")
@@ -4747,6 +4768,7 @@ def config_from_args(args: argparse.Namespace) -> PipelineConfig:
     if args.p95_percentile is not None:
         config.p95_percentile = args.p95_percentile
     config.second_pass_spec = args.second_pass_spec
+    config.model_group = args.model_group
     config.dominance_threshold = args.dominance_threshold
     return _enforce_model_training_contract(config)
 

@@ -9,6 +9,9 @@ uses otra base.
 | `alertas_pasadas.csv` | Corridas con datos reales |
 | `alertas_pasadas_sintetico.csv` | Corridas de prueba con datos sintéticos |
 
+`main_por_grupos.py` usa los mismos dos archivos dentro de `por_grupo/`, para que una versión de ejecución no le quite
+casos a la otra. Se cambia con `groups.past_alerts_folder` en `configs/pipeline.yaml`.
+
 Columnas: `codclavepartycli`, `codmes` (AAAAMM), `run_id`, `fecha_alerta`. Solo las dos primeras son obligatorias
 si agregas filas a mano.
 

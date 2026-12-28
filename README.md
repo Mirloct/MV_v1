@@ -536,6 +536,17 @@ python main.py --no-run-sensitivity-analysis  # omite la Fase 9d post-entrenamie
 python main.py --help
 ```
 
+### Todo junto o una corrida por grupo
+
+```bash
+python main.py                          # todo junto, como siempre
+python main_por_grupos.py               # una corrida completa por grupo, según groups: de configs/pipeline.yaml
+python main_por_grupos.py --solo-revisar   # muestra cuántas personas caen en cada grupo y termina
+```
+
+La columna y los valores de cada grupo se declaran en `configs/pipeline.yaml` (`groups:`). Guía:
+[docs/corridas_por_grupo.md](docs/corridas_por_grupo.md).
+
 ### Las 4 formas de correr el proyecto
 
 "La suite" = el capítulo de diagnóstico cruzado IF-VAE (Fase 9c) + el análisis
